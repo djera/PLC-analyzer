@@ -126,9 +126,9 @@ public class DBValue extends RealtimeSerializable {
 	public ArrayList<DBValue> children = new ArrayList<>();
 
     /**
-     * Returns all descendants in depth-first declaration order, excluding root.
-     * Includes containers and leaves regardless of readability. Entries reference
-     * the original objects; the returned list is new. Nulls are ignored and each
+     * Returns non-STRUCT/non-ARRAY descendants in depth-first order, excluding root.
+     * Entries are copies with empty children and independent LID arrays; the source
+     * tree remains intact. Readability is preserved. Nulls are ignored and each
      * object is visited once, so shared children and cycles cannot loop forever.
      */
     public static ArrayList<DBValue> flattenChildren(DBValue root) {
@@ -147,11 +147,29 @@ public class DBValue extends RealtimeSerializable {
             }
             DBValue child = iterator.next();
             if (child == null || !visited.add(child)) continue;
-            result.add(child);
+            if (child.type != DBValueType.STRUCT && child.type != DBValueType.ARRAY) {
+                DBValue flat = new DBValue();
+                flat.offset = child.offset;
+                flat.name = child.name;
+                flat.structName = child.structName;
+                flat.lid = child.lid == null ? null : child.lid.clone();
+                flat.missingLid = child.missingLid;
+                flat.readable = child.readable;
+                flat.rid = child.rid;
+                flat.actualValue = child.actualValue;
+                flat.memAddress = child.memAddress;
+                flat.stdO = child.stdO;
+                flat.type = child.type;
+                flat.relationId = child.relationId;
+                flat.controllerArea = child.controllerArea;
+                flat.lastUpdateTime = child.lastUpdateTime;
+                result.add(flat);
+            }
             if (child.children != null) stack.push(child.children.iterator());
         }
         return result;
     }
+    
 	public long relationId = 0;
 	public boolean controllerArea = false;
 	public long lastUpdateTime = 0;

@@ -661,7 +661,7 @@ public class PLCS7PlusConn implements Runnable {
 								this.sendPacket(S7CommPlusRequests.v3GetMultiVariables(this.authData, this.sequenceNumber, readVariables).encodeTcpPayload());
 								this.connectionState = ConnectionState.V3_GET_MULTIVARIABLE_SENT;
 								this.authData.readIntegritySequence++;
-								DBValue flatten = DBValue.flattenChildren(this.owner.peekItem);
+								ArrayList<DBValue> flatten = DBValue.flattenChildren(this.owner.peekItem);
 								this.owner.peekItem = null;
 							} else {
 								ItemAddress[] readAddresses = owner.recordingSession.getCurrentVarReadObject();
