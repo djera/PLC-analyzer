@@ -1,0 +1,252 @@
+# PLC analyzer
+
+PLC analyzer is a PLC analyzer, reader, and recorder with a standalone desktop GUI. It combines a Java core for Siemens S7CommPlus communication with an Electron/React interface for browsing PLC data, selecting signals, and monitoring values and graphs. Although slightly dangerous, it is also able to set signals to PLC if needed.
+
+Run the packaged Windows application for an integrated GUI and core, or run only the Java core and connect your own client through WebSocket. PLC compatibility and available data depend on the CPU, firmware, access settings, and supported protocol features.
+
+![PLC analyzer preview](electron/preview.png)
+
+## Features
+
+- PLC sessions and address-book discovery, including nested DB structures and symbolic LID paths.
+- Signal groups, live values, graphs, and recording-session metadata.
+- Writes for supported scalar datatypes.
+- Session and observing-list hashes for client-side caching.
+- Compressed session snapshots and separate live-value broadcasts.
+- Standalone Windows installer and portable ZIP, including the Java core and runtime.
+
+Recording support is under development. The current WebSocket API does not expose dedicated recording start/stop or recording export commands.
+
+## Running the standalone GUI
+
+Install `PLC-analyzer-<version>-x64.exe`, or extract the entire portable ZIP and run `PLC analyzer.exe`. End users do not need Node.js, Maven, or a separate Java installation.
+
+The GUI connects to an existing local core when available; otherwise it starts the bundled core. Closing the GUI stops only the core process that it started.
+
+Optional launch arguments:
+
+| Argument | Behavior |
+| --- | --- |
+| `--remote` | Connect to `ws://127.0.0.1:9000/ws` without starting a core. |
+| `--endpoint=ws://host:9000/ws` | Connect to the specified core; implies remote mode. |
+| `--user-data=C:/path/to/profile` | Use a separate configuration and GUI cache directory. |
+
+The default profile is normally `%APPDATA%/iba-electron`. Its `application.properties` is copied from the bundle on first launch; core logs are in `logs/core.log`. PLC keys are external files under the packaged application's `resources/keys` directory.
+
+## Running only the core
+
+Build the core using the instructions below. From the repository root, run:
+
+```powershell
+$env:PROPERTIES = (Resolve-Path .\resources\application.properties).Path
+java -jar .\electron\resources\core\iba-core.jar
+```
+
+The `PROPERTIES` environment variable selects an external configuration file. If unset, the core loads its bundled `application.properties`. The WebSocket listener is configured with:
+
+```properties
+ws-port=9000
+```
+
+The endpoint is `ws://localhost:9000/ws`; the server binds to all network interfaces. The current handler has no authentication, and write commands can modify PLC values, so expose it only to trusted clients. Keep the external `resources/keys` tree accessible relative to the core's working directory.
+
+## Core WebSocket API
+
+Messages are JSON text frames. Every client command requires a non-empty `identifier` and `clientUUID`. Generate a stable UUID for your client connection. The `iba-*` protocol names remain unchanged despite the application rename.
+
+Most commands place their arguments in `data`. **`request-data` instead uses top-level `type` and `ip`.** Send `data` as a JSON object; there is no need to stringify it again.
+
+### Client commands
+
+| Identifier | Arguments | Behavior |
+| --- | --- | --- |
+| `iba-connect` | `data.currentSchema`: signed 32-bit integer | Compare the client's cached aggregate schema with the current core state. Use `0` when none is cached. No immediate acknowledgment is sent. |
+| `iba-address-book` | `data.ip` | Open a PLC session and start discovery. Replaces an existing session for that IP. |
+| `iba-refresh-session` | `data.ip` | Reset the existing PLC connection state to trigger reconnection. |
+| `iba-observe-upload` | `data.ip`, `data.group.objects` | Replace the session's observed signal selection. Each object must contain a `value` holding a discovered DBValue. |
+| `iba-update-value` | `data.ip`, `data.DBValue`, `data.value` | Queue a scalar write. `value` must be a string; the DBValue type determines parsing. |
+| `iba-subscribe` | `data.sessionUUID` | Store subscription metadata on the socket. Currently does **not** filter broadcasts. |
+| `request-data` | Top-level `ip`, `type`: `session` or `observing` | Return a session snapshot or observing list to the requesting socket. |
+
+Connect and discover a PLC:
+
+```json
+{"identifier":"iba-connect","clientUUID":"0b9746de-c0d1-450b-857a-b8ccb7b7abd7","data":{"currentSchema":0}}
+```
+
+```json
+{"identifier":"iba-address-book","clientUUID":"0b9746de-c0d1-450b-857a-b8ccb7b7abd7","data":{"ip":"10.9.250.90"}}
+```
+
+Request its session after discovery:
+
+```json
+{"identifier":"request-data","clientUUID":"0b9746de-c0d1-450b-857a-b8ccb7b7abd7","type":"session","ip":"10.9.250.90"}
+```
+
+Upload observed signals using the full DBValue objects returned by discovery:
+
+```javascript
+socket.send(JSON.stringify({
+  identifier: 'iba-observe-upload',
+  clientUUID,
+  data: {
+    ip: '10.9.250.90',
+    group: { id: 'group-1', title: 'Selected signals', objects: [{ value: discoveredDBValue }] }
+  }
+}));
+```
+
+Only select members with `readable: true`. A member can have a LID and still be ineligible for DB reads. Sending an empty `objects` array clears the selection. The observed selection belongs to the PLC session, not to an individual WebSocket client.
+
+Write a value using its discovered address and type:
+
+```javascript
+socket.send(JSON.stringify({
+  identifier: 'iba-update-value',
+  clientUUID,
+  data: { ip: '10.9.250.90', DBValue: discoveredDBValue, value: '888' }
+}));
+```
+
+BOOL accepts `"true"` or `"false"`; supported integer types accept decimal integer strings; REAL accepts decimal strings such as `"888.88"`. Invalid, out-of-range, or unsupported values are rejected. Reuse the discovered `relationId`, complete `lid` array, and type rather than deriving them from a displayed DB offset.
+
+Command failures are currently logged by the core; there is no standardized error response or write-completion acknowledgment. Observe subsequent PLC values to confirm a write.
+
+### Server messages
+
+| Identifier | Payload and timing |
+| --- | --- |
+| `current-state` | Broadcast approximately every second. `data.sessionManagerhash` is the aggregate integer hash; `data.sessions` maps PLC IPs to `sessionHash`, `connectionState`, and `connected`; `data.observing` maps IPs to observing hashes. |
+| `actual-values` | Scheduled every 10 ms for sessions with values. `data.ip` identifies the PLC; `data.actualValues` maps address keys to `{ memAddress, value, lastUpdateTime }`. Timestamps are Unix milliseconds. This is a broadcast schedule, not a guaranteed PLC sampling rate. |
+| `request-data` | Direct response with `dataType`, `ip`, `clientUUID`, and `data`. Session data is compressed; observing data is an ordinary JSON list. |
+
+Broadcasts currently go to all connected sockets. Live-value payloads contain the current available values, not exclusively changes. Clients should filter by PLC IP and use timestamps as needed.
+
+A session response has this envelope:
+
+```json
+{
+  "identifier": "request-data",
+  "type": "request-data",
+  "dataType": "session",
+  "ip": "10.9.250.90",
+  "clientUUID": "0b9746de-c0d1-450b-857a-b8ccb7b7abd7",
+  "encoding": "gzip-base64",
+  "data": "<Base64-encoded gzip bytes>"
+}
+```
+
+Decode in this order: **Base64 → gzip decompression → UTF-8 → JSON**. For example, with the GUI's existing `pako` dependency:
+
+```javascript
+import { ungzip } from 'pako';
+
+const bytes = Uint8Array.from(atob(message.data), character => character.charCodeAt(0));
+const session = JSON.parse(ungzip(bytes, { to: 'string' }));
+```
+
+The decoded session includes `dbList`, `schemaHash`, `observingList`, `observingHash`, connection status, and `recordingSession`. Cache definitions per PLC IP and fetch them when `sessionHash` changes. Fetch `type: "observing"` when the corresponding observing hash changes. A newly connected client can discover existing sessions from `current-state` and request their snapshots.
+
+## How to build
+
+### Prerequisites on Windows
+
+- Node.js 24+ and npm.
+- A full JDK 21+ with `javac.exe` and `jlink.exe`.
+- Maven 3.9+ with its `bin` directory on `Path`.
+- `JAVA_HOME` pointing to the JDK root, without quotes or a trailing `\bin`.
+
+Open a new PowerShell after changing Windows environment variables, then verify:
+
+```powershell
+node --version
+npm.cmd --version
+mvn.cmd -v
+$env:JAVA_HOME
+Test-Path "$env:JAVA_HOME\bin\javac.exe"
+Test-Path "$env:JAVA_HOME\bin\jlink.exe"
+```
+
+Both path checks must return `True`. Use `npm.cmd` to avoid PowerShell blocking `npm.ps1` under a restrictive execution policy. Stop and resolve errors before continuing to the next build step.
+
+### Build the core and desktop application
+
+From the repository root:
+
+```powershell
+cd electron
+npm.cmd ci
+powershell -ExecutionPolicy Bypass -File scripts/prepare-core.ps1 -CorePath ..
+npm.cmd run build
+npm.cmd start
+```
+
+The preparation script builds a temporary copy of the Java source, disables binary resource filtering in that copy, and bundles the dependency JAR, configuration, PLC keys, and a Java runtime. The Maven entry point is `djera.control.Main`.
+
+For a core-only build, run the preparation script without the npm steps. Its runnable JAR is `electron/resources/core/iba-core.jar`. If Maven is not on `Path`, pass `-Maven "C:\path\to\maven\bin\mvn.cmd"`. Optional script arguments also include `-MavenRepository` and `-RuntimePath`.
+
+### Increase the version and package Windows releases
+
+From `electron`:
+
+```powershell
+# Run once per release: e.g. 1.0.3 becomes 1.0.4.
+npm.cmd version patch --no-git-tag-version
+
+# Rebuild the backend so the release contains current Java changes.
+powershell -ExecutionPolicy Bypass -File scripts/prepare-core.ps1 -CorePath ..
+
+npm.cmd test
+npm.cmd run package:win
+```
+
+Use `npm.cmd version 1.1.0 --no-git-tag-version` instead for an explicit version. The command updates `package.json` and `package-lock.json`; commit both files. It does not change the Java Maven artifact version.
+
+Packaging builds the renderer and produces:
+
+- `electron/release/PLC-analyzer-<version>-x64.exe` — Windows installer.
+- `electron/release/PLC-analyzer-<version>-x64.zip` — portable distribution.
+- `electron/release/win-unpacked/PLC analyzer.exe` — unpacked application.
+
+The installer is currently unsigned. Existing release files are not rebuilt simply by changing the version.
+
+Additional checks, from `electron` after preparing the core and building the UI:
+
+```powershell
+node --test tests/core-lifecycle.test.cjs
+npm.cmd run test:ui
+# After packaging:
+node tests/packaged-start.cjs
+```
+
+### Sync changes from the original React UI
+
+```powershell
+npm.cmd run sync:iba -- C:/path/to/frontend/src/app/containers/IBA
+npm.cmd run build
+npm.cmd run test:ui
+npm.cmd run package:win
+```
+
+The sync replaces the copied UI under `electron/src/iba`, applies the desktop adapters and PLC analyzer heading, and records source hashes. Make shared UI changes in the original frontend before syncing.
+
+## Roadmap
+
+Next step is to record raw signals under session uuid so a later analysis is possible. Thinking of implementing it via grafana, TBD. Also need to break down the MULTI VAR SUB correctly, now it is made just to work and it is ugly. Needs DELETE_OBJECT at the end of the root request to cleanup although the CPU doesnt mind the current process. Also haven't looked yet at CREATE OBJECT subscription for variables, need to do the database part first.
+
+## Credits
+
+- [Thomas_v2, Wireshark dissector plugin](https://sourceforge.net/projects/s7commwireshark/) - excellent tool to dissect traffic (observed Tia/IBA communication to get to know how and what to send) - a Wireshark plugin used 
+  for dissecting S7-Comm Plus packets.
+
+- [bonk-dev](https://github.com/bonk-dev/HarpoS7) - Absolutely neccessary resource for understanding on how the encryption / challenge works under the hood, the auth was completely ripped from here
+
+- [gijzaler](https://github.com/gijzelaerr/python-snap7) - Once initial requests were setup, I pulled the rest of the missing  requests / multi var get-set parsers from here
+
+- [Cheng Lei, Li Donghong, Ma Liang, The spear to break the security wall of S7CommPlus](https://www.blackhat.com/docs/eu-17/materials/eu-17-Lei-The-Spear-To-Break%20-The-Security-Wall-Of-S7CommPlus-wp.pdf) - a document describing the S7-Comm Plus protocol
+
+- [Eli Biham, Sara Bitan, Aviad Carmel Alon Dankner Uriel Malin Avishal Wool](https://i.blackhat.com/USA-19/Thursday/us-19-Bitan-Rogue7-Rogue-Engineering-Station-Attacks-On-S7-Simatic-PLCs-wp.pdf) - ditto
+
+- [everyone else](http://www.alltheotherepos.com) - a lot of resources were read so if someone is missing, mi scusi
+

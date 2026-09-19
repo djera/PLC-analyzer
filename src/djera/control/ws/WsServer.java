@@ -1,0 +1,330 @@
+package djera.control.ws;
+
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.util.Base64;
+import java.util.zip.GZIPOutputStream;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.BiConsumer;
+import java.util.function.IntSupplier;
+
+import com.google.gson.Gson;
+import com.google.gson.JsonElement;
+
+import djera.analyzer.models.AnalyzerFrontendRequest;
+import djera.analyzer.models.AnalyzerUpdateValueRequest;
+import djera.control.models.WebStatusSnapshot;
+import djera.control.models.WebsocketEnvelope;
+import djera.session.manager.SessionManager;
+
+import javax.websocket.CloseReason;
+import javax.websocket.Endpoint;
+import javax.websocket.EndpointConfig;
+import javax.websocket.MessageHandler;
+import javax.websocket.Session;
+import javax.websocket.server.ServerContainer;
+import javax.websocket.server.ServerEndpointConfig;
+import org.eclipse.jetty.server.Server;
+import org.eclipse.jetty.servlet.ServletContextHandler;
+import org.eclipse.jetty.websocket.jsr356.server.deploy.WebSocketServerContainerInitializer;
+
+/** Inbound text WebSocket server, independent of the outbound WsComm client. */
+public final class WsServer implements Runnable, AutoCloseable {
+    private final Server server;
+    private volatile SessionManager sessionManager;
+    private final java.util.concurrent.ScheduledExecutorService stateBroadcaster =
+            java.util.concurrent.Executors.newSingleThreadScheduledExecutor(task -> {
+                Thread thread = new Thread(task, "WebSocket current-state broadcaster");
+                thread.setDaemon(true);
+                return thread;
+            });
+    private final Set<Session> clients = ConcurrentHashMap.newKeySet();
+    private final Gson gson = new Gson();
+    private final ConcurrentHashMap<String, BiConsumer<Session, IncomingMessage>> handlers = new ConcurrentHashMap<>();
+    private volatile BiConsumer<Session, String> messageHandler = this::dispatchMessage;
+	private volatile WebStatusSnapshot latestSnapshot = new WebStatusSnapshot(new djera.control.models.WebStatusMap());
+	
+    public static final class IncomingMessage {
+        public String identifier;
+        public String clientUUID;
+        public String type;
+        public String ip;
+        public JsonElement data;
+    }
+
+    public static final class DataRequest {
+        public String type;
+        public String ip;
+    }
+
+    public WsServer(int port) {
+        if (port < 1 || port > 65535) throw new IllegalArgumentException("ws-port must be between 1 and 65535");
+        registerHandler("iba-connect", (session, message) -> {
+            System.out.println("iba-connect clientUUID: " + message.clientUUID);
+            broadcastCurrentState();
+//            sendLatestSnapshot(session, message.clientUUID);
+        });
+        registerHandler("iba-subscribe", (session, message) -> {
+            JsonElement sessionUUID = message.data != null && message.data.isJsonObject()
+                    ? message.data.getAsJsonObject().get("sessionUUID") : null;
+            if (sessionUUID == null || !sessionUUID.isJsonPrimitive()
+                    || !sessionUUID.getAsJsonPrimitive().isString()
+                    || sessionUUID.getAsString().trim().isEmpty()) {
+                throw new IllegalArgumentException("iba-subscribe requires data.sessionUUID as a non-empty string");
+            }
+            session.getUserProperties().put("clientUUID", message.clientUUID);
+            session.getUserProperties().put("sessionUUID", sessionUUID.getAsString());
+            System.out.println("iba-subscribe clientUUID: " + message.clientUUID + ", sessionUUID: " + sessionUUID.getAsString());
+        });
+        server = new Server(new java.net.InetSocketAddress("0.0.0.0", port));
+        server.setStopTimeout(5000);
+        ServletContextHandler context = new ServletContextHandler(ServletContextHandler.SESSIONS);
+        context.setContextPath("/");
+        server.setHandler(context);
+        try {
+            ServerContainer container = WebSocketServerContainerInitializer.configureContext(context);
+            container.setDefaultMaxTextMessageBufferSize(1024 * 1024);
+            container.addEndpoint(ServerEndpointConfig.Builder.create(ClientEndpoint.class, "/ws")
+                .configurator(new ServerEndpointConfig.Configurator() {
+                    @Override
+                    public <T> T getEndpointInstance(Class<T> endpointClass) {
+                        return endpointClass.cast(new ClientEndpoint(WsServer.this));
+                    }
+                }).build());
+        } catch (Exception e) {
+            throw new IllegalStateException("Cannot configure WebSocket server", e);
+        }
+    }
+
+    /** Called on Jetty threads. Configure before starting the server. */
+    public void setMessageHandler(BiConsumer<Session, String> handler) {
+        messageHandler = java.util.Objects.requireNonNull(handler, "handler");
+    }
+
+    public void registerHandler(String identifier, BiConsumer<Session, IncomingMessage> handler) {
+        if (identifier == null || identifier.trim().isEmpty()) throw new IllegalArgumentException("identifier is required");
+        handlers.put(identifier, java.util.Objects.requireNonNull(handler, "handler"));
+    }
+
+    public void setSchemaSupplier(IntSupplier schemaSupplier) {
+        Objects.requireNonNull(schemaSupplier, "schemaSupplier");
+        registerHandler("iba-connect", (session, message) -> {
+            JsonElement clientSchema = message.data != null && message.data.isJsonObject()
+                    ? message.data.getAsJsonObject().get("currentSchema") : null;
+            if (clientSchema == null || !clientSchema.isJsonPrimitive()
+                    || !clientSchema.getAsJsonPrimitive().isNumber()) {
+                throw new IllegalArgumentException("iba-connect requires data.currentSchema as a 32-bit integer");
+            }
+            int receivedSchema = clientSchema.getAsBigDecimal().intValueExact();
+            int currentSchema = schemaSupplier.getAsInt();
+            boolean matches = currentSchema == receivedSchema;
+            session.getUserProperties().put("clientUUID", message.clientUUID);
+            session.getUserProperties().put("currentSchema", receivedSchema);
+            session.getUserProperties().put("schemaMatches", matches);
+            System.out.println("iba-connect clientUUID: " + message.clientUUID + ", schemaMatches: " + matches);
+        });
+    }
+
+    private void sendLatestSnapshot(Session session, String clientUUID) {
+        WebStatusSnapshot snapshot = latestSnapshot;
+        com.google.gson.JsonObject response = new com.google.gson.JsonObject();
+        response.addProperty("identifier", "latestSnapshot");
+        response.addProperty("clientUUID", clientUUID);
+        response.add("data", gson.toJsonTree(snapshot));
+        send(session, gson.toJson(response));
+    }
+
+    /** Register the existing PLC commands against this Line's session manager. */
+    public void setSessionManager(SessionManager manager) {
+        java.util.Objects.requireNonNull(manager, "manager");
+        this.sessionManager = manager;
+        setSchemaSupplier(manager::getCurrentSchema);
+        registerHandler("iba-address-book", (session, message) ->
+                manager.readAdressBook(deserializeData(message, AnalyzerFrontendRequest.class)));
+        registerHandler("iba-update-value", (session, message) -> {
+            try {
+                AnalyzerUpdateValueRequest request = deserializeData(message, AnalyzerUpdateValueRequest.class);
+                request.validate();
+                request.parsedValue = request.parseValue();
+                manager.handleIbaUpdateValue(request);
+            } catch (Exception e) {
+                System.err.println("iba-update-value failed: " + e.getMessage());
+            }
+        });
+        registerHandler("iba-observe-upload", (session, message) -> {
+            AnalyzerFrontendRequest request = deserializeData(message, AnalyzerFrontendRequest.class);
+            if (request.group == null) throw new IllegalArgumentException("Observe upload requires a group");
+            manager.uploadObservingValues(request.ip, request.group.getValues());
+        });
+        registerHandler("iba-refresh-session", (session, message) ->
+                manager.refreshSession(deserializeData(message, AnalyzerFrontendRequest.class)));
+        registerHandler("request-data", (client, message) -> {
+            DataRequest request = new DataRequest();
+            request.type = message.type;
+            request.ip = message.ip;
+            if (request.ip == null || request.ip.trim().isEmpty()) {
+                throw new IllegalArgumentException("request-data requires ip");
+            }
+            if (!"session".equals(request.type) && !"observing".equals(request.type)) {
+                throw new IllegalArgumentException("request-data type must be session or observing");
+            }
+            djera.session.manager.Session requestedSession = manager.getSession(request.ip);
+            if (requestedSession == null) {
+                throw new IllegalArgumentException("Unknown PLC session: " + request.ip);
+            }
+            requestedSession.refresh();
+            JsonElement snapshot = gson.toJsonTree(requestedSession.createWebStatusSnapshot());
+            com.google.gson.JsonObject response = new com.google.gson.JsonObject();
+            response.addProperty("identifier", "request-data");
+            response.addProperty("type", "request-data");
+            response.addProperty("dataType", request.type);
+            response.addProperty("ip", request.ip);
+            response.addProperty("clientUUID", message.clientUUID);
+            if ("session".equals(request.type)) {
+                response.addProperty("encoding", "gzip-base64");
+                response.addProperty("data", gzipBase64(gson.toJson(snapshot)));
+            } else {
+                response.add("data", snapshot.getAsJsonObject().get("observingList"));
+            }
+            send(client, gson.toJson(response));
+        });
+    }
+
+    /** Encode UTF-8 JSON; clients decode Base64, gunzip, then parse the JSON. */
+    static String gzipBase64(String json) {
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        try (GZIPOutputStream gzip = new GZIPOutputStream(bytes)) {
+            gzip.write(json.getBytes(StandardCharsets.UTF_8));
+        } catch (IOException e) {
+            throw new IllegalStateException("Cannot compress session payload", e);
+        }
+        return Base64.getEncoder().encodeToString(bytes.toByteArray());
+    }
+
+    private <T> T deserializeData(IncomingMessage message, Class<T> type) {
+        WebsocketEnvelope envelope = new WebsocketEnvelope();
+        envelope.data = message.data == null ? null : message.data.toString();
+        return envelope.deserializeData(gson, type);
+    }
+
+    private void dispatchMessage(Session session, String text) {
+        try {
+            IncomingMessage message = gson.fromJson(text, IncomingMessage.class);
+            if (message == null || message.identifier == null || message.identifier.trim().isEmpty()
+                    || message.clientUUID == null || message.clientUUID.trim().isEmpty()) {
+                System.err.println("WebSocket message requires identifier and clientUUID");
+                return;
+            }
+            BiConsumer<Session, IncomingMessage> handler = handlers.get(message.identifier);
+            if (handler != null) handler.accept(session, message);
+            else System.out.println("unknown handler for identifier " + message.identifier);
+        } catch (RuntimeException e) {
+            System.err.println("WebSocket message handling failed: " + e.getMessage());
+        }
+    }
+
+    public int getClientCount() { return clients.size(); }
+    public boolean isRunning() { return server.isStarted(); }
+
+    public void send(Session client, String message) {
+        if (client.isOpen()) client.getAsyncRemote().sendText(message, result -> {
+            if (!result.isOK()) System.err.println("WebSocket send failed: " + result.getException());
+        });
+    }
+
+    public void broadcast(String message) {
+        for (Session client : clients) {
+            try { send(client, message); }
+            catch (RuntimeException e) { System.err.println("WebSocket send failed: " + e.getMessage()); }
+        }
+    }
+
+    private void broadcastCurrentState() {
+        try {
+            SessionManager manager = sessionManager;
+            if (manager == null || clients.isEmpty()) return;
+            com.google.gson.JsonObject message = new com.google.gson.JsonObject();
+            message.addProperty("identifier", "current-state");
+            message.add("data", gson.toJsonTree(manager.getCurrentState()));
+            broadcast(gson.toJson(message));
+        } catch (RuntimeException e) {
+            System.err.println("current-state broadcast failed: " + e.getMessage());
+        }
+    }
+
+    private void broadcastActualValues() {
+        try {
+            SessionManager manager = sessionManager;
+            if (manager == null || clients.isEmpty()) return;
+            manager.getActualValues().forEach((ip, values) -> {
+                Map<String, Object> payload = new LinkedHashMap<>();
+                payload.put("ip", ip);
+                payload.put("actualValues", values);
+                java.util.Map<String, Object> message = new LinkedHashMap<>();
+                message.put("identifier", "actual-values");
+                message.put("data", payload);
+                broadcast(gson.toJson(message));
+            });
+        } catch (RuntimeException e) {
+            System.err.println("actual-values broadcast failed: " + e.getMessage());
+        }
+    }
+
+    @Override
+    public void run() {
+        try {
+            server.start();
+            stateBroadcaster.scheduleAtFixedRate(this::broadcastCurrentState, 1, 1, java.util.concurrent.TimeUnit.SECONDS);
+            stateBroadcaster.scheduleAtFixedRate(this::broadcastActualValues, 10, 10, java.util.concurrent.TimeUnit.MILLISECONDS);
+            System.out.println("WebSocket server listening at " + server.getURI() + "ws");
+            server.join();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        } catch (Exception e) {
+            throw new IllegalStateException("WebSocket server failed", e);
+        } finally {
+            close();
+        }
+    }
+
+    @Override
+    public void close() {
+        stateBroadcaster.shutdownNow();
+        try { server.stop(); }
+        catch (Exception e) { System.err.println("WebSocket server stop failed: " + e); }
+    }
+
+    public static final class ClientEndpoint extends Endpoint {
+        private final WsServer owner;
+        ClientEndpoint(WsServer owner) { this.owner = owner; }
+
+        @Override
+        public void onOpen(Session session, EndpointConfig config) {
+            session.getAsyncRemote().setSendTimeout(5000);
+            owner.clients.add(session);
+            session.addMessageHandler(new MessageHandler.Whole<String>() {
+                @Override
+                public void onMessage(String message) {
+                    owner.messageHandler.accept(session, message);
+                }
+            });
+        }
+
+        @Override
+        public void onClose(Session session, CloseReason reason) { owner.clients.remove(session); }
+
+        @Override
+        public void onError(Session session, Throwable error) {
+            System.err.println("WebSocket client error: " + error);
+        }
+    }
+
+	public void setWsMap(WebStatusSnapshot webStatusSnapshot) {
+		this.latestSnapshot = webStatusSnapshot;
+	}
+}

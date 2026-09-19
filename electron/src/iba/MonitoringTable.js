@@ -1,0 +1,310 @@
+import { memo, useEffect, useRef, useState } from 'react';
+import PropTypes from 'prop-types';
+import Box from '@mui/material/Box';
+import DragIndicatorIcon from '@mui/icons-material/DragIndicator';
+import './MonitoringTable.css';
+import ReadingField from './ReadingField';
+import MonitoringWriteButton from './MonitoringWriteButton';
+
+const MEMBER_FIELDS = ['values', 'children', 'members'];
+export const isValidWriteValue = (input) => input === '' || input === 'true' || input === 'false' || (/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(input) && Number.isFinite(Number(input)));
+
+function MonitoringNode({
+  value,
+  label,
+  path,
+  keyPath,
+  defaultOpen = false,
+  databaseFilter = '',
+  onGraphValue,
+  onSelectObject,
+  selectedObjectPathSet,
+  groupedAncestorPathSet,
+  focusRequest,
+  showWriteInputs = false,
+  onWriteValue
+}) {
+  const [writeValue, setWriteValue] = useState('');
+  const validWriteValue = isValidWriteValue(writeValue);
+  const [open, setOpen] = useState(defaultOpen);
+  const rowRef = useRef(null);
+  const focusPath = focusRequest?.keyPath;
+  const isFocusAncestor = !!focusPath && keyPath.length < focusPath.length && keyPath.every((key, index) => key === focusPath[index]);
+  const focused = !!focusPath && keyPath.length === focusPath.length && keyPath.every((key, index) => key === focusPath[index]);
+  useEffect(() => {
+    if (isFocusAncestor) setOpen(true);
+    if (focused) rowRef.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }, [focusRequest, isFocusAncestor, focused]);
+  const object = value !== null && typeof value === 'object';
+  const valueEntry = object && !Array.isArray(value) && (MEMBER_FIELDS.includes(keyPath[keyPath.length - 2]) || (typeof value.type === 'string' && 'name' in value));
+  const boolEntry = valueEntry && String(value.type).trim().toUpperCase() === 'BOOL';
+  const arrayEntry = valueEntry && String(value.type).trim().toUpperCase() === 'ARRAY';
+  const structEntry = valueEntry && (String(value.type).trim().toUpperCase() === 'STRUCT' || arrayEntry);
+  const displayType = arrayEntry
+    ? `ARRAY (${Object.keys(value.children ?? {}).length})`
+    : structEntry && String(value.structName ?? '').trim().length > 0
+    ? String(value.structName)
+    : String(value?.type ?? '');
+  const databaseEntry = object && !Array.isArray(value) && keyPath[keyPath.length - 2] === 'dbList';
+  const query = databaseFilter.trim().toLowerCase();
+  if (
+    databaseEntry &&
+    query &&
+    ![value.name, value.dbNumber, `DB${value.dbNumber ?? ''}`].some((field) =>
+      String(field ?? '')
+        .toLowerCase()
+        .includes(query)
+    )
+  )
+    return null;
+  const branch = object && (!valueEntry || structEntry);
+  const displayLabel = databaseEntry ? `${value.name ?? label}${Number(value.dbNumber) === 0 ? '' : ` (DB${value.dbNumber ?? ''})`}` : valueEntry ? String(value.name ?? label) : label;
+  const selected = !structEntry && (selectedObjectPathSet?.has(JSON.stringify(keyPath)) || false);
+  const entries = branch
+    ? Object.entries(value)
+        .filter(([key]) => key !== 'relationId')
+        .filter(([key, child]) => !structEntry || (MEMBER_FIELDS.includes(key) && child !== null && typeof child === 'object'))
+        .filter(([key]) => !databaseEntry || (key !== 'name' && key !== 'dbNumber'))
+        .sort(([a], [b]) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' }))
+    : [];
+  const item = { value, label: displayLabel, path, keyPath };
+  const draggable = !!onSelectObject && valueEntry && !structEntry && String(value.type).trim().toUpperCase() !== 'UNKNOWN' && value.readable !== false;
+  // Render CPU databases directly, keeping their source paths intact.
+  if (branch && !valueEntry && !Array.isArray(value) && (keyPath.length === 0 || Array.isArray(value.dbList))) {
+    const visibleEntries = Array.isArray(value.dbList) ? [['dbList', value.dbList]] : entries;
+    return visibleEntries.map(([key, child]) => (
+      <MonitoringNode
+        key={key}
+        value={child}
+        label={key}
+        path={`${path}.${key}`}
+        keyPath={[...keyPath, key]}
+        onGraphValue={onGraphValue}
+        onSelectObject={onSelectObject}
+        selectedObjectPathSet={selectedObjectPathSet}
+        groupedAncestorPathSet={groupedAncestorPathSet}
+        focusRequest={focusRequest}
+        databaseFilter={databaseFilter}
+        showWriteInputs={showWriteInputs}
+        onWriteValue={onWriteValue}
+      />
+    ));
+  }
+  // Hide schema array wrappers while retaining the original paths for selection and live updates.
+  if (object && [...MEMBER_FIELDS, 'dbList'].includes(keyPath[keyPath.length - 1] ?? label) && !valueEntry) {
+    return Object.entries(value).map(([key, child]) => (
+      <MonitoringNode
+        key={key}
+        value={child}
+        label={Array.isArray(value) ? `[${key}]` : key}
+        path={`${path}.${key}`}
+        keyPath={[...keyPath, Array.isArray(value) ? Number(key) : key]}
+        onGraphValue={onGraphValue}
+        onSelectObject={onSelectObject}
+        selectedObjectPathSet={selectedObjectPathSet}
+        groupedAncestorPathSet={groupedAncestorPathSet}
+        focusRequest={focusRequest}
+        databaseFilter={databaseFilter}
+        showWriteInputs={showWriteInputs}
+        onWriteValue={onWriteValue}
+      />
+    ));
+  }
+  return (
+    <li className="iba-db-node">
+      <div ref={rowRef} className={`iba-db-row${selected ? ' is-selected' : ''}${focused ? ' is-focused-item' : ''}`}>
+        {branch ? (
+          <button className="iba-db-toggle" type="button" aria-label={`${open ? 'Collapse' : 'Expand'} ${displayLabel}`} aria-expanded={open} onClick={() => setOpen(!open)}>
+            {open ? '−' : '+'}
+          </button>
+        ) : (
+          <span className="iba-db-toggle-space" />
+        )}
+        <span
+          className={`iba-db-icon ${branch && !valueEntry ? 'is-database' : 'is-value'}${boolEntry ? ' is-bool' : ''}${structEntry ? ' is-struct' : ''}${
+            branch && !valueEntry && groupedAncestorPathSet?.has(JSON.stringify(keyPath)) ? ' has-group-items' : ''
+          }`}
+          aria-hidden="true"
+        />
+        {branch ? (
+          <button className="iba-db-label" type="button" onClick={() => setOpen(!open)} aria-expanded={open} title={`${displayLabel}\n${path}`}>
+            {displayLabel}
+          </button>
+        ) : (
+          <span className="iba-db-label" title={`${displayLabel}\n${path}`}>
+            {displayLabel}
+          </span>
+        )}
+        {valueEntry ? (
+          <span className="iba-db-entry-details">
+            <span className="iba-db-entry-type" title="Type">
+              {displayType}
+            </span>
+            <span className="iba-db-entry-offset" title="Offset">
+              {String(value.offset ?? '')}
+            </span>
+          </span>
+        ) : (
+          <span className="iba-db-value">{branch ? (entries.length ? '' : Array.isArray(value) ? '[]' : '{}') : String(value)}</span>
+        )}
+        {showWriteInputs && valueEntry && !structEntry && String(value.type).trim().toUpperCase() !== 'UNKNOWN' && (
+          <>
+            <input
+              className={`iba-db-reading iba-db-write-input${writeValue !== '' ? ' has-actual-value' : ''}`}
+              type="text"
+              value={writeValue}
+              aria-label={`Value to download for ${displayLabel}`}
+              aria-invalid={!validWriteValue}
+              autoComplete="off"
+              spellCheck={false}
+              onChange={(event) => setWriteValue(event.target.value)}
+            />
+            <MonitoringWriteButton item={item} writeValue={writeValue} validWriteValue={validWriteValue} onWriteValue={onWriteValue} />
+          </>
+        )}
+        {valueEntry && <ReadingField ip={keyPath[0]} value={value} label={displayLabel} hidden={structEntry} />}
+        {object &&
+          onSelectObject &&
+          (databaseEntry ? (
+            <button className="iba-db-monitor" type="button" aria-label={`Monitor ${displayLabel}`} title={`Monitor ${displayLabel}`}>
+              <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                <path d="M1 3h5v3H2L1 3Zm9 0h5l-1 3h-4V3ZM6 4h4" stroke="currentColor" strokeWidth="1" strokeLinejoin="round" />
+                <path d="M6 9v6l6-3-6-3Z" fill="#63df87" />
+              </svg>
+            </button>
+          ) : !valueEntry || structEntry ? (
+            <span className="iba-db-select" aria-hidden="true" style={{ visibility: 'hidden', flexShrink: 0 }} />
+          ) : (
+            <input
+              className="iba-db-select"
+              type="checkbox"
+              style={String(value.type).trim().toUpperCase() === 'UNKNOWN' || value.readable === false ? { visibility: 'hidden' } : undefined}
+              checked={selected}
+              aria-label={`Select ${displayLabel}`}
+              onChange={() => onSelectObject(item)}
+            />
+          ))}
+        {onSelectObject && (
+          <Box
+            component="span"
+            draggable={draggable}
+            aria-hidden={!draggable || undefined}
+            aria-label={draggable ? `Drag ${displayLabel} to a group` : undefined}
+            title={draggable ? 'Drag to a selected group with the same session IP' : undefined}
+            onDragStart={(event) => {
+              if (!draggable) {
+                event.preventDefault();
+                return;
+              }
+              event.stopPropagation();
+              event.dataTransfer.effectAllowed = 'copy';
+              event.dataTransfer.setData('application/x-iba-monitoring-' + keyPath[0], JSON.stringify(keyPath));
+            }}
+            sx={{ display: 'flex', width: 16, flexShrink: 0, visibility: draggable ? 'visible' : 'hidden', color: 'text.secondary', cursor: 'grab', '&:active': { cursor: 'grabbing' } }}>
+            <DragIndicatorIcon sx={{ fontSize: 16 }} />
+          </Box>
+        )}
+        {!branch && onGraphValue && (typeof value === 'number' || typeof value === 'boolean') && (
+          <button className="iba-db-graph" type="button" aria-label={`Graph ${label}`} onClick={() => onGraphValue(item)}>
+            ↗
+          </button>
+        )}
+      </div>
+      {branch && open && (
+        <ul className="iba-db-children">
+          {entries.map(([key, child]) => (
+            <MonitoringNode
+              key={key}
+              value={child}
+              label={Array.isArray(value) ? `[${key}]` : key}
+              path={`${path}.${key}`}
+              keyPath={[...keyPath, Array.isArray(value) ? Number(key) : key]}
+              onGraphValue={onGraphValue}
+              onSelectObject={onSelectObject}
+              selectedObjectPathSet={selectedObjectPathSet}
+              groupedAncestorPathSet={groupedAncestorPathSet}
+              focusRequest={focusRequest}
+              databaseFilter={databaseFilter}
+              showWriteInputs={showWriteInputs}
+              onWriteValue={onWriteValue}
+            />
+          ))}
+        </ul>
+      )}
+    </li>
+  );
+}
+
+MonitoringNode.propTypes = {
+  databaseFilter: PropTypes.string,
+  groupedAncestorPathSet: PropTypes.instanceOf(Set),
+  focusRequest: PropTypes.shape({ keyPath: PropTypes.array.isRequired }),
+  showWriteInputs: PropTypes.bool,
+  onWriteValue: PropTypes.func,
+  value: PropTypes.any,
+  label: PropTypes.string,
+  path: PropTypes.string,
+  keyPath: PropTypes.array,
+  defaultOpen: PropTypes.bool,
+  onGraphValue: PropTypes.func,
+  onSelectObject: PropTypes.func,
+  selectedObjectPathSet: PropTypes.instanceOf(Set)
+};
+
+function MonitoringTable({
+  data,
+  label = 'data',
+  path = 'data',
+  keyPath = [],
+  onGraphValue,
+  onSelectObject,
+  selectedObjectPathSet,
+  groupedAncestorPathSet,
+  focusRequest,
+  fillHeight = true,
+  databaseFilter = '',
+  constrainWidth = false,
+  showWriteInputs = false,
+  onWriteValue
+}) {
+  return (
+    <Box className={`iba-db-tree${constrainWidth ? ' iba-db-tree-contained' : ''}`} sx={{ height: fillHeight ? '100%' : 'auto', overflow: 'auto', ...(constrainWidth ? { overflowX: 'hidden' } : {}) }}>
+      <ul className="iba-db-root" aria-label="Monitoring data">
+        <MonitoringNode
+          label={label}
+          value={data}
+          path={path}
+          keyPath={keyPath}
+          defaultOpen
+          onGraphValue={onGraphValue}
+          onSelectObject={onSelectObject}
+          selectedObjectPathSet={selectedObjectPathSet}
+          groupedAncestorPathSet={groupedAncestorPathSet}
+          focusRequest={focusRequest}
+          databaseFilter={databaseFilter}
+          showWriteInputs={showWriteInputs}
+          onWriteValue={onWriteValue}
+        />
+      </ul>
+    </Box>
+  );
+}
+
+MonitoringTable.propTypes = {
+  constrainWidth: PropTypes.bool,
+  databaseFilter: PropTypes.string,
+  groupedAncestorPathSet: PropTypes.instanceOf(Set),
+  focusRequest: PropTypes.shape({ keyPath: PropTypes.array.isRequired }),
+  showWriteInputs: PropTypes.bool,
+  onWriteValue: PropTypes.func,
+  data: PropTypes.any,
+  label: PropTypes.string,
+  path: PropTypes.string,
+  keyPath: PropTypes.array,
+  onGraphValue: PropTypes.func,
+  onSelectObject: PropTypes.func,
+  selectedObjectPathSet: PropTypes.instanceOf(Set),
+  fillHeight: PropTypes.bool
+};
+
+export default memo(MonitoringTable);

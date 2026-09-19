@@ -1,0 +1,89 @@
+package djera.session.manager;
+
+import java.io.*;
+import java.nio.charset.StandardCharsets;
+import java.security.*;
+import java.util.List;
+
+import djera.analyzer.models.DBValue;
+import djera.analyzer.models.DataBlock;
+
+/** Versioned, length-prefixed encoding of definitions only, in declaration order. */
+final class SessionSchemaHash {
+    private SessionSchemaHash() { }
+
+    static String calculateObserving(List<DBValue> values) {
+        try {
+            ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+            DataOutputStream out = new DataOutputStream(bytes);
+            text(out, "iba-observing-v2");
+            members(out, values);
+            out.flush();
+            byte[] digest = MessageDigest.getInstance("SHA-256").digest(bytes.toByteArray());
+            StringBuilder hash = new StringBuilder(64);
+            for (byte b : digest) {
+                hash.append(Character.forDigit((b & 255) >>> 4, 16));
+                hash.append(Character.forDigit(b & 15, 16));
+            }
+            return hash.toString();
+        } catch (IOException | NoSuchAlgorithmException e) {
+            throw new IllegalStateException("Cannot calculate observing list hash", e);
+        }
+    }
+
+    static String calculate(List<DataBlock> blocks) {
+        try {
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            DataOutputStream out = new DataOutputStream(new DigestOutputStream(new OutputStream() {
+                public void write(int value) { }
+                public void write(byte[] bytes, int offset, int length) { }
+            }, digest));
+            text(out, "iba-schema-v2");
+            out.writeInt(blocks == null ? -1 : blocks.size());
+            if (blocks != null) for (DataBlock block : blocks) {
+                out.writeBoolean(block != null);
+                if (block == null) continue;
+                out.writeInt(block.dbNumber);
+                text(out, block.name);
+                out.writeLong(block.relationId);
+                members(out, block.values);
+            }
+            out.flush();
+            StringBuilder hash = new StringBuilder(64);
+            for (byte b : digest.digest()) {
+                hash.append(Character.forDigit((b & 255) >>> 4, 16));
+                hash.append(Character.forDigit(b & 15, 16));
+            }
+            return hash.toString();
+        } catch (IOException | NoSuchAlgorithmException e) {
+            throw new IllegalStateException("Cannot calculate session schema hash", e);
+        }
+    }
+
+    private static void members(DataOutputStream out, List<DBValue> values) throws IOException {
+        out.writeInt(values == null ? -1 : values.size());
+        if (values == null) return;
+        for (DBValue value : values) {
+            out.writeBoolean(value != null);
+            if (value == null) continue;
+            text(out, value.name);
+            text(out, value.structName);
+            text(out, value.type == null ? null : value.type.name());
+            text(out, value.rid);
+            text(out, value.offset);
+            text(out, value.stdO);
+            out.writeLong(value.relationId);
+            out.writeBoolean(value.readable);
+            out.writeInt(value.lid == null ? -1 : value.lid.length);
+            if (value.lid != null) for (long lid : value.lid) out.writeLong(lid);
+            members(out, value.children);
+        }
+    }
+
+    private static void text(DataOutputStream out, String text) throws IOException {
+        if (text == null) { out.writeInt(-1); return; }
+        byte[] bytes = text.getBytes(StandardCharsets.UTF_8);
+        out.writeInt(bytes.length);
+        out.write(bytes);
+    }
+}

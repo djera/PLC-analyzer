@@ -1,0 +1,483 @@
+package djera.session.manager;
+
+import java.io.Serializable;
+import java.lang.reflect.Field;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collection;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+import com.fasterxml.jackson.databind.JsonNode;
+
+import djera.analyzer.PLCS7PlusConn;
+import djera.analyzer.PLCS7PlusConn.ConnectionState;
+import djera.analyzer.models.ActualValue;
+import djera.analyzer.models.AnalyzerFrontendRequest;
+import djera.analyzer.models.AnalyzerUpdateValueRequest;
+import djera.analyzer.models.DBValue;
+import djera.analyzer.models.DataBlock;
+import djera.analyzer.models.S7AddressList;
+import djera.control.Line;
+import djera.control.models.WSMAnnotation;
+import djera.control.models.WebStatusModel;
+import djera.control.serialization.RealtimeSerializable;
+import djera.control.serialization.WebStatusUpdater;
+
+public class SessionManager extends RealtimeSerializable implements Serializable, WebStatusUpdater {
+
+	/**
+	 * 
+	 */
+	private static final long serialVersionUID = -2898238524390582016L;
+	private static final long IQMAREA = 100;
+	public static int DEFAULT_IBA_THREAD_TICK = 1;
+	public transient Line line;
+	public long tick = 0;
+	/** Identifies this manager instance, including before any PLC sessions exist. */
+	public final String instanceUUID = java.util.UUID.randomUUID().toString();
+
+	/** XOR the UUID digest and session hashes, then fold into a signed 32-bit integer. */
+	public synchronized int getCurrentSchema() {
+		return calculateCurrentSchema(snapshotSchemaHashes().values());
+	}
+
+	private java.util.Map<String, String> snapshotSchemaHashes() {
+		Map<String, String> hashes = new java.util.TreeMap<>();
+		for (Map.Entry<String, Session> entry : sessions.entrySet()) {
+			hashes.put(entry.getKey(), entry.getValue().schemaHash);
+		}
+		return hashes;
+	}
+
+	/** Capture the same hash values for both the aggregate and per-session state. */
+	public synchronized java.util.Map<String, Object> getCurrentState() {
+		Map<String, String> hashes = snapshotSchemaHashes();
+		Map<String, Object> state = new LinkedHashMap<>();
+		state.put("sessionManagerhash", calculateCurrentSchema(hashes.values()));
+    Map<String, Object> sessionStates = new java.util.TreeMap<>();
+    Map<String, String> observing = new java.util.TreeMap<>();
+    for (Map.Entry<String, Session> entry : sessions.entrySet()) {
+        Session session = entry.getValue();
+        Map<String, Object> sessionState = new LinkedHashMap<>();
+        sessionState.put("sessionHash", hashes.get(entry.getKey()));
+        sessionState.put("connectionState", session.connectionState);
+        sessionState.put("connected", session.connected);
+        sessionStates.put(entry.getKey(), sessionState);
+        observing.put(entry.getKey(), session.observingHash);
+    }
+		state.put("sessions", sessionStates);
+		state.put("observing", observing);
+		return state;
+	}
+
+	private int calculateCurrentSchema(Collection<String> hashes) {
+		try {
+			byte[] combined = java.security.MessageDigest.getInstance("SHA-256").digest(instanceUUID.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+			for (String hash : hashes) {
+				if (hash == null || hash.length() != combined.length * 2) {
+					throw new IllegalStateException("Invalid session schema hash");
+				}
+				for (int i = 0; i < combined.length; i++) {
+					combined[i] ^= (byte) Integer.parseInt(hash.substring(i * 2, i * 2 + 2), 16);
+				}
+			}
+			int result = 0;
+			for (int i = 0; i < combined.length; i++) {
+				result ^= (combined[i] & 255) << (24 - (i % 4) * 8);
+			}
+			return result;
+		} catch (java.security.NoSuchAlgorithmException e) {
+			throw new IllegalStateException("SHA-256 unavailable", e);
+		}
+	}
+	@WSMAnnotation
+	public HashMap<String, Session> sessions = new HashMap<>();
+	
+	public SessionManager(Line line) {
+		this.line = line;
+	}
+	
+	public void updateSessions() {
+		for (Session session : snapshotSessions()) {
+			session.refresh();
+		}
+	}
+
+	@Override
+	public Object readWebStatusField(Field field) throws IllegalAccessException {
+		if (field.getName().equals("sessions")) {
+			synchronized (this) { return new HashMap<String, Session>(sessions); }
+		}
+		return WebStatusUpdater.super.readWebStatusField(field);
+	}
+
+	public synchronized Session openSession(String name, String ip, short refreshTime) {
+		Session previous = sessions.remove(ip);
+		if (previous != null) previous.close();
+
+		Session replacement = new Session(name, ip, refreshTime);
+		sessions.put(ip, replacement);
+		replacement.start();
+		return replacement;
+	}
+
+	public synchronized Session startSession(String ip) {
+		Session session = requireSession(ip);
+		session.start();
+		return session;
+	}
+
+	public synchronized void closeSession(String ip) {
+		Session session = sessions.get(ip);
+		if (session != null) session.close();
+	}
+
+	public synchronized void removeSession(String ip) {
+		Session session = sessions.remove(ip);
+		if (session != null) session.close();
+	}
+
+	public synchronized void closeAll() {
+		for (Session session : sessions.values()) session.close();
+	}
+
+	public synchronized Session getSession(String ip) {
+		return sessions.get(ip);
+	}
+
+	private Session requireSession(String ip) {
+		Session session = sessions.get(ip);
+		if (session == null) {
+			throw new IllegalArgumentException("Unknown PLC session: " + ip);
+		}
+		return session;
+	}
+
+	public synchronized ArrayList<Session> snapshotSessions() {
+		return new ArrayList<Session>(sessions.values());
+	}
+
+    /** Restore saved definitions without replacing a session opened during startup. */
+    public synchronized void restoreSession(Session session) {
+        if (session == null || session.ip == null || session.ip.trim().isEmpty()) {
+            throw new IllegalArgumentException("Stored session must have an IP address");
+        }
+        sessions.putIfAbsent(session.ip, session);
+    }
+
+	public Map<String, Map<String, ActualValue>> getActualValues() {
+		Map<String, Map<String, ActualValue>> result = new LinkedHashMap<>();
+		for (Session session : snapshotSessions()) {
+			if (session.actualValues.size() > 0)
+				result.put(session.ip, session.actualValues);
+		}
+		return result;
+	}
+
+	public void cleanupDBList() {
+		for (Session s : snapshotSessions()) {
+			ArrayList<S7AddressList> addressBook = s.rootObject != null ? s.rootObject.addressBookList : null;
+			boolean addressBookFinished = s.rootObject != null ? s.rootObject.addressBookFinished : false;
+			boolean addressBookCompiled = s.rootObject != null ? s.rootObject.addressBookCompiled : false;
+			HashMap<String, DBValue> flatList = new HashMap<>();
+			if (addressBook != null && addressBookFinished && !addressBookCompiled) {
+				ArrayList<DataBlock> entireList = new ArrayList<>();
+				for (S7AddressList item : addressBook) {
+					int dbNumber = item.fetchDBNum();
+					long relationId = item.relationId;
+					if (dbNumber > 0 || relationId < IQMAREA) {
+						ArrayList<JsonNode> jsonObjects = item.getJsonValues();
+						ArrayList<DBValue> dbValues = parseFromJson(jsonObjects, dbNumber, item.relationId, flatList);
+						String name = item.fetchName();
+						
+						if (dbValues.size() > 0) {
+							DataBlock dataBlock = new DataBlock(dbNumber, name, dbValues, item.relationId);
+							entireList.add(dataBlock);
+						}
+					}
+				}
+				s.rootObject.addressBookCompiled = true;
+				s.updateDbList(entireList);
+				s.updateHashMap(flatList);
+			}	
+		}
+	}
+
+	public static ArrayList<DBValue> parseFromJson(ArrayList<JsonNode> nodes, int dbNumber, long relationId, HashMap<String, DBValue> flatList) {
+		ArrayList<DBValue> ret = new ArrayList<>();
+		if (nodes == null) return ret;
+		JsonNode match = nodes.stream().filter(node -> node != null && node.has("BlockInterface")).findFirst().orElse(null);
+		if (match == null) {
+			for (JsonNode node : nodes) {
+				if (node == null || !node.has("IdentContainer")) continue;
+				JsonNode identifiers = node.path("IdentContainer").path("Ident");
+				if (identifiers.isArray()) {
+					for (JsonNode ident : identifiers) ret.add(parseIdent(ident, relationId, flatList));
+				} else if (identifiers.isObject()) {
+					ret.add(parseIdent(identifiers, relationId, flatList));
+				}
+			}
+			// StdO is ByteNumber * 8 + BitNumber; unknown offsets sort last.
+			ret.sort(java.util.Comparator.comparingLong(value ->
+					value.stdO.isEmpty() ? Long.MAX_VALUE : Long.parseLong(value.stdO)));
+			return ret;
+		}
+		JsonNode part = match.path("BlockInterface").path("Part");
+		ret = parsePartMembers(part, new HashSet<JsonNode>(), relationId, new long[0], true, flatList);
+		DBValue.assignOffsets(ret, dbNumber);
+		return ret;
+	}
+
+	private static ArrayList<DBValue> parsePartMembers(JsonNode part, Set<JsonNode> activeParts, long relationId, long[] parentLid, boolean dbReadable, HashMap<String, DBValue> flatList) {
+        return parsePartMembers(part, activeParts, relationId, parentLid, dbReadable, flatList, null);
+    }
+
+    private static ArrayList<DBValue> parsePartMembers(JsonNode part, Set<JsonNode> activeParts, long relationId, long[] parentLid, boolean dbReadable, HashMap<String, DBValue> flatList, JsonNode enclosingSubParts) {
+		ArrayList<DBValue> ret = new ArrayList<>();
+		// Only guard the active path: sibling members may reuse the same subpart.
+		if (!part.isObject() || !activeParts.add(part)) return ret;
+        JsonNode subParts = part.path("SubParts");
+        // Inline structures reference the enclosing table unless they declare their own.
+        if (subParts.isMissingNode() && "Structure".equals(memberAttribute(part, "Kind")) && enclosingSubParts != null) subParts = enclosingSubParts;
+        JsonNode payload = part.path("Payload");
+        JsonNode members = payload.path("Root").path("Member");
+        if (members.isMissingNode()) {
+            // Inline Structure parts wrap their fields in Member ParentId="...",
+            // whereas DBSource and referenced type parts use Root.
+            members = payload.path("Member").path("Member");
+        }
+        if (members.isMissingNode() && "Values".equals(memberAttribute(part, "Kind"))) {
+            // Instance DB metadata may wrap its BlockSource in a Values part.
+            JsonNode parts = part.path("SubParts").path("Part");
+            if (parts.isArray()) {
+                for (JsonNode child : parts) {
+                    String kind = memberAttribute(child, "Kind");
+                    if ("BlockSource".equals(kind) || "DBSource".equals(kind) || "Values".equals(kind))
+                        ret.addAll(parsePartMembers(child, activeParts, relationId, parentLid, dbReadable, flatList));
+                }
+            } else if (parts.isObject()) {
+                ret.addAll(parsePartMembers(parts, activeParts, relationId, parentLid, dbReadable, flatList));
+            }
+        }
+		if (members.isArray()) {
+			for (JsonNode member : members) ret.add(parseMember(member, subParts, activeParts, relationId, parentLid, dbReadable, flatList));
+		} else if (members.isObject()) {
+			// The XML decoder only creates an array for repeated elements.
+			ret.add(parseMember(members, subParts, activeParts, relationId, parentLid, dbReadable, flatList));
+		}
+		activeParts.remove(part);
+		return ret;
+	}
+
+    private static final Pattern ARRAY_TYPE = Pattern.compile("^\\s*Array\\s*\\[\\s*(-?\\d+)\\s*\\.\\.\\s*(-?\\d+)\\s*\\]\\s+of\\s+(.+?)\\s*$", Pattern.CASE_INSENSITIVE);
+
+    private static DBValue parseMember(JsonNode member, JsonNode subParts, Set<JsonNode> activeParts, long relationId, long[] parentLid, boolean dbReadable, HashMap<String, DBValue> flatList) {
+        DBValue value = new DBValue();
+        value.name = memberAttribute(member, "Name");
+        String localLid = memberAttribute(member, "LID").trim();
+        if (parentLid != null && !localLid.isEmpty()) {
+            long id = localLid.startsWith("0x") || localLid.startsWith("0X")
+                    ? Long.parseLong(localLid.substring(2), 16) : Long.parseLong(localLid);
+            if (id <= 0 || id > 0xffffffffL) throw new IllegalArgumentException("Invalid member LID: " + localLid);
+            value.lid = appendLid(parentLid, id);
+        }
+        value.rid = memberAttribute(member, "RID");
+        value.stdO = memberAttribute(member, "StdO");
+        value.type = DBValue.DBValueType.fromRid(value.rid);
+        value.relationId = relationId;
+        
+        boolean hasSubPart = member.has("@SubPartIndex") || member.has("SubPartIndex");
+        Matcher array = ARRAY_TYPE.matcher(memberAttribute(member, "Type"));
+        boolean isArray = array.matches();
+        boolean section = localLid.isEmpty() && value.rid.isEmpty()
+                && ("Input".equals(value.name) || "Output".equals(value.name)
+                    || "InOut".equals(value.name) || "Static".equals(value.name) || "Temp".equals(value.name)
+                    || "Return".equals(value.name) || "Constant".equals(value.name));
+        // These declarations do not provide ordinary instance DB storage.
+        // Preserve their symbolic paths for display, but propagate ineligibility.
+        if (section && ("Temp".equals(value.name) || "Return".equals(value.name) || "Constant".equals(value.name)))
+            dbReadable = false;
+        if (section || member.has("Member")) {
+            value.type = DBValue.DBValueType.STRUCT;
+            JsonNode inlineMembers = member.path("Member");
+            // Sections organize declarations but do not add an address component.
+            long[] childPath = section ? parentLid : (value.lid.length > 0 ? value.lid : null);
+            if (inlineMembers.isArray()) {
+                for (JsonNode child : inlineMembers)
+                    value.children.add(parseMember(child, subParts, activeParts, relationId, childPath, dbReadable, flatList));
+            } else if (inlineMembers.isObject()) {
+                value.children.add(parseMember(inlineMembers, subParts, activeParts, relationId, childPath, dbReadable, flatList));
+            } else if (hasSubPart) {
+                JsonNode subPart = findSubPart(subParts, memberAttribute(member, "SubPartIndex"));
+                if (subPart != null)
+                    value.children = parsePartMembers(subPart, activeParts, relationId, childPath, dbReadable, flatList, subParts);
+            }
+        } else if (hasSubPart || isArray) {
+            JsonNode subPart = findSubPart(subParts, memberAttribute(member, "SubPartIndex"));
+            if (isArray) {
+                int lower = Integer.parseInt(array.group(1));
+                int upper = Integer.parseInt(array.group(2));
+                long count = (long) upper - lower + 1;
+                if (count <= 0 || count > Integer.MAX_VALUE) {
+                    throw new IllegalArgumentException("Invalid array bounds for " + value.name);
+                }
+                value.type = DBValue.DBValueType.ARRAY;
+                value.structName = subPart != null ? memberAttribute(subPart, "Block") : array.group(3).replace("\"", "");
+                for (long index = lower; index <= upper; index++) {
+                    DBValue element = new DBValue();
+                    element.name = "[" + index + "]";
+                    element.type = hasSubPart ? DBValue.DBValueType.STRUCT : arrayElementType(array.group(3));
+                    element.structName = value.structName;
+                    element.relationId = relationId;
+                    if (value.lid.length > 0) {
+                        element.lid = appendLid(value.lid, index - lower);
+                        if (hasSubPart) element.lid = appendLid(element.lid, 1);
+                    }
+                    element.missingLid = element.lid.length == 0;
+                    element.readable = dbReadable && !element.missingLid;
+                    if (!element.missingLid) {
+                        element.memAddress = DBValue.addressKey(relationId, element.lid);
+                        if (element.readable) flatList.put(element.memAddress, element);
+                    }
+                    // Reparse each element to avoid shared children and overwritten offsets.
+                    if (subPart != null) element.children = parsePartMembers(subPart, activeParts, relationId, element.lid.length > 0 ? element.lid : null, dbReadable, flatList, subParts);
+                    value.children.add(element);
+                }
+            } else {
+                value.type = DBValue.DBValueType.STRUCT;
+                if (subPart != null) {
+                    value.structName = memberAttribute(subPart, "Block");
+                    value.children = parsePartMembers(subPart, activeParts, relationId, value.lid.length > 0 ? value.lid : null, dbReadable, flatList, subParts);
+                }
+            }
+        }
+        
+        value.missingLid = value.lid.length == 0;
+        value.readable = dbReadable && !value.missingLid;
+        if (!value.missingLid) {
+            value.memAddress = DBValue.addressKey(relationId, value.lid);
+            if (value.readable) flatList.put(value.memAddress, value);
+        }
+        
+        return value;
+    }
+
+    /** Flat global tags carry explicit controller-area byte/bit addresses. */
+    private static DBValue parseIdent(JsonNode ident, long relationId, HashMap<String, DBValue> flatList) {
+        DBValue value = new DBValue();
+        value.controllerArea = true;
+        value.name = memberAttribute(ident, "Name");
+        JsonNode simpleType = ident.path("SimpleType");
+        value.type = arrayElementType(simpleType.isObject() ? simpleType.path("#text").asText("") : simpleType.asText(""));
+        String lid = memberAttribute(ident, "LID");
+        if (!lid.isEmpty()) {
+            long id = lid.startsWith("0x") || lid.startsWith("0X") ? Long.parseLong(lid.substring(2), 16) : Long.parseLong(lid);
+            if (id <= 0 || id > 0xffffffffL) throw new IllegalArgumentException("Invalid Ident LID: " + lid);
+            value.lid = new long[] {id};
+        }
+        value.missingLid = value.lid.length == 0;
+        JsonNode access = ident.path("Access").path("SimpleAccess");
+        String range = memberAttribute(access, "Range");
+        String prefix = "";
+        value.relationId = relationId;
+        if ("Memory".equals(range)) { prefix = "M"; value.relationId = 82; }
+        else if ("Input".equals(range)) { prefix = "I"; value.relationId = 80; }
+        else if ("Output".equals(range)) { prefix = "Q"; value.relationId = 81; }
+        String byteText = memberAttribute(access, "ByteNumber");
+        String width = memberAttribute(access, "Width");
+        if (!prefix.isEmpty() && !byteText.isEmpty()) {
+            long byteNumber = Long.parseLong(byteText);
+            String bitText = memberAttribute(access, "BitNumber");
+            int bitNumber = bitText.isEmpty() ? 0 : Integer.parseInt(bitText);
+            if (byteNumber < 0 || bitNumber < 0 || bitNumber > 7) throw new IllegalArgumentException("Invalid Ident offset");
+            value.stdO = Long.toString(Math.addExact(Math.multiplyExact(byteNumber, 8), bitNumber));
+            String size = "Bit".equals(width) ? "" : "Byte".equals(width) ? "B"
+                    : "Word".equals(width) ? "W" : "DWord".equals(width) ? "D" : null;
+            if (size != null) {
+                value.offset = byteNumber + "." + bitNumber;
+                value.readable = !value.missingLid;
+            }
+        }
+        if (!value.missingLid) {
+            value.memAddress = DBValue.addressKey(value.relationId, value.lid);
+            if (value.readable && flatList != null) flatList.put(value.memAddress, value);
+        }
+        return value;
+    }
+
+    private static long[] appendLid(long[] parent, long id) {
+        long[] path = Arrays.copyOf(parent, parent.length + 1);
+        path[parent.length] = id;
+        return path;
+    }
+
+    private static DBValue.DBValueType arrayElementType(String name) {
+        try {
+            return DBValue.DBValueType.valueOf(name.trim().toUpperCase(Locale.ROOT));
+        } catch (IllegalArgumentException ignored) {
+            return DBValue.DBValueType.UNKNOWN;
+        }
+    }
+	private static JsonNode findSubPart(JsonNode subParts, String index) {
+		// Accept an index-keyed object as well as XML SubPart elements with @Index.
+		if (index.isEmpty()) return null;
+		if (subParts.isObject() && subParts.has(index)) return subParts.get(index);
+		JsonNode parts = subParts.has("Part") ? subParts.path("Part")
+				: subParts.has("SubPart") ? subParts.path("SubPart") : subParts;
+		if (parts.isObject() && index.equals(memberAttribute(parts, "Index"))) return parts;
+		if (parts.isObject() && parts.has("Payload") && !parts.has("@Index") && !parts.has("Index") && "0".equals(index)) return parts;
+		for (JsonNode part : parts) {
+			if (part.isObject() && index.equals(memberAttribute(part, "Index"))) return part;
+		}
+		// Some JSON producers represent SubParts as a positional array.
+		if (parts.isArray()) {
+			boolean indexed = false;
+			for (JsonNode part : parts) indexed |= part.has("@Index") || part.has("Index");
+			if (!indexed) {
+				try { return parts.get(Integer.parseInt(index)); }
+				catch (NumberFormatException ignored) { return null; }
+			}
+		}
+		return null;
+	}
+
+	private static String memberAttribute(JsonNode member, String name) {
+		JsonNode attribute = member.get("@" + name);
+		if (attribute == null) attribute = member.path(name);
+		return attribute.asText("");
+	}
+
+	public void readAdressBook(AnalyzerFrontendRequest ifr) {
+		this.openSession(ifr.ip, ifr.ip, (short) DEFAULT_IBA_THREAD_TICK);
+	}
+	
+
+	public void refreshSession(AnalyzerFrontendRequest ifr) {
+		Session s = this.sessions.get(ifr.ip);
+		if (s != null && s.connection != null) {
+			s.connection.connectionState = ConnectionState.NO_CONNECTION;
+		}
+	}
+
+	public void uploadObservingValues(String ip, ArrayList<DBValue> values) {
+		Session s = this.sessions.get(ip);
+		if (s != null) {
+			s.updateObservingValues(values);
+		}
+	}
+
+	public void handleIbaUpdateValue(AnalyzerUpdateValueRequest request) {
+		Session s = this.sessions.get(request.ip);
+		if (s != null) {
+			s.updateSetValues(request);
+		}
+	}
+
+}

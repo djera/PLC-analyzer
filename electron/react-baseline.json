@@ -1,0 +1,78 @@
+{
+  "source": "C:\\Users\\Ledinek\\Documents\\Projects\\universal\\frontend\\src\\app\\containers\\IBA",
+  "captured": "2026-09-18T09:31:47.660Z",
+  "files": [
+    {
+      "path": "assets/comparison-different.svg",
+      "sha256": "058ad1aad05991ccbbf7095282685e13a5bb1848cac6c44689b28d1109006305"
+    },
+    {
+      "path": "assets/comparison-identical.svg",
+      "sha256": "632a1cb32dad1c39e3caf483534b6385d4a631c43e40ee8ae6c376953c039094"
+    },
+    {
+      "path": "assets/iba-logo.png",
+      "sha256": "f7594d1c49cb013fdae81f9a282b719bd958af35f90a196467971a5d40195898"
+    },
+    {
+      "path": "checkIbaStateHashes.js",
+      "sha256": "0e2afb417ad0aa72e8a966f1669e9b1db903b6874b79b6b923c7b868f351b071"
+    },
+    {
+      "path": "graphTiming.js",
+      "sha256": "4b8357df1af41aae3f3ef25fcad0236e3d79fd3948f133d2e7d8e903e870bb78"
+    },
+    {
+      "path": "helpers.js",
+      "sha256": "8a9479c40392d5c46d3cbdf378ec0aaff338d8a6254379f03cecd5be7ee046c9"
+    },
+    {
+      "path": "index.js",
+      "sha256": "165b0f642e17acbdabc4882ffcac79fa1e32f03e3420805ac0e375a34f598adf"
+    },
+    {
+      "path": "Ipv4Input.js",
+      "sha256": "731d5021627f3d723829a08baece7b1df27fa55c8ed3ee4e36677046278d9126"
+    },
+    {
+      "path": "MonitoringGraphsPanel.js",
+      "sha256": "f3ad6760594538be7342eeecc1e08dd1bded3d7d2eacf70afd91aebbd4a178ab"
+    },
+    {
+      "path": "MonitoringTable.css",
+      "sha256": "54822772592f6598d1188ca16704a06209376f9a4adfd64e638173213bb80b8d"
+    },
+    {
+      "path": "MonitoringTable.js",
+      "sha256": "a2fb553f4ff27610b5fad927cf4986e39e3e5a0214ef7ab5470f52b90027e990"
+    },
+    {
+      "path": "MonitoringWriteButton.js",
+      "sha256": "e6d1f826ffb3ac0a72331f6699104183300cef2fa7d714026c69803a44d080a8"
+    },
+    {
+      "path": "observing-hash.mjs",
+      "sha256": "dbb92476e9d6dbd0e89cc1ebb05f29fc1925674ae8de78eddbcb7392d896716d"
+    },
+    {
+      "path": "ReadingField.js",
+      "sha256": "49bfbdf9f9059f0d4c8dd9aca60dcb5ed11835f8371f908a8699804bc60a37c9"
+    },
+    {
+      "path": "readingStore.js",
+      "sha256": "e3d70dab03938932cebdd334e237b74318b56e885b440de853ff1ec94131086e"
+    },
+    {
+      "path": "sessionCache.js",
+      "sha256": "d880652b9e0094dd4620898d8050a04cf2750052031a95f3b4c4e4dfcb8943c0"
+    },
+    {
+      "path": "SortableGroupItems.js",
+      "sha256": "ff0d61f6cdd8eeb989d85c9f0dd1432981aa15802277914471eeed1a082e8f4e"
+    },
+    {
+      "path": "useIbaWebSocket.js",
+      "sha256": "1fabd923ea358e6c3c0458e284a463449e171366b9618cb8d6d0f00c3411ffe4"
+    }
+  ]
+}

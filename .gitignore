@@ -1,0 +1,9 @@
+bin/
+target/
+resources/application.properties
+hs_err_pid1.log
+lineStatus.json
+config/
+backups/
+*.class
+.idea

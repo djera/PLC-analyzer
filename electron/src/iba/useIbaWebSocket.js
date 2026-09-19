@@ -1,0 +1,229 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { v4 as uuidv4 } from 'uuid';
+import pako from 'pako';
+import { createReadingStore } from './readingStore';
+import { cacheSnapshot, readSessionCache, writeSessionCache } from './sessionCache';
+
+export function decodeSessionData(payload) {
+  let session = payload;
+  if (typeof payload === 'string') {
+    const bytes = Uint8Array.from(atob(payload), (character) => character.charCodeAt(0));
+    session = JSON.parse(pako.ungzip(bytes, { to: 'string' }));
+  }
+  if (!session || typeof session !== 'object' || Array.isArray(session)) throw new Error('Invalid IBA session object');
+  return session;
+}
+
+export default function useIbaWebSocket() {
+  const [clientUUID] = useState(() => uuidv4());
+  const [currentSchema] = useState(0);
+  const [sessions, setSessions] = useState({});
+  const [groups, setGroups] = useState([]);
+  const [cacheReady, setCacheReady] = useState(false);
+  const [endpoint] = useState(() => {
+    const url = new URL((window.ibaDesktop?.endpoint || process.env.REACT_APP_IBA_LOCALHOST?.trim()) || '/iba/ws', window.location.origin);
+    if (url.protocol === 'http:') url.protocol = 'ws:';
+    else if (url.protocol === 'https:') url.protocol = 'wss:';
+    return url;
+  });
+  const savedCache = useRef(null);
+  const cacheWrites = useRef(Promise.resolve());
+  const [readingStore] = useState(createReadingStore);
+  useEffect(() => readingStore.startStaleChecks(), [readingStore]);
+  const sessionsRef = useRef(sessions);
+  const updateSessions = useCallback((update) => {
+    const next = typeof update === 'function' ? update(sessionsRef.current) : update;
+    sessionsRef.current = next;
+    setSessions(next);
+  }, []);
+  useEffect(() => {
+    let cancelled = false;
+    readSessionCache(endpoint.host)
+      .then((cached) => {
+        if (cancelled || !cached) return;
+        const clean = cacheSnapshot(cached);
+        if (clean.sessions && typeof clean.sessions === 'object' && !Array.isArray(clean.sessions)) updateSessions(clean.sessions);
+        if (Array.isArray(clean.groups)) setGroups(clean.groups);
+      })
+      .catch((error) => console.warn('Unable to restore IBA cache', error))
+      .finally(() => {
+        if (!cancelled) setCacheReady(true);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [endpoint, updateSessions]);
+  useEffect(() => {
+    if (!cacheReady) return;
+    const snapshot = cacheSnapshot({ sessions, groups });
+    const serialized = JSON.stringify(snapshot);
+    if (serialized === savedCache.current) return;
+    savedCache.current = serialized;
+    cacheWrites.current = cacheWrites.current
+      .then(() => writeSessionCache(endpoint.host, snapshot))
+      .catch((error) => {
+        savedCache.current = null;
+        console.warn('Unable to save IBA cache', error);
+      });
+  }, [sessions, groups, cacheReady, endpoint]);
+  const [observingResponses, setObservingResponses] = useState({});
+  const [ws, setWs] = useState({ 'current-iba-state': null });
+  const [connected, setConnected] = useState(false);
+  const socketRef = useRef(null);
+  const sendPacket = useCallback((message) => {
+    const socket = socketRef.current;
+    if (!socket || socket.readyState !== WebSocket.OPEN) return false;
+    socket.send(JSON.stringify(message));
+    return true;
+  }, []);
+  const sendMessage = useCallback(
+    (data, identifier) => {
+      const socket = socketRef.current;
+      if (!socket || socket.readyState !== WebSocket.OPEN) {
+        console.warn('IBA WebSocket is not connected; message not sent:', identifier);
+        return false;
+      }
+      socket.send(JSON.stringify({ identifier, clientUUID, data }));
+      return true;
+    },
+    [clientUUID]
+  );
+  useEffect(() => {
+    if (!cacheReady) return undefined;
+    const url = endpoint.toString();
+
+    let disposed = false;
+    let watchdog;
+    let retry;
+    let detach = () => {};
+    const disconnect = () => {
+      clearTimeout(watchdog);
+      detach();
+      const socket = socketRef.current;
+      socketRef.current = null;
+      setConnected(false);
+      if (socket && (socket.readyState === WebSocket.CONNECTING || socket.readyState === WebSocket.OPEN)) socket.close();
+    };
+    const reconnect = () => {
+      if (disposed) return;
+      disconnect();
+      clearTimeout(retry);
+      retry = setTimeout(connect, 2000);
+    };
+    const resetWatchdog = () => {
+      clearTimeout(watchdog);
+      watchdog = setTimeout(reconnect, 10000);
+    };
+    function connect() {
+      if (disposed) return;
+      let socket;
+      try {
+        socket = new WebSocket(url);
+        socketRef.current = socket;
+      } catch (error) {
+        console.error('Unable to create IBA WebSocket', error);
+        retry = setTimeout(connect, 2000);
+        return;
+      }
+
+      const handleOpen = () => {
+        setConnected(true);
+        resetWatchdog();
+        sendMessage({ currentSchema }, 'iba-connect');
+      };
+
+      socket.addEventListener('open', handleOpen);
+      const handleMessage = (event) => {
+        let message;
+        try {
+          message = JSON.parse(event.data);
+        } catch (error) {
+          console.warn('Invalid IBA WebSocket JSON', error);
+          return;
+        }
+        if (message?.identifier === 'actual-values') {
+          readingStore.receive(message, sessionsRef.current);
+          return;
+        }
+        if (message?.identifier === 'request-data') {
+          if (message.clientUUID !== clientUUID || typeof message.ip !== 'string' || !message.ip.trim()) return;
+          const { ip, data, dataType } = message;
+          if (dataType === 'session') {
+            try {
+              const session = decodeSessionData(data);
+              readingStore.seed(ip, session);
+              updateSessions((current) => ({ ...current, [ip]: session }));
+            } catch (error) {
+              console.warn('Unable to decode IBA session data', error);
+            }
+          } else if (dataType === 'observing' && Array.isArray(data)) {
+            readingStore.seed(ip, data);
+            updateSessions((current) => ({ ...current, [ip]: { ...current[ip], observingList: data } }));
+            setObservingResponses((current) => ({ ...current, [ip]: data }));
+          }
+          return;
+        }
+        if (message?.identifier === 'current-state') {
+          const state = message.data;
+          resetWatchdog();
+          if (
+            state &&
+            typeof state === 'object' &&
+            !Array.isArray(state) &&
+            (Object.prototype.hasOwnProperty.call(state, 'sessionManager') || Object.prototype.hasOwnProperty.call(state, 'sessionManagerhash')) &&
+            state.sessions &&
+            typeof state.sessions === 'object' &&
+            !Array.isArray(state.sessions)
+          ) {
+            updateSessions((current) => {
+              const ips = Object.keys(state.sessions);
+              const hasSession = (ip) => Object.prototype.hasOwnProperty.call(current, ip);
+              let changed = ips.length !== Object.keys(current).length;
+              const next = Object.fromEntries(
+                ips.map((ip) => {
+                  const exists = hasSession(ip);
+                  const session = exists ? current[ip] : { schemaHash: 0 };
+                  const connectionState = state.sessions[ip]?.connectionState;
+                  const connected = state.sessions[ip]?.connected === true;
+                  if (!exists || session.connectionState !== connectionState || session.connected !== connected) {
+                    changed = true;
+                    return [ip, { ...session, connectionState, connected }];
+                  }
+                  return [ip, session];
+                })
+              );
+              return changed ? next : current;
+            });
+            setWs((current) => ({ ...current, 'current-iba-state': state }));
+          }
+          return;
+        }
+        if (message?.identifier !== 'latestSnapshot') return;
+        const nextSessions = message.data?.map?.sessions;
+        if (nextSessions && typeof nextSessions === 'object' && !Array.isArray(nextSessions)) {
+          Object.entries(nextSessions).forEach(([ip, session]) => readingStore.seed(ip, session));
+          console.log('next sessions', nextSessions);
+          updateSessions(nextSessions);
+        }
+      };
+      socket.addEventListener('message', handleMessage);
+      socket.addEventListener('close', reconnect);
+      socket.addEventListener('error', reconnect);
+      detach = () => {
+        socket.removeEventListener('open', handleOpen);
+        socket.removeEventListener('message', handleMessage);
+        socket.removeEventListener('close', reconnect);
+        socket.removeEventListener('error', reconnect);
+      };
+      resetWatchdog();
+    }
+    connect();
+
+    return () => {
+      disposed = true;
+      clearTimeout(retry);
+      disconnect();
+    };
+  }, [clientUUID, currentSchema, sendMessage, readingStore, updateSessions, cacheReady, endpoint]);
+  return { sendMessage, sendPacket, sessions, groups, setGroups, observingResponses, ws, connected, clientUUID, readingStore };
+}

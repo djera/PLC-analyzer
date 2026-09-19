@@ -1,0 +1,810 @@
+package djera.analyzer;
+
+import java.io.ByteArrayOutputStream;
+import java.io.DataInputStream;
+import java.io.DataOutputStream;
+import java.io.IOException;
+import java.net.InetSocketAddress;
+import java.net.Socket;
+import java.net.SocketAddress;
+import java.net.SocketTimeoutException;
+import java.nio.ByteBuffer;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.LinkedList;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import com.nimbusds.jose.util.StandardCharset;
+
+import djera.analyzer.Telegram.Type;
+import djera.analyzer.models.DBValue;
+import djera.analyzer.models.S7AddressList;
+import djera.analyzer.models.S7CommPlusPacket;
+import djera.analyzer.models.S7CommPlusRequests;
+import djera.analyzer.models.SetMultiVariablesData;
+import djera.analyzer.models.S7AddressList.ReadState;
+import djera.analyzer.models.S7CommPlusPacket.GetVariableSubstreamedRequest;
+import djera.analyzer.models.S7CommPlusPacket.ItemAddress;
+import djera.analyzer.models.S7CommPlusRequests.GetMultiVariablesRequest;
+import djera.analyzer.models.S7CommPlusRequests.SetMultiVariablesRequest;
+import djera.session.manager.Session;
+
+public class PLCS7PlusConn implements Runnable {
+	private final Session owner;
+
+	final Logger logger = LoggerFactory.getLogger(PLCS7PlusConn.class);
+	
+	public enum ConnectionState {
+	   NO_CONNECTION,
+	   TCP_CONNECTION,
+	   INITIAL_COTP_SENT,
+	   COTP_ESTABLISHED,
+	   V1_START,
+	   V1_ESTABLISHED,
+	   V2_START,
+	   V2_ESTABLISHED,
+	   V3_GETVARSUBSTREAMED_START,
+	   V3_GETVARSUBSTREAMED_ESTABLISHED,
+	   V3_ROOT_EXPLORE_START, 
+	   AS_ROOT_ESTABLISHED, 
+	   ADDRESS_BOOK_SUBSCRIPTION_START, 
+	   V3_FETCH_ADDRESS_BOOK,
+	   V3_DB_3_INIT,
+	   V3_GET_MULTIVARIABLE_SENT,
+	   V3_GET_MULTIVARIABLE_RECEIVED,
+	   V3_SET_MULTIVARIABLE_SENT,
+	   V3_SET_MULTIVARIABLE_RECEIVED,
+	   DELETE_OBJECT,
+	   WAIT_FOR_COMMAND 
+	}
+	
+	// COTP
+    private static final byte COTP_SRC_REF    		= 0x01;
+    private static final byte COTP_DST_REF 			= 0x00;
+    private static final String COTP_SRC_REF_STR    = "\0\0";
+    private static final String COTP_DST_REF_STR 	= "SIMATIC-ROOT-ES";
+    
+    // S7P Header pos
+    private static final int HEADER_POS 		    = 8;
+    private static final int DUMMY_DIGEST_LENGTH	= 0x20;
+    
+    // Error Codes
+    public static final int errTCPConnectionFailed = 0x0001;
+    public static final int errTCPDataSend         = 0x0002;
+    
+    // Substream IDs
+    private static final long CPU_PROXY_ID = 0x31;
+    private static final long CPU_PROXY_ID_ARRAY = 2256;
+	private static final long ASROOT_RID = 0x01;  
+    private static final long ASROOT_RID_ARRAY = 2459;
+    
+	public String PLCName;
+	public String PLCIp;
+	
+	public volatile ConnectionState connectionState = ConnectionState.NO_CONNECTION;
+	public volatile boolean connected = false;
+    public volatile int lastError = 0;
+    public short readDelay = 5;
+    
+    private int sequenceNumber = 0;
+    private int waitingOnResponses = 0;
+	private Socket tcpSocket;
+	private DataInputStream inStream;
+	private DataOutputStream outStream;
+	private ByteBuffer byteBuffer = ByteBuffer.allocate(16384 * 1024);
+	
+	// server challenge - root data
+	private AuthorizationData authData = null;
+	public volatile S7CommPlusPacket rootObject = null;
+	
+	private boolean encryptionEstablished;
+	private volatile boolean running = true;
+	public SetMultiVariablesData currentVarSetObject;
+	
+	public PLCS7PlusConn(Session owner, String name, String ip, short refreshTime) {
+		this.owner = java.util.Objects.requireNonNull(owner, "owner");
+		this.PLCName = name;
+		this.PLCIp = ip;
+		this.readDelay = refreshTime;
+	}
+	
+    private int TCPConnect() {
+		if (!running) return errTCPConnectionFailed;
+        // A replacement transport starts a new S7 session, never reuses its keys/counters.
+        authData = null;
+        encryptionEstablished = false;
+        rootObject = null;
+        sequenceNumber = 0;
+        waitingOnResponses = 0;
+        byteBuffer.clear();
+        SocketAddress sockaddr = new InetSocketAddress(this.PLCIp, 102);
+        this.lastError=0;
+        try {                       
+	        	Socket socket = new Socket();
+	        	this.tcpSocket = socket;
+	        	socket.connect(sockaddr,5000);
+	        	if (!running) {
+	        		socket.close();
+	        		return errTCPConnectionFailed;
+	        	}
+            socket.setTcpNoDelay(true);
+            socket.setSoTimeout(10); // Poll with read(), so a remote FIN is observable.
+            this.inStream = new DataInputStream(socket.getInputStream());
+            this.outStream = new DataOutputStream(socket.getOutputStream());       
+            this.connected = true;
+            this.connectionState = ConnectionState.TCP_CONNECTION;
+        } catch (IOException e) {
+            closeTransport();
+        	this.lastError = errTCPConnectionFailed;
+        }       
+        return this.lastError;
+    }
+    
+    private void sendPacket(byte[] buffer) {
+        this.lastError = 0;
+        try {
+			if (!running || this.outStream == null) return;
+            this.outStream.write(buffer,0,buffer.length);
+            this.outStream.flush();
+        } catch (IOException ex) {
+            this.lastError = errTCPDataSend; 
+            closeTransport();
+        }
+    }
+
+	public void close() {
+		running = false;
+		closeTransport();
+	}
+
+	private synchronized void closeTransport() {
+		connected = false;
+		connectionState = ConnectionState.NO_CONNECTION;
+
+		if (tcpSocket != null) {
+			try {
+				tcpSocket.close();
+			} catch (IOException ignored) {
+			}
+		}
+
+		tcpSocket = null;
+		inStream = null;
+		outStream = null;
+        currentVarSetObject = null; // Never replay a write whose delivery is uncertain.
+	}
+ 
+    
+    public static byte[] cleanupStitchedPackets(byte[] stitched) {
+        if (stitched == null) {
+            throw new IllegalArgumentException("Stitched data cannot be null");
+        }
+
+        ByteArrayOutputStream cleaned = new ByteArrayOutputStream();
+        int packetStart = 0;
+        int expectedVersion = -1;
+
+        while (packetStart < stitched.length) {
+            requireRange(stitched, packetStart, 4, "TPKT header");
+
+            // TPKT: 03 00 <packet length:u16>
+            if (u8(stitched, packetStart) != 0x03
+                    || u8(stitched, packetStart + 1) != 0x00) {
+                throw new IllegalArgumentException(
+                    "Invalid TPKT header at offset " + packetStart
+                );
+            }
+
+            int tpktLength = u16(stitched, packetStart + 2);
+
+            if (tpktLength < 8) {
+                throw new IllegalArgumentException(
+                    "Invalid TPKT length " + tpktLength
+                        + " at offset " + packetStart
+                );
+            }
+
+            int packetEnd = packetStart + tpktLength;
+
+            if (packetEnd > stitched.length) {
+                throw new IllegalArgumentException(
+                    "Incomplete TPKT packet at offset " + packetStart + " " + tpktLength + " " + stitched.length
+                );
+            }
+
+            boolean lastPacket = packetEnd == stitched.length;
+
+            /*
+             * COTP:
+             *
+             * byte 0: LI — number of bytes following the LI byte
+             * common data header: 02 F0 80
+             */
+            int cotpStart = packetStart + 4;
+            requireRangeWithinPacket(
+                stitched, cotpStart, 1, packetEnd, "COTP header"
+            );
+
+            int cotpLength = 1 + u8(stitched, cotpStart);
+            int s7Start = cotpStart + cotpLength;
+
+            requireRangeWithinPacket(
+                stitched, s7Start, 4, packetEnd, "S7CommPlus header"
+            );
+
+            // S7CommPlus header: 72 <version> <declared length:u16>
+            int protocolId = u8(stitched, s7Start);
+            int version = u8(stitched, s7Start + 1);
+
+            if (protocolId != 0x72) {
+                throw new IllegalArgumentException(
+                    "Invalid S7CommPlus protocol ID at offset " + s7Start
+                );
+            }
+
+            if (version < 1 || version > 3) {
+                throw new IllegalArgumentException(
+                    "Unsupported S7CommPlus version " + version
+                );
+            }
+
+            if (expectedVersion == -1) {
+                expectedVersion = version;
+            } else if (version != expectedVersion) {
+                throw new IllegalArgumentException(
+                    "S7CommPlus version changed between fragments"
+                );
+            }
+
+            int payloadStart = s7Start + 4;
+            int payloadEnd = packetEnd;
+
+            /*
+             * V3 integrity section:
+             *
+             * <digest length:u8> <digest bytes> <actual payload>
+             */
+            if (version == 3) {
+                if (payloadStart >= payloadEnd) {
+                    throw new IllegalArgumentException(
+                        "V3 fragment is missing its integrity length"
+                    );
+                }
+
+                int digestLength = u8(stitched, payloadStart);
+                payloadStart++;
+
+                if (digestLength > payloadEnd - payloadStart) {
+                    throw new IllegalArgumentException(
+                        "V3 digest exceeds fragment boundary at offset "
+                            + packetStart
+                    );
+                }
+
+                payloadStart += digestLength;
+            }
+            
+            /*
+             * Only the final fragment has the trailer:
+             *
+             * 72 <matching version> 00 00
+             */
+            if (lastPacket) {
+                if (payloadEnd - payloadStart < 4) {
+                    throw new IllegalArgumentException(
+                        "Final fragment is missing the S7CommPlus trailer"
+                    );
+                }
+
+                int trailerStart = payloadEnd - 4;
+
+                if (u8(stitched, trailerStart) != 0x72
+                        || u8(stitched, trailerStart + 1) != version
+                        || u8(stitched, trailerStart + 2) != 0x00
+                        || u8(stitched, trailerStart + 3) != 0x00) {
+                    throw new IllegalArgumentException(
+                        "Invalid final S7CommPlus trailer"
+                    );
+                }
+
+                payloadEnd = trailerStart;
+            }
+
+            cleaned.write(
+                stitched,
+                payloadStart,
+                payloadEnd - payloadStart
+            );
+
+            packetStart = packetEnd;
+        }
+        
+        byte[] entireTelegram = cleaned.toByteArray();
+        return appendDummyTrailer(entireTelegram, expectedVersion);
+    }
+    
+
+	private static byte[] appendDummyTrailer(byte[] entireTelegram, int version) {
+		byte[] dummyDigest = {};
+		if (version == 3) {
+			dummyDigest = new byte[DUMMY_DIGEST_LENGTH+1];
+			dummyDigest[0] = DUMMY_DIGEST_LENGTH;	
+		}
+		byte[] s7T = {0x72, (byte) version, 0, 0};
+		int totalS7Length = dummyDigest.length + entireTelegram.length;
+		byte[] s7H = {0x72, (byte) version,  (byte) ((totalS7Length >>> 8) & 0xFF), (byte) (totalS7Length & 0xFF)};
+		byte[] s7C = merge(s7H, dummyDigest, entireTelegram, s7T);
+		int c = s7C.length + 3;
+		byte[] cotp = {0x03, 0x00, (byte) ((c  >>> 8) & 0xFF), (byte) (c  & 0xFF), 0x02, (byte) 0xf0, (byte) 0x80};
+		return merge(cotp, s7C);
+	}
+
+	private static void requireRangeWithinPacket(byte[] data, int offset, int length, int packetEnd, String description) {
+	    requireRange(data, offset, length, description);
+	    if (offset > packetEnd - length) {
+	        throw new IllegalArgumentException(description + " exceeds its TPKT packet boundary");
+	    }
+	}
+    
+    private static void requireRange(byte[] data, int offset, int length, String description) {
+
+        if (offset < 0 || length < 0 || offset > data.length - length) {
+            throw new IllegalArgumentException("Incomplete " + description + " at offset " + offset);
+        }
+    }
+    
+    public static byte[] merge(byte[]... arrays) {
+        int totalLength = 0;
+
+        for (byte[] array : arrays) {
+            if (array != null) {
+                totalLength += array.length;
+            }
+        }
+
+        byte[] result = new byte[totalLength];
+        int offset = 0;
+
+        for (byte[] array : arrays) {
+            if (array != null) {
+                System.arraycopy(array, 0, result, offset, array.length);
+                offset += array.length;
+            }
+        }
+
+        return result;
+    }
+
+    private static int u8(byte[] data, int offset) {
+        return data[offset] & 0xFF;
+    }
+
+    private static int u16(byte[] data, int offset) {
+        return (u8(data, offset) << 8) | u8(data, offset + 1);
+    }
+
+    private static void requireAvailable(byte[] data, int offset, int length, String field) {
+
+        if (offset < 0 || length < 0 || offset + length > data.length) {
+            throw new IllegalArgumentException("Incomplete " + field + " at offset " + offset);
+        }
+    }
+
+    private static void requireAvailableWithinPacket(byte[] data, int offset, int length, int packetEnd, String field) {
+        requireAvailable(data, offset, length, field);
+        if (offset + length > packetEnd) {
+            throw new IllegalArgumentException(field + " extends beyond its TPKT packet");
+        }
+    }
+    
+    private static boolean matches(ByteBuffer buffer, int position, byte[] sequence) {
+
+        if (position + sequence.length > buffer.limit()) {
+            return false;
+        }
+
+        for (int i = 0; i < sequence.length; i++) {
+
+            if (buffer.get(position + i) != sequence[i]) {
+            	System.out.println(buffer.get(position + i) + " BUFF");
+                return false;
+            }
+        }
+
+        return true;
+    }
+    
+    public static Telegram tryReadTelegram(ByteBuffer buffer, int bytesRead) {
+        while (buffer.hasRemaining()) {
+            int start = buffer.position();
+
+            /*
+             * TYPE 1
+             *
+             * 03 00 LL LL .....
+             *
+             * First 2 bytes = header
+             * Next 2 bytes  = telegram length
+             */
+            if (matches(buffer, start, Telegram.COTP_HEADER)) {
+				Telegram telegram = tryReadLengthTelegram(buffer, start, Telegram.Type.COTP, bytesRead);
+
+                if (telegram != null) {
+                    return telegram;
+                }
+
+                // Correct header, but telegram is incomplete.
+                // Wait for more network data.
+                buffer.position(start);
+                return null;
+            }
+
+            /*
+             * Unknown byte.
+             *
+             * Skip it and keep searching for a valid telegram header.
+             */
+            buffer.position(start + 1);
+        }
+
+        return null;
+    }
+    
+    private static Telegram tryReadLengthTelegram(ByteBuffer buffer, int start, Telegram.Type type, int bytesRead) {
+    	switch (type) {
+    		case COTP:
+			    // 2 header bytes + 2 length bytes
+		        final int HEADER_SIZE = 4;
+		        
+		        if (buffer.limit() - start < HEADER_SIZE) {
+		            return null;
+		        }
+		        
+		        int length = ((buffer.get(start + 2) & 0xFF) << 8) | (buffer.get(start + 3) & 0xFF);
+	    	        
+    	        // Sanity check - VERY important with network protocols
+    	        if (length < HEADER_SIZE || length > 100000) {
+    	            throw new IllegalStateException("Invalid telegram length: " + length);
+    	        }
+	
+		        Type s7PlusType = getS7PlusType(buffer, start);
+		        
+		        if (s7PlusType != null) {
+
+		        	int telegramEnd = findS7PlusTrailerEnd(buffer, start, s7PlusType);
+		        	if (telegramEnd < 0) {
+		        		return null;
+		        	}
+	
+		        	byte[] telegram = new byte[telegramEnd - start];
+		        	buffer.position(start);
+		        	buffer.get(telegram);
+		        	return new Telegram(s7PlusType, cleanupStitchedPackets(telegram));
+		        }
+	
+		        if (buffer.limit() - start < length) {
+		            // Part of telegram hasn't arrived yet
+		            return null;
+		        }
+		        
+		        byte[] telegram = new byte[length];
+		        buffer.position(start);
+		        buffer.get(telegram);
+		        
+		        return new Telegram(getTelegramType(telegram), telegram);
+	        default:
+	        	break;
+    	}
+    	return null;
+    }
+
+	private static Type getS7PlusType(ByteBuffer buffer, int start) {
+		if (buffer.limit() - start <= HEADER_POS) return null;
+		int protocolId = buffer.get(start + HEADER_POS - 1) & 0xff;
+		int version = buffer.get(start + HEADER_POS) & 0xff;
+		if (protocolId != 0x72) return null;
+		return version == 1 ? Type.S7PLUS_V1 : version == 2 ? Type.S7PLUS_V2 : version == 3 ? Type.S7PLUS_V3 : null;
+	}
+
+	private static int findS7PlusTrailerEnd(ByteBuffer buffer, int start, Type type) {
+		int expectedVersion = type == Type.S7PLUS_V1 ? 1 : type == Type.S7PLUS_V2 ? 2 : 3;
+		for (int offset = start + HEADER_POS + 1; offset <= buffer.limit() - 4; offset++) {
+			if (offset - start >= 4 && buffer.get(offset - 4) == 0 && buffer.get(offset - 3) == 0 && buffer.get(offset - 2) == 0 && buffer.get(offset - 1) == 0 && (buffer.get(offset) & 0xff) == 0x72 && (buffer.get(offset + 1) & 0xff) == expectedVersion && buffer.get(offset + 2) == 0 && buffer.get(offset + 3) == 0) {
+				return offset + 4;
+			}
+		}
+		return -1;
+	}
+    
+	private static Type getTelegramType(byte[] telegram) {
+		if (telegram.length > HEADER_POS) {
+			byte[] offsetHeader = { telegram[HEADER_POS-1], telegram[HEADER_POS] };
+			if (Arrays.equals(offsetHeader, Telegram.S7PLUS_V1_HEADER)) return Type.S7PLUS_V1;
+			else if (Arrays.equals(offsetHeader, Telegram.S7PLUS_V2_HEADER)) return Type.S7PLUS_V2;
+			else if (Arrays.equals(offsetHeader, Telegram.S7PLUS_V3_HEADER)) return Type.S7PLUS_V3;
+			else return Type.COTP;
+		}
+		return Type.MALFORMED;
+	}
+
+	@Override
+	public void run() {
+		byte[] receiveBytes = new byte[8192];
+
+		try {
+		while(running && !Thread.currentThread().isInterrupted()) {
+			if (!this.connected) {
+				int error = this.TCPConnect();
+				if (error > 0) {
+					System.out.println("PLC.java - error - " + this.PLCName);
+					try { Thread.sleep(1000); }
+                    catch (InterruptedException interrupted) {
+                        Thread.currentThread().interrupt();
+                        break;
+                    }
+                    continue;
+				}
+			} else {
+				this.connected = true;
+			}
+			
+			switch(this.connectionState) {
+				case NO_CONNECTION:
+					this.sequenceNumber = 0;
+					if (this.authData != null) {
+						this.authData.readIntegritySequence = 0;
+						this.authData.writeIntegritySequence = 0;
+						this.encryptionEstablished = false;
+					}
+					this.closeTransport();
+				case TCP_CONNECTION:
+					// send initial COTP packet
+					byte[] out = Cotp.connectionRequest(COTP_DST_REF, COTP_SRC_REF, 1024, COTP_SRC_REF_STR.getBytes(StandardCharset.UTF_8), COTP_DST_REF_STR.getBytes(StandardCharset.UTF_8));
+					this.sendPacket(out);
+					this.connectionState = ConnectionState.INITIAL_COTP_SENT;
+				case INITIAL_COTP_SENT:
+					break;
+				case COTP_ESTABLISHED: 
+					byte[] outV1 = S7CommPlusRequests.v1CommInit(this.sequenceNumber).encodeTcpPayload();
+					this.sendPacket(outV1);
+					this.connectionState = ConnectionState.V1_START;
+					break;
+				case V1_ESTABLISHED:
+					byte[] outV2 = S7CommPlusRequests.v2SetMultiVariable(this.authData, this.sequenceNumber).encodeTcpPayload();
+					this.sendPacket(outV2);
+					this.connectionState = ConnectionState.V2_START;
+					break;
+				case V2_ESTABLISHED:
+					byte[] outGetVarSubStreamed = S7CommPlusRequests.v3GetVariableSubstreamed(this.authData, this.sequenceNumber, new GetVariableSubstreamedRequest(this.authData.primaryObject, new long[] {1842}, S7CommPlusRequests.getDefaultObject(), 0)).encodeTcpPayload();
+					this.sendPacket(outGetVarSubStreamed);
+					if (this.rootObject == null) {
+						this.connectionState = ConnectionState.V3_GETVARSUBSTREAMED_START;
+					} else {
+						this.connectionState = ConnectionState.WAIT_FOR_COMMAND;
+					}
+					break;
+				case V3_GETVARSUBSTREAMED_ESTABLISHED:
+					byte[] explore = S7CommPlusRequests.v3ExploreASRoot(this.authData, this.sequenceNumber).encodeTcpPayload();
+					this.sendPacket(explore);
+					this.connectionState = ConnectionState.V3_ROOT_EXPLORE_START;
+					break;
+				case AS_ROOT_ESTABLISHED:
+					// SEND CPUPROXY, ASROOT_RID SUBSCRIPTION - needs to be done better later
+					this.sendPacket(
+							S7CommPlusRequests.v3GetVariableSubstreamed(
+							this.authData, this.sequenceNumber, new GetVariableSubstreamedRequest(CPU_PROXY_ID, new long[] {CPU_PROXY_ID_ARRAY}, S7CommPlusRequests.getDefaultObject(), this.sequenceNumber)
+					).encodeTcpPayload());
+					this.sequenceNumber++;
+					this.sendPacket(
+							S7CommPlusRequests.v3GetVariableSubstreamed(
+							this.authData, this.sequenceNumber, new GetVariableSubstreamedRequest(ASROOT_RID, new long[] {ASROOT_RID_ARRAY}, S7CommPlusRequests.getDefaultObject(), this.sequenceNumber)
+					).encodeTcpPayload());
+					this.connectionState = ConnectionState.ADDRESS_BOOK_SUBSCRIPTION_START;
+					break;
+				case V3_FETCH_ADDRESS_BOOK:
+					S7AddressList next = this.rootObject != null ? this.rootObject.getNextToRead() : null;
+					if (next != null) {
+						this.sequenceNumber++;
+						this.authData.readIntegritySequence++;
+						this.sendPacket(S7CommPlusRequests.v3ExploreDB(this.authData, next.relationId, this.sequenceNumber).encodeTcpPayload());						
+						next.readState = ReadState.SENT;
+					} else {
+						boolean addressBookFinished = this.rootObject != null ? this.rootObject.allRead() : true;
+						if (addressBookFinished) {
+							this.rootObject.addressBookFinished = true;
+							this.connectionState = ConnectionState.WAIT_FOR_COMMAND;
+						}
+					}
+					break;
+				case V3_GET_MULTIVARIABLE_SENT:
+					break;
+				case V3_GET_MULTIVARIABLE_RECEIVED:
+					this.connectionState = ConnectionState.WAIT_FOR_COMMAND;
+					break;
+				case V3_SET_MULTIVARIABLE_SENT:
+					break;
+				case V3_SET_MULTIVARIABLE_RECEIVED:
+					this.connectionState = ConnectionState.WAIT_FOR_COMMAND;
+					break;
+				case DELETE_OBJECT:
+					break;
+				case WAIT_FOR_COMMAND:
+					if (this.currentVarSetObject != null) {
+						this.authData.writeIntegritySequence++;
+						this.sequenceNumber++;
+						SetMultiVariablesRequest getRequestObject = this.currentVarSetObject.getRequestObject(S7CommPlusRequests.getDefaultObject(), this.authData.writeIntegritySequence);
+						S7CommPlusPacket packet =  S7CommPlusRequests.v3SetMultiVariables(this.authData, this.sequenceNumber, getRequestObject);
+						this.sendPacket(packet.encodeTcpPayload());
+						this.connectionState = ConnectionState.V3_GET_MULTIVARIABLE_SENT;
+					} else {
+						ItemAddress[] readAddresses = owner.recordingSession.getCurrentVarReadObject();
+						if (readAddresses.length == 0) break;
+						this.authData.readIntegritySequence++;
+						GetMultiVariablesRequest readVariables = new S7CommPlusRequests.GetMultiVariablesRequest(0, readAddresses, S7CommPlusRequests.getDefaultObject(), this.authData.readIntegritySequence);					
+						this.sendPacket(S7CommPlusRequests.v3GetMultiVariables(this.authData, this.sequenceNumber, readVariables).encodeTcpPayload());
+						this.connectionState = ConnectionState.V3_GET_MULTIVARIABLE_SENT;
+					}
+					break;
+				default:
+					break;
+			}
+			
+			if (!connected) {
+                connectionState = ConnectionState.NO_CONNECTION;
+                continue;
+            }
+			try {
+				int bytesRead = 0;
+                DataInputStream input = this.inStream;
+                if (input != null && this.byteBuffer.hasRemaining()) {
+                    try {
+                        bytesRead = input.read(receiveBytes, 0, Math.min(receiveBytes.length, this.byteBuffer.remaining()));
+                        
+                    } catch (SocketTimeoutException idle) {
+                        // No bytes yet; an idle connection is still healthy.
+                    }
+                    if (bytesRead == -1) {
+                        closeTransport();
+                        continue;
+                    }
+                    if (bytesRead > 0) this.byteBuffer.put(receiveBytes, 0, bytesRead);
+                }
+				
+				this.byteBuffer.flip();
+				Telegram telegram = tryReadTelegram(this.byteBuffer, bytesRead);
+				if (telegram != null) {
+					this.processTelegram(telegram);
+				}
+				this.byteBuffer.compact();
+			} catch (IOException e) {
+				if (running) e.printStackTrace();
+				closeTransport();
+			}
+			
+			try {
+				Thread.sleep(this.readDelay);
+			} catch (InterruptedException e) {
+				Thread.currentThread().interrupt();
+				break;
+			}
+		}
+		} finally {
+			closeTransport();
+		}
+	}
+
+	private void processTelegram(Telegram telegram) {
+		switch (telegram.getType()) {
+			case COTP:
+				this.connectionState = ConnectionState.COTP_ESTABLISHED;
+				this.sequenceNumber++;
+				break;
+			case S7PLUS_V1:
+				if (!this.encryptionEstablished) {
+					S7CommPlusPacket p = S7CommPlusPacket.parseTcpPayload(telegram.data);
+					this.authData = p.extractSessionKey();				
+					this.connectionState = ConnectionState.V1_ESTABLISHED;
+					this.sequenceNumber++;
+					break;	
+				}
+			case S7PLUS_V2:
+				S7CommPlusPacket setMultiV = S7CommPlusPacket.parseTcpPayload(telegram.data);
+				boolean connectionGood = setMultiV.checkResponse(); // to-do later
+				if (connectionGood) this.connectionState = ConnectionState.V2_ESTABLISHED;
+				this.encryptionEstablished = true;
+				this.sequenceNumber++;
+				break;
+			case S7PLUS_V3:
+//				System.out.println("HEX " + telegram.data.length);
+//				S7UtilsTests.printHex(telegram.data);
+				S7CommPlusPacket v3P = S7CommPlusPacket.parseTcpPayload(telegram.data);
+				this.processV3(v3P);
+			default:
+				break;
+		}
+	}
+
+	private void processV3(S7CommPlusPacket v3p) {
+		if (v3p != null) {
+			switch (v3p.opcode) {
+				case RESPONSE:
+//					this.sequenceNumber++;
+					this.checkResponse(v3p);
+					break;
+				default:
+					System.out.println("V3P - Unknown OPCODE " + v3p.opcode.code());
+					break;
+			}
+		} else {
+			System.out.println("V3 TELEGRAM NULL!");
+		}
+	}
+
+	private void checkResponse(S7CommPlusPacket v3p) {
+		switch (v3p.function) {
+			case CREATE_OBJECT:
+				break;
+			case GET_VAR_SUBSTREAMED:
+				// only change if initial get_var_substreamed for PLC root
+				if (this.connectionState == ConnectionState.V3_GETVARSUBSTREAMED_START)
+					this.connectionState = ConnectionState.V3_GETVARSUBSTREAMED_ESTABLISHED;
+				if (this.connectionState == ConnectionState.ADDRESS_BOOK_SUBSCRIPTION_START) {
+					this.waitingOnResponses++;
+					if (this.waitingOnResponses == 2) {
+						this.connectionState = ConnectionState.V3_FETCH_ADDRESS_BOOK;
+						this.authData.readIntegritySequence = 3;
+					}
+				}
+				break;
+			case EXPLORE:
+				boolean isASRoot = v3p.checkRoot();
+				if (isASRoot) {
+					this.rootObject = v3p;
+					ArrayList<S7AddressList> list = v3p.getReadableAddressList();
+					this.rootObject.addressBookList = list;
+					this.connectionState = ConnectionState.AS_ROOT_ESTABLISHED;
+					this.sequenceNumber--;
+				} 
+				if (this.connectionState == ConnectionState.V3_FETCH_ADDRESS_BOOK) {
+					if (v3p.rootObject != null && this.rootObject != null && this.rootObject.addressBookList != null) {
+						this.rootObject.setAddressBookListItem(v3p);
+					}
+				}
+				break;
+			case GET_MULTIVARIABLES:
+//				S7UtilsTests.printOutValues(v3p);
+				this.updateActualValues(this.rootObject, v3p);
+				this.connectionState = ConnectionState.V3_GET_MULTIVARIABLE_RECEIVED;
+				break;
+			case SET_MULTIVARIABLES:
+				this.currentVarSetObject = null;
+				this.connectionState = ConnectionState.V3_SET_MULTIVARIABLE_RECEIVED;
+				break;
+			default:
+				System.out.println("V3P - Unknown FUNCTION " + v3p.function.code());
+				break;
+		}
+	}
+
+	private void updateActualValues(S7CommPlusPacket rootObject, S7CommPlusPacket values) {
+		if (owner != null) {
+			owner.updateActualValues(rootObject, values, owner.recordingSession);
+		}
+	}
+
+	public void setObservingItems(ArrayList<DBValue> observingList) {
+		ItemAddress[] newList = new ItemAddress[observingList.size()];
+		for (int i=0; i<observingList.size(); i++) {
+            if (!observingList.get(i).readable) {
+                throw new IllegalArgumentException("Member is not readable as DB data: " + observingList.get(i).name);
+            }
+            if (observingList.get(i).lid == null || observingList.get(i).lid.length == 0) {
+                throw new IllegalArgumentException("Missing LID path for " + observingList.get(i).name);
+            }
+			newList[i] = 
+				new S7CommPlusPacket.ItemAddress(observingList.get(i).relationId, observingList.get(i).getAccessSubArea(), observingList.get(i).lid);
+		}
+		owner.recordingSession.updateSignals(observingList, newList);
+	}
+}
+

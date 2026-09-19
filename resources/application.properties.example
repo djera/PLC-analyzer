@@ -1,0 +1,4 @@
+ws-port=9000
+db-server=localhost:5432
+db-user=ledinek
+db-password=ledinek

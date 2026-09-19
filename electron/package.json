@@ -1,0 +1,81 @@
+{
+  "name": "iba-electron",
+  "version": "1.0.3",
+  "private": true,
+  "description": "Standalone PLC analyzer application",
+  "author": "IBA",
+  "main": "electron/main.cjs",
+  "scripts": {
+    "sync:iba": "node scripts/sync-iba.mjs",
+    "build": "node scripts/build.mjs",
+    "start": "electron .",
+    "test": "node --test tests/core.test.cjs",
+    "test:ui": "node tests/electron-smoke.cjs",
+    "package:win": "npm run build && electron-builder --win nsis zip --x64"
+  },
+  "dependencies": {
+    "ws": "8.18.3"
+  },
+  "devDependencies": {
+    "@emotion/react": "11.14.0",
+    "@emotion/styled": "11.14.1",
+    "@mui/material": "5.16.7",
+    "@mui/icons-material": "5.16.7",
+    "react": "18.2.0",
+    "react-dom": "18.2.0",
+    "prop-types": "15.8.1",
+    "recharts": "2.12.7",
+    "pako": "2.1.0",
+    "uuid": "9.0.1",
+    "electron": "44.4.1",
+    "electron-builder": "26.15.3",
+    "esbuild": "0.28.2",
+    "@playwright/test": "1.63.0"
+  },
+  "build": {
+    "appId": "com.iba.monitoring",
+    "productName": "PLC analyzer",
+    "asar": true,
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "electron/**/*",
+      "renderer/**/*",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "resources/core",
+        "to": "core",
+        "filter": [
+          "iba-core.jar",
+          "application.properties"
+        ]
+      },
+      {
+        "from": "resources/runtime",
+        "to": "runtime"
+      },
+      {
+        "from": "resources/keys",
+        "to": "keys"
+      }
+    ],
+    "win": {
+      "target": [
+        "nsis",
+        "zip"
+      ],
+      "signAndEditExecutable": false
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true
+    },
+    "artifactName": "PLC-analyzer-${version}-${arch}.${ext}"
+  }
+}
