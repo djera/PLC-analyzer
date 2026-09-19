@@ -34,6 +34,11 @@ public class Line implements Runnable {
 	}
 
 	private void initLine() {
+		try {
+			this.sessionManager.updateSessions(true);
+		} catch (Exception e) {
+			e.printStackTrace();
+		}
 	}
 
     public void startSessionPersistence() {
@@ -73,7 +78,7 @@ public class Line implements Runnable {
 			 */
 			
 			try {
-				this.sessionManager.updateSessions();
+				this.sessionManager.updateSessions(false);
 			} catch (Exception e) {
 				e.printStackTrace();
 			}

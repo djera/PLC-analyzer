@@ -10,10 +10,12 @@ import java.util.Properties;
 /** PostgreSQL connection settings and one-time database initialization. */
 public final class PostgresDatabase {
     private final String server;
+    private final String databaseName;
     private final Properties credentials = new Properties();
 
     public PostgresDatabase(Properties configuration) {
         server = required(configuration, "db-server").trim();
+        databaseName = required(configuration, "db-database").trim();
         // Accept host[:port] (including bracketed IPv6), not a JDBC URL or URL parameters.
         if (!server.matches("(?:[a-zA-Z0-9_.-]+|\\[[0-9a-fA-F:]+\\])(?::[0-9]{1,5})?")) {
             throw new IllegalArgumentException("db-server must be a PostgreSQL host[:port]");
@@ -24,7 +26,7 @@ public final class PostgresDatabase {
         credentials.setProperty("password", password);
         credentials.setProperty("connectTimeout", "5");
         credentials.setProperty("socketTimeout", "10");
-        credentials.setProperty("ApplicationName", "IBA");
+        credentials.setProperty("ApplicationName", "PLCANALYZER");
     }
 
     private static String required(Properties configuration, String key) {
@@ -36,7 +38,7 @@ public final class PostgresDatabase {
     }
 
     public Connection openConnection() throws SQLException {
-        return connect("liba");
+        return connect(databaseName);
     }
 
     private Connection connect(String database) throws SQLException {
@@ -62,7 +64,7 @@ public final class PostgresDatabase {
         try (Connection admin = connect("postgres"); Statement statement = admin.createStatement()) {
             admin.setAutoCommit(true);
             try {
-                statement.executeUpdate("CREATE DATABASE liba");
+                statement.executeUpdate("CREATE DATABASE " + databaseName);
             } catch (SQLException e) {
                 // Another application instance may have created it since our first attempt.
                 // PostgreSQL can also report a catalog unique violation during that race.

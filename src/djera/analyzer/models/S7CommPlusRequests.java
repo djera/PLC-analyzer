@@ -29,11 +29,12 @@ import djera.analyzer.models.S7CommPlusPacket.USIntValue;
 
 public class S7CommPlusRequests {
 	
-	interface RequestBody {
+	interface RequestBody extends java.io.Serializable {
         void encode(ByteArrayOutputStream out);
   	}
 	
-    public static final class ObjectQualifier {
+    public static final class ObjectQualifier implements java.io.Serializable {
+        private static final long serialVersionUID = 1L;
         private final long id;
         private final List<StructField> fields = new ArrayList<StructField>();
 

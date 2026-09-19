@@ -67,7 +67,6 @@ public final class WsServer implements Runnable, AutoCloseable {
         registerHandler("iba-connect", (session, message) -> {
             System.out.println("iba-connect clientUUID: " + message.clientUUID);
             broadcastCurrentState();
-//            sendLatestSnapshot(session, message.clientUUID);
         });
         registerHandler("iba-subscribe", (session, message) -> {
             JsonElement sessionUUID = message.data != null && message.data.isJsonObject()
@@ -177,7 +176,7 @@ public final class WsServer implements Runnable, AutoCloseable {
             if (requestedSession == null) {
                 throw new IllegalArgumentException("Unknown PLC session: " + request.ip);
             }
-            requestedSession.refresh();
+            requestedSession.refresh(false);
             JsonElement snapshot = gson.toJsonTree(requestedSession.createWebStatusSnapshot());
             com.google.gson.JsonObject response = new com.google.gson.JsonObject();
             response.addProperty("identifier", "request-data");

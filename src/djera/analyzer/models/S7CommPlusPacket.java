@@ -62,7 +62,7 @@ public final class S7CommPlusPacket extends RealtimeSerializable {
     public S7Object rootObject;
 	public HashMap<String, Object> requestData;
 	public boolean addressBookFinished = false;
-	public boolean addressBookCompiled = false;
+	public volatile boolean addressBookCompiled = false;
 	 
 	public enum Opcode {
 		REQUEST(0x31),
@@ -414,7 +414,8 @@ public final class S7CommPlusPacket extends RealtimeSerializable {
         protected abstract void encodePayload(ByteArrayOutputStream out);
     }
     
-    public static final class StructField {
+    public static final class StructField implements java.io.Serializable {
+        private static final long serialVersionUID = 1L;
         private final long id;
         private final S7Value value;
 
@@ -957,7 +958,8 @@ public final class S7CommPlusPacket extends RealtimeSerializable {
     }
 
     /** Symbolic address: DB access area, value subarea, and the member LID path. */
-    public static final class ItemAddress {
+    public static final class ItemAddress implements java.io.Serializable {
+        private static final long serialVersionUID = 1L;
     	public final long symbolCrc;
         public final long accessArea;
         public final long accessSubArea;

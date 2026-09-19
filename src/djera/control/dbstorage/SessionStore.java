@@ -2,6 +2,9 @@ package djera.control.dbstorage;
 
 import java.io.*;
 import java.sql.*;
+import java.util.zip.GZIPInputStream;
+import java.util.zip.GZIPOutputStream;
+import djera.analyzer.models.S7CommPlusPacket;
 import java.util.HashSet;
 import java.util.Set;
 import java.util.concurrent.Executors;
@@ -11,7 +14,7 @@ import java.util.concurrent.TimeUnit;
 import djera.session.manager.Session;
 import djera.session.manager.SessionManager;
 
-/** Insert-only session snapshots, keyed by IP. Owned and closed by Line. */
+/** Session snapshots plus schema-versioned, compressed discovery data. Owned by Line. */
 public final class SessionStore implements AutoCloseable {
     private final PostgresDatabase database;
     private final SessionManager manager;
@@ -57,7 +60,15 @@ public final class SessionStore implements AutoCloseable {
     public void initialize(Connection connection) throws SQLException {
         try (Statement statement = connection.createStatement()) {
             statement.executeUpdate("CREATE TABLE IF NOT EXISTS sessions ("
-                + "\"sessionIp\" TEXT PRIMARY KEY, \"sessionHash\" TEXT NOT NULL, \"bytePayload\" BYTEA NOT NULL)");
+                + "\"sessionIp\" TEXT PRIMARY KEY, \"sessionHash\" TEXT NOT NULL, \"bytePayload\" BYTEA NOT NULL, "
+                + "\"lastUpdateTime\" TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP)");
+            // Existing snapshots have no known save time; leave those timestamps null.
+            statement.executeUpdate("ALTER TABLE sessions ADD COLUMN IF NOT EXISTS \"lastUpdateTime\" TIMESTAMPTZ");
+            statement.executeUpdate("ALTER TABLE sessions ALTER COLUMN \"lastUpdateTime\" SET DEFAULT CURRENT_TIMESTAMP");
+            statement.executeUpdate("CREATE TABLE IF NOT EXISTS session_discovery ("
+                + "\"sessionIp\" TEXT PRIMARY KEY REFERENCES sessions(\"sessionIp\") ON DELETE CASCADE, "
+                + "\"sessionHash\" TEXT NOT NULL, \"gzipPayload\" BYTEA NOT NULL, "
+                + "\"lastUpdateTime\" TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP)");
         }
         try (Statement statement = connection.createStatement();
              ResultSet rows = statement.executeQuery("SELECT \"sessionIp\", \"sessionHash\", \"bytePayload\" FROM sessions")) {
@@ -68,6 +79,7 @@ public final class SessionStore implements AutoCloseable {
                     if (!ip.equals(session.ip) || !rows.getString(2).equals(session.schemaHash)) {
                         throw new IOException("Session IP or hash does not match its payload");
                     }
+                    restoreDiscovery(connection, session);
                     manager.restoreSession(session);
                 } catch (IOException | ClassNotFoundException | RuntimeException e) {
                     System.err.println("Cannot restore stored session " + ip + ": " + e.getMessage());
@@ -87,17 +99,92 @@ public final class SessionStore implements AutoCloseable {
                 + "ON CONFLICT (\"sessionIp\") DO NOTHING")) {
             for (Session session : manager.snapshotSessions()) {
                 try {
+                    if (existing.contains(session.ip)) {
+                        saveDiscovery(connection, session);
+                        continue;
+                    }
                     synchronized (session) {
-                        if (existing.contains(session.ip)) continue;
                         insert.setString(1, session.ip);
                         insert.setString(2, session.schemaHash);
                         insert.setBytes(3, serialize(session));
                     }
                     insert.executeUpdate();
+                    saveDiscovery(connection, session);
                 } catch (IOException e) {
                     System.err.println("Cannot save session " + session.ip + ": " + e.getMessage());
                 }
             }
+        }
+    }
+
+    private void saveDiscovery(Connection connection, Session session) throws SQLException, IOException {
+        S7CommPlusPacket root = session.rootObject;
+        if (root == null || !root.addressBookFinished || !root.addressBookCompiled) return;
+        String hash = session.schemaHash;
+        try (PreparedStatement query = connection.prepareStatement("SELECT \"sessionHash\" FROM session_discovery WHERE \"sessionIp\" = ?")) {
+            query.setString(1, session.ip);
+            try (ResultSet rows = query.executeQuery()) {
+                if (rows.next() && hash.equals(rows.getString(1))) return;
+            }
+        }
+        long started = System.nanoTime();
+        byte[] payload = compressDiscovery(root);
+        // Publish both snapshots atomically so their hashes agree on restoration.
+        boolean autoCommit = connection.getAutoCommit();
+        if (!autoCommit) throw new SQLException("Discovery persistence requires an auto-commit connection");
+        connection.setAutoCommit(false);
+        try {
+            synchronized (session) {
+                if (session.rootObject != root || !hash.equals(session.schemaHash)) return;
+                try (PreparedStatement update = connection.prepareStatement("UPDATE sessions SET \"sessionHash\"=?, \"bytePayload\"=?, \"lastUpdateTime\"=CURRENT_TIMESTAMP WHERE \"sessionIp\"=?")) {
+                    update.setString(1, hash);
+                    update.setBytes(2, serialize(session));
+                    update.setString(3, session.ip);
+                    update.executeUpdate();
+                }
+            }
+            try (PreparedStatement update = connection.prepareStatement("INSERT INTO session_discovery (\"sessionIp\", \"sessionHash\", \"gzipPayload\") VALUES (?, ?, ?) ON CONFLICT (\"sessionIp\") DO UPDATE SET \"sessionHash\"=EXCLUDED.\"sessionHash\", \"gzipPayload\"=EXCLUDED.\"gzipPayload\", \"lastUpdateTime\"=CURRENT_TIMESTAMP")) {
+                update.setString(1, session.ip);
+                update.setString(2, hash);
+                update.setBytes(3, payload);
+                update.executeUpdate();
+            }
+            connection.commit();
+            System.out.println("Saved discovery for " + session.ip + ": " + payload.length
+                + " compressed bytes in " + ((System.nanoTime() - started) / 1_000_000) + " ms");
+        } finally {
+            connection.rollback();
+            connection.setAutoCommit(autoCommit);
+        }
+    }
+
+    private void restoreDiscovery(Connection connection, Session session) throws SQLException {
+        try (PreparedStatement query = connection.prepareStatement("SELECT \"sessionHash\", \"gzipPayload\" FROM session_discovery WHERE \"sessionIp\"=?")) {
+            query.setString(1, session.ip);
+            try (ResultSet rows = query.executeQuery()) {
+                if (rows.next() && session.schemaHash.equals(rows.getString(1))) {
+                    try { session.rootObject = decompressDiscovery(rows.getBytes(2)); }
+                    catch (IOException | ClassNotFoundException e) {
+                        System.err.println("Cannot restore discovery for " + session.ip + ": " + e.getMessage());
+                    }
+                }
+            }
+        }
+    }
+
+    public static byte[] compressDiscovery(S7CommPlusPacket root) throws IOException {
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        try (ObjectOutputStream output = new ObjectOutputStream(new GZIPOutputStream(bytes))) {
+            output.writeObject(root);
+        }
+        return bytes.toByteArray();
+    }
+
+    public static S7CommPlusPacket decompressDiscovery(byte[] bytes) throws IOException, ClassNotFoundException {
+        try (ObjectInputStream input = new ObjectInputStream(new GZIPInputStream(new ByteArrayInputStream(bytes)))) {
+            Object root = input.readObject();
+            if (!(root instanceof S7CommPlusPacket)) throw new IOException("Invalid discovery payload");
+            return (S7CommPlusPacket) root;
         }
     }
 

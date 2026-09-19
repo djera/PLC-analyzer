@@ -104,9 +104,9 @@ public class SessionManager extends RealtimeSerializable implements Serializable
 		this.line = line;
 	}
 	
-	public void updateSessions() {
+	public void updateSessions(boolean firstConnect) {
 		for (Session session : snapshotSessions()) {
-			session.refresh();
+			session.refresh(firstConnect);
 		}
 	}
 
@@ -203,9 +203,9 @@ public class SessionManager extends RealtimeSerializable implements Serializable
 						}
 					}
 				}
-				s.rootObject.addressBookCompiled = true;
 				s.updateDbList(entireList);
 				s.updateHashMap(flatList);
+				s.rootObject.addressBookCompiled = true;
 			}	
 		}
 	}

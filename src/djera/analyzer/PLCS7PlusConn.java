@@ -34,6 +34,11 @@ public class PLCS7PlusConn implements Runnable {
 
 	final Logger logger = LoggerFactory.getLogger(PLCS7PlusConn.class);
 	
+	public enum Action {
+		READ_ADDRESS_BOOK,
+		DATA_ACQUISITION
+	}
+	
 	public enum ConnectionState {
 	   NO_CONNECTION,
 	   TCP_CONNECTION,
@@ -82,6 +87,7 @@ public class PLCS7PlusConn implements Runnable {
 	public String PLCIp;
 	
 	public volatile ConnectionState connectionState = ConnectionState.NO_CONNECTION;
+	public volatile Action actionState = Action.READ_ADDRESS_BOOK;
 	public volatile boolean connected = false;
     public volatile int lastError = 0;
     public short readDelay = 5;
@@ -106,6 +112,7 @@ public class PLCS7PlusConn implements Runnable {
 		this.PLCName = name;
 		this.PLCIp = ip;
 		this.readDelay = refreshTime;
+		this.rootObject = this.owner != null ? this.owner.rootObject : null;
 	}
 	
     private int TCPConnect() {
@@ -113,7 +120,6 @@ public class PLCS7PlusConn implements Runnable {
         // A replacement transport starts a new S7 session, never reuses its keys/counters.
         authData = null;
         encryptionEstablished = false;
-        rootObject = null;
         sequenceNumber = 0;
         waitingOnResponses = 0;
         byteBuffer.clear();
@@ -160,6 +166,7 @@ public class PLCS7PlusConn implements Runnable {
 	private synchronized void closeTransport() {
 		connected = false;
 		connectionState = ConnectionState.NO_CONNECTION;
+		actionState = Action.READ_ADDRESS_BOOK;
 
 		if (tcpSocket != null) {
 			try {
@@ -548,111 +555,125 @@ public class PLCS7PlusConn implements Runnable {
 				this.connected = true;
 			}
 			
-			switch(this.connectionState) {
-				case NO_CONNECTION:
-					this.sequenceNumber = 0;
-					if (this.authData != null) {
-						this.authData.readIntegritySequence = 0;
-						this.authData.writeIntegritySequence = 0;
-						this.encryptionEstablished = false;
+			switch(this.actionState) {
+				case READ_ADDRESS_BOOK:
+					switch(this.connectionState) {
+						case NO_CONNECTION:
+							this.sequenceNumber = 0;
+							if (this.authData != null) {
+								this.authData.readIntegritySequence = 0;
+								this.authData.writeIntegritySequence = 0;
+								this.encryptionEstablished = false;
+							}
+							this.closeTransport();
+						case TCP_CONNECTION:
+							// send initial COTP packet
+							byte[] out = Cotp.connectionRequest(COTP_DST_REF, COTP_SRC_REF, 1024, COTP_SRC_REF_STR.getBytes(StandardCharset.UTF_8), COTP_DST_REF_STR.getBytes(StandardCharset.UTF_8));
+							this.sendPacket(out);
+							this.connectionState = ConnectionState.INITIAL_COTP_SENT;
+						case INITIAL_COTP_SENT:
+							break;
+						case COTP_ESTABLISHED: 
+							byte[] outV1 = S7CommPlusRequests.v1CommInit(this.sequenceNumber).encodeTcpPayload();
+							this.sendPacket(outV1);
+							this.connectionState = ConnectionState.V1_START;
+							break;
+						case V1_ESTABLISHED:
+							byte[] outV2 = S7CommPlusRequests.v2SetMultiVariable(this.authData, this.sequenceNumber).encodeTcpPayload();
+							this.sendPacket(outV2);
+							this.connectionState = ConnectionState.V2_START;
+							break;
+						case V2_ESTABLISHED:
+							byte[] outGetVarSubStreamed = S7CommPlusRequests.v3GetVariableSubstreamed(this.authData, this.sequenceNumber, new GetVariableSubstreamedRequest(this.authData.primaryObject, new long[] {1842}, S7CommPlusRequests.getDefaultObject(), 0)).encodeTcpPayload();
+							this.authData.readIntegritySequence++;
+							this.sendPacket(outGetVarSubStreamed);
+							this.connectionState = ConnectionState.V3_GETVARSUBSTREAMED_START;
+							break;
+						case V3_GETVARSUBSTREAMED_ESTABLISHED:
+							if (this.rootObject == null) {
+								byte[] explore = S7CommPlusRequests.v3ExploreASRoot(this.authData, this.sequenceNumber).encodeTcpPayload();
+								this.authData.readIntegritySequence++;
+								this.sendPacket(explore);
+								this.connectionState = ConnectionState.V3_ROOT_EXPLORE_START;
+							} else this.connectionState = ConnectionState.AS_ROOT_ESTABLISHED;
+							break;
+						case AS_ROOT_ESTABLISHED:
+							// SEND CPUPROXY, ASROOT_RID SUBSCRIPTION - needs to be done better later
+							this.sendPacket(
+									S7CommPlusRequests.v3GetVariableSubstreamed(
+									this.authData, this.sequenceNumber++, new GetVariableSubstreamedRequest(CPU_PROXY_ID, new long[] {CPU_PROXY_ID_ARRAY}, S7CommPlusRequests.getDefaultObject(), this.authData.readIntegritySequence++)
+							).encodeTcpPayload());
+							this.sendPacket(
+									S7CommPlusRequests.v3GetVariableSubstreamed(
+									this.authData, this.sequenceNumber, new GetVariableSubstreamedRequest(ASROOT_RID, new long[] {ASROOT_RID_ARRAY}, S7CommPlusRequests.getDefaultObject(), this.authData.readIntegritySequence++)
+							).encodeTcpPayload());
+							this.connectionState = ConnectionState.ADDRESS_BOOK_SUBSCRIPTION_START;
+							break;
+						case V3_FETCH_ADDRESS_BOOK:
+							S7AddressList next = this.rootObject != null ? this.rootObject.getNextToRead() : null;
+							if (next != null) {
+								this.sendPacket(S7CommPlusRequests.v3ExploreDB(this.authData, next.relationId, this.sequenceNumber).encodeTcpPayload());		
+								this.sequenceNumber++;
+								this.authData.readIntegritySequence++;
+								next.readState = ReadState.SENT;
+							} else {
+								boolean addressBookFinished = this.rootObject != null ? this.rootObject.allRead() : true;
+								if (addressBookFinished) {
+									this.rootObject.addressBookFinished = true;
+									this.connectionState = ConnectionState.WAIT_FOR_COMMAND;
+									this.actionState = Action.DATA_ACQUISITION;
+								}
+							}
+							break;
+					
+						default:
+							break;
 					}
-					this.closeTransport();
-				case TCP_CONNECTION:
-					// send initial COTP packet
-					byte[] out = Cotp.connectionRequest(COTP_DST_REF, COTP_SRC_REF, 1024, COTP_SRC_REF_STR.getBytes(StandardCharset.UTF_8), COTP_DST_REF_STR.getBytes(StandardCharset.UTF_8));
-					this.sendPacket(out);
-					this.connectionState = ConnectionState.INITIAL_COTP_SENT;
-				case INITIAL_COTP_SENT:
 					break;
-				case COTP_ESTABLISHED: 
-					byte[] outV1 = S7CommPlusRequests.v1CommInit(this.sequenceNumber).encodeTcpPayload();
-					this.sendPacket(outV1);
-					this.connectionState = ConnectionState.V1_START;
-					break;
-				case V1_ESTABLISHED:
-					byte[] outV2 = S7CommPlusRequests.v2SetMultiVariable(this.authData, this.sequenceNumber).encodeTcpPayload();
-					this.sendPacket(outV2);
-					this.connectionState = ConnectionState.V2_START;
-					break;
-				case V2_ESTABLISHED:
-					byte[] outGetVarSubStreamed = S7CommPlusRequests.v3GetVariableSubstreamed(this.authData, this.sequenceNumber, new GetVariableSubstreamedRequest(this.authData.primaryObject, new long[] {1842}, S7CommPlusRequests.getDefaultObject(), 0)).encodeTcpPayload();
-					this.sendPacket(outGetVarSubStreamed);
-					if (this.rootObject == null) {
-						this.connectionState = ConnectionState.V3_GETVARSUBSTREAMED_START;
-					} else {
-						this.connectionState = ConnectionState.WAIT_FOR_COMMAND;
-					}
-					break;
-				case V3_GETVARSUBSTREAMED_ESTABLISHED:
-					byte[] explore = S7CommPlusRequests.v3ExploreASRoot(this.authData, this.sequenceNumber).encodeTcpPayload();
-					this.sendPacket(explore);
-					this.connectionState = ConnectionState.V3_ROOT_EXPLORE_START;
-					break;
-				case AS_ROOT_ESTABLISHED:
-					// SEND CPUPROXY, ASROOT_RID SUBSCRIPTION - needs to be done better later
-					this.sendPacket(
-							S7CommPlusRequests.v3GetVariableSubstreamed(
-							this.authData, this.sequenceNumber, new GetVariableSubstreamedRequest(CPU_PROXY_ID, new long[] {CPU_PROXY_ID_ARRAY}, S7CommPlusRequests.getDefaultObject(), this.sequenceNumber)
-					).encodeTcpPayload());
-					this.sequenceNumber++;
-					this.sendPacket(
-							S7CommPlusRequests.v3GetVariableSubstreamed(
-							this.authData, this.sequenceNumber, new GetVariableSubstreamedRequest(ASROOT_RID, new long[] {ASROOT_RID_ARRAY}, S7CommPlusRequests.getDefaultObject(), this.sequenceNumber)
-					).encodeTcpPayload());
-					this.connectionState = ConnectionState.ADDRESS_BOOK_SUBSCRIPTION_START;
-					break;
-				case V3_FETCH_ADDRESS_BOOK:
-					S7AddressList next = this.rootObject != null ? this.rootObject.getNextToRead() : null;
-					if (next != null) {
-						this.sequenceNumber++;
-						this.authData.readIntegritySequence++;
-						this.sendPacket(S7CommPlusRequests.v3ExploreDB(this.authData, next.relationId, this.sequenceNumber).encodeTcpPayload());						
-						next.readState = ReadState.SENT;
-					} else {
-						boolean addressBookFinished = this.rootObject != null ? this.rootObject.allRead() : true;
-						if (addressBookFinished) {
-							this.rootObject.addressBookFinished = true;
+				case DATA_ACQUISITION:
+					switch(this.connectionState) {
+						case V3_GET_MULTIVARIABLE_SENT:
+							break;
+						case V3_GET_MULTIVARIABLE_RECEIVED:
 							this.connectionState = ConnectionState.WAIT_FOR_COMMAND;
-						}
+							break;
+						case V3_SET_MULTIVARIABLE_SENT:
+							break;
+						case V3_SET_MULTIVARIABLE_RECEIVED:
+							this.connectionState = ConnectionState.WAIT_FOR_COMMAND;
+							break;
+						case DELETE_OBJECT:
+							break;
+						case WAIT_FOR_COMMAND:
+							if (this.currentVarSetObject != null) {
+								SetMultiVariablesRequest getRequestObject = this.currentVarSetObject.getRequestObject(S7CommPlusRequests.getDefaultObject(), this.authData.writeIntegritySequence);
+								S7CommPlusPacket packet =  S7CommPlusRequests.v3SetMultiVariables(this.authData, this.sequenceNumber, getRequestObject);
+								this.sendPacket(packet.encodeTcpPayload());
+								this.connectionState = ConnectionState.V3_GET_MULTIVARIABLE_SENT;
+								this.authData.writeIntegritySequence++;
+								this.sequenceNumber++;
+							} else {
+								ItemAddress[] readAddresses = owner.recordingSession.getCurrentVarReadObject();
+								if (readAddresses.length == 0) break;
+								GetMultiVariablesRequest readVariables = new S7CommPlusRequests.GetMultiVariablesRequest(0, readAddresses, S7CommPlusRequests.getDefaultObject(), this.authData.readIntegritySequence);					
+								this.sendPacket(S7CommPlusRequests.v3GetMultiVariables(this.authData, this.sequenceNumber, readVariables).encodeTcpPayload());
+								this.connectionState = ConnectionState.V3_GET_MULTIVARIABLE_SENT;
+								this.authData.readIntegritySequence++;
+							}
+							break;
+						default:
+							break;
 					}
-					break;
-				case V3_GET_MULTIVARIABLE_SENT:
-					break;
-				case V3_GET_MULTIVARIABLE_RECEIVED:
-					this.connectionState = ConnectionState.WAIT_FOR_COMMAND;
-					break;
-				case V3_SET_MULTIVARIABLE_SENT:
-					break;
-				case V3_SET_MULTIVARIABLE_RECEIVED:
-					this.connectionState = ConnectionState.WAIT_FOR_COMMAND;
-					break;
-				case DELETE_OBJECT:
-					break;
-				case WAIT_FOR_COMMAND:
-					if (this.currentVarSetObject != null) {
-						this.authData.writeIntegritySequence++;
-						this.sequenceNumber++;
-						SetMultiVariablesRequest getRequestObject = this.currentVarSetObject.getRequestObject(S7CommPlusRequests.getDefaultObject(), this.authData.writeIntegritySequence);
-						S7CommPlusPacket packet =  S7CommPlusRequests.v3SetMultiVariables(this.authData, this.sequenceNumber, getRequestObject);
-						this.sendPacket(packet.encodeTcpPayload());
-						this.connectionState = ConnectionState.V3_GET_MULTIVARIABLE_SENT;
-					} else {
-						ItemAddress[] readAddresses = owner.recordingSession.getCurrentVarReadObject();
-						if (readAddresses.length == 0) break;
-						this.authData.readIntegritySequence++;
-						GetMultiVariablesRequest readVariables = new S7CommPlusRequests.GetMultiVariablesRequest(0, readAddresses, S7CommPlusRequests.getDefaultObject(), this.authData.readIntegritySequence);					
-						this.sendPacket(S7CommPlusRequests.v3GetMultiVariables(this.authData, this.sequenceNumber, readVariables).encodeTcpPayload());
-						this.connectionState = ConnectionState.V3_GET_MULTIVARIABLE_SENT;
-					}
-					break;
 				default:
 					break;
 			}
 			
 			if (!connected) {
                 connectionState = ConnectionState.NO_CONNECTION;
+                actionState = Action.READ_ADDRESS_BOOK;
                 continue;
             }
+			
 			try {
 				int bytesRead = 0;
                 DataInputStream input = this.inStream;
@@ -752,7 +773,6 @@ public class PLCS7PlusConn implements Runnable {
 					this.waitingOnResponses++;
 					if (this.waitingOnResponses == 2) {
 						this.connectionState = ConnectionState.V3_FETCH_ADDRESS_BOOK;
-						this.authData.readIntegritySequence = 3;
 					}
 				}
 				break;
@@ -763,7 +783,6 @@ public class PLCS7PlusConn implements Runnable {
 					ArrayList<S7AddressList> list = v3p.getReadableAddressList();
 					this.rootObject.addressBookList = list;
 					this.connectionState = ConnectionState.AS_ROOT_ESTABLISHED;
-					this.sequenceNumber--;
 				} 
 				if (this.connectionState == ConnectionState.V3_FETCH_ADDRESS_BOOK) {
 					if (v3p.rootObject != null && this.rootObject != null && this.rootObject.addressBookList != null) {

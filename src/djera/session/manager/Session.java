@@ -126,7 +126,7 @@ public class Session extends RealtimeSerializable implements Serializable, djera
 			}
 		}
 
-		refresh();
+		refresh(false);
 		connection = null;
 		workerThread = null;
 		running = false;
@@ -134,7 +134,7 @@ public class Session extends RealtimeSerializable implements Serializable, djera
 		connectionState = PLCS7PlusConn.ConnectionState.NO_CONNECTION.name();
 	}
 
-	public synchronized void refresh() {
+	public synchronized void refresh(boolean firstConnect) {
 		if (connection != null) {
 			connected = connection.connected;
 			lastError = connection.lastError;
@@ -147,7 +147,7 @@ public class Session extends RealtimeSerializable implements Serializable, djera
 		running = workerThread != null && workerThread.isAlive();
 		if (!running) {
 			connected = false;
-			rootObject = null;
+			if (firstConnect) start();
 		}
 	}
 
