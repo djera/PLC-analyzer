@@ -7,7 +7,7 @@ Run the packaged Windows application for an integrated GUI and core, or run only
 ![PLC analyzer preview](electron/preview.png)
 
 ### Tested on
-- S7-1500 (1515-3 PN/DP, compiled in Tia 19)
+- S7-1500 (1515-2 PN, compiled in Tia 19)
 - S7-1500 (1517-3 PN/DP, compiled in Tia 21)
 
 ## Features
