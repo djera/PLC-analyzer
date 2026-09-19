@@ -1600,11 +1600,13 @@ public final class S7CommPlusPacket extends RealtimeSerializable {
     	int flags = in.readU8();
     	int dataType = in.readU8();
     	
-        if (flags != 0) {
+        if (flags != 0 && flags != 0x10) {
             throw new UnsupportedOperationException(
                     String.format("Datatype flags 0x%02X not implemented at position 0x%02d for get multivar", flags, in.pos)
             );
         }
+        
+        boolean isArray = flags == 0x10;
         
         int payloadStart = in.pos;
         Object value;
@@ -1703,7 +1705,11 @@ public final class S7CommPlusPacket extends RealtimeSerializable {
             case 0x17: {
                 long interfaceId = in.readU32();
                 if ((interfaceId > 0x90000000L && interfaceId < 0x9fffffffL) || (interfaceId > 0x02000000L && interfaceId < 0x02ffffffL)) {
-                    throw new UnsupportedOperationException("Packed multivar structs are not implemented");
+                	byte[] date = in.readBytes(8);
+                	int transportFlags = in.readU16();
+                	long itemCount = in.readVlq();
+                	int payloadCount = (int) in.readVlq();
+                	return new BlobValue(transportFlags, 0, in.readBytes(payloadCount), idNumber, new ArrayList<JsonNode>());
                 }
                 List<S7Value> children = new ArrayList<S7Value>();
                 while (true) {

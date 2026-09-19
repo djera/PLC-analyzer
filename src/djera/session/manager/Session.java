@@ -38,14 +38,12 @@ public class Session extends RealtimeSerializable implements Serializable, djera
 	public volatile ArrayList<DataBlock> dbList = new ArrayList<DataBlock>();
     public volatile String schemaHash = SessionSchemaHash.calculate(dbList);
 	public volatile ArrayList<DBValue> observingList = new ArrayList<>();
-//	public volatile ArrayList<ActualValue> actualValues = new ArrayList<>();
 	public ConcurrentMap<String, ActualValue> actualValues = new ConcurrentHashMap<>();
 	public volatile RecordingSession recordingSession = new RecordingSession();
-	
 	private transient volatile HashMap<String, DBValue> flatList = new HashMap<>();
 	public volatile String observingHash = SessionSchemaHash.calculateObserving(observingList);
-	
 	public transient volatile S7CommPlusPacket rootObject;
+    public transient volatile DBValue peekItem;
 	transient PLCS7PlusConn connection;
 	private transient Thread workerThread;
 

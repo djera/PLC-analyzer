@@ -23,6 +23,7 @@ import djera.analyzer.models.AnalyzerFrontendRequest;
 import djera.analyzer.models.AnalyzerUpdateValueRequest;
 import djera.analyzer.models.DBValue;
 import djera.analyzer.models.DataBlock;
+import djera.analyzer.models.PeekItemRequest;
 import djera.analyzer.models.S7AddressList;
 import djera.control.Line;
 import djera.control.models.WSMAnnotation;
@@ -457,6 +458,12 @@ public class SessionManager extends RealtimeSerializable implements Serializable
 	public void readAdressBook(AnalyzerFrontendRequest ifr) {
 		this.openSession(ifr.ip, ifr.ip, (short) DEFAULT_IBA_THREAD_TICK);
 	}
+
+    public synchronized void handlePeekItem(PeekItemRequest request) {
+        if (request == null) throw new IllegalArgumentException("peek-item requires data");
+        request.validate();
+        requireSession(request.ip).peekItem = request.DBValue;
+    }
 	
 
 	public void refreshSession(AnalyzerFrontendRequest ifr) {
@@ -479,5 +486,4 @@ public class SessionManager extends RealtimeSerializable implements Serializable
 			s.updateSetValues(request);
 		}
 	}
-
 }

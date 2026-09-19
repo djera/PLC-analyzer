@@ -17,6 +17,7 @@ import com.google.gson.Gson;
 import com.google.gson.JsonElement;
 
 import djera.analyzer.models.AnalyzerFrontendRequest;
+import djera.analyzer.models.PeekItemRequest;
 import djera.analyzer.models.AnalyzerUpdateValueRequest;
 import djera.control.models.WebStatusSnapshot;
 import djera.control.models.WebsocketEnvelope;
@@ -143,6 +144,10 @@ public final class WsServer implements Runnable, AutoCloseable {
         java.util.Objects.requireNonNull(manager, "manager");
         this.sessionManager = manager;
         setSchemaSupplier(manager::getCurrentSchema);
+        registerHandler("peek-item", (session, message) -> {
+            PeekItemRequest request = deserializeData(message, PeekItemRequest.class);
+            manager.handlePeekItem(request);
+        });
         registerHandler("iba-address-book", (session, message) ->
                 manager.readAdressBook(deserializeData(message, AnalyzerFrontendRequest.class)));
         registerHandler("iba-update-value", (session, message) -> {

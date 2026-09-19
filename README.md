@@ -67,6 +67,7 @@ Most commands place their arguments in `data`. **`request-data` instead uses top
 | `iba-connect` | `data.currentSchema`: signed 32-bit integer | Compare the client's cached aggregate schema with the current core state. Use `0` when none is cached. No immediate acknowledgment is sent. |
 | `iba-address-book` | `data.ip` | Open a PLC session and start discovery. Replaces an existing session for that IP. |
 | `iba-refresh-session` | `data.ip` | Reset the existing PLC connection state to trigger reconnection. |
+| `peek-item` | `data.ip`, `data.DBValue` | Store the latest peek selection on the session. Does not issue a PLC read or send a response yet. |
 | `iba-observe-upload` | `data.ip`, `data.group.objects` | Replace the session's observed signal selection. Each object must contain a `value` holding a discovered DBValue. |
 | `iba-update-value` | `data.ip`, `data.DBValue`, `data.value` | Queue a scalar write. `value` must be a string; the DBValue type determines parsing. |
 | `iba-subscribe` | `data.sessionUUID` | Store subscription metadata on the socket. Currently does **not** filter broadcasts. |
@@ -253,4 +254,3 @@ Next step is to record raw signals under session uuid so a later analysis is pos
 - [Eli Biham, Sara Bitan, Aviad Carmel Alon Dankner Uriel Malin Avishal Wool](https://i.blackhat.com/USA-19/Thursday/us-19-Bitan-Rogue7-Rogue-Engineering-Station-Attacks-On-S7-Simatic-PLCs-wp.pdf) - ditto
 
 - [everyone else](http://www.alltheotherepos.com) - a lot of resources were read so if someone is missing, mi scusi
-

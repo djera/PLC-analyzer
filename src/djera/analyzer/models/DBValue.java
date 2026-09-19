@@ -124,6 +124,34 @@ public class DBValue extends RealtimeSerializable {
 	public String stdO = "";
 	public DBValueType type;
 	public ArrayList<DBValue> children = new ArrayList<>();
+
+    /**
+     * Returns all descendants in depth-first declaration order, excluding root.
+     * Includes containers and leaves regardless of readability. Entries reference
+     * the original objects; the returned list is new. Nulls are ignored and each
+     * object is visited once, so shared children and cycles cannot loop forever.
+     */
+    public static ArrayList<DBValue> flattenChildren(DBValue root) {
+        ArrayList<DBValue> result = new ArrayList<>();
+        if (root == null) return result;
+        java.util.Set<DBValue> visited = java.util.Collections.newSetFromMap(
+                new java.util.IdentityHashMap<DBValue, Boolean>());
+        visited.add(root);
+        java.util.Deque<java.util.Iterator<DBValue>> stack = new java.util.ArrayDeque<>();
+        if (root.children != null) stack.push(root.children.iterator());
+        while (!stack.isEmpty()) {
+            java.util.Iterator<DBValue> iterator = stack.peek();
+            if (!iterator.hasNext()) {
+                stack.pop();
+                continue;
+            }
+            DBValue child = iterator.next();
+            if (child == null || !visited.add(child)) continue;
+            result.add(child);
+            if (child.children != null) stack.push(child.children.iterator());
+        }
+        return result;
+    }
 	public long relationId = 0;
 	public boolean controllerArea = false;
 	public long lastUpdateTime = 0;

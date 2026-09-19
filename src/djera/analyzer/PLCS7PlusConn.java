@@ -11,6 +11,7 @@ import java.net.SocketTimeoutException;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.LinkedList;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -652,6 +653,16 @@ public class PLCS7PlusConn implements Runnable {
 								this.connectionState = ConnectionState.V3_GET_MULTIVARIABLE_SENT;
 								this.authData.writeIntegritySequence++;
 								this.sequenceNumber++;
+							} else if (this.owner.peekItem != null) { 
+								ArrayList<DBValue> items = new ArrayList<>(Collections.singletonList(this.owner.peekItem));
+								ItemAddress[] addresses = this.getItemAddressArr(items);
+								if (addresses.length == 0) break;
+								GetMultiVariablesRequest readVariables = new S7CommPlusRequests.GetMultiVariablesRequest(0, addresses, S7CommPlusRequests.getDefaultObject(), this.authData.readIntegritySequence);					
+								this.sendPacket(S7CommPlusRequests.v3GetMultiVariables(this.authData, this.sequenceNumber, readVariables).encodeTcpPayload());
+								this.connectionState = ConnectionState.V3_GET_MULTIVARIABLE_SENT;
+								this.authData.readIntegritySequence++;
+								DBValue flatten = DBValue.flattenChildren(this.owner.peekItem);
+								this.owner.peekItem = null;
 							} else {
 								ItemAddress[] readAddresses = owner.recordingSession.getCurrentVarReadObject();
 								if (readAddresses.length == 0) break;
@@ -810,19 +821,23 @@ public class PLCS7PlusConn implements Runnable {
 			owner.updateActualValues(rootObject, values, owner.recordingSession);
 		}
 	}
+	
+	public ItemAddress[] getItemAddressArr(ArrayList<DBValue> list) {
+		ItemAddress[] newList = new ItemAddress[list.size()];
+		for (int i=0; i<list.size(); i++) {
+            if (!list.get(i).readable) {
+                throw new IllegalArgumentException("Member is not readable as DB data: " + list.get(i).name);
+            }
+            if (list.get(i).lid == null || list.get(i).lid.length == 0) {
+                throw new IllegalArgumentException("Missing LID path for " + list.get(i).name);
+            }
+			newList[i] = new S7CommPlusPacket.ItemAddress(list.get(i).relationId, list.get(i).getAccessSubArea(), list.get(i).lid);
+		}
+		return newList;
+	}
 
 	public void setObservingItems(ArrayList<DBValue> observingList) {
-		ItemAddress[] newList = new ItemAddress[observingList.size()];
-		for (int i=0; i<observingList.size(); i++) {
-            if (!observingList.get(i).readable) {
-                throw new IllegalArgumentException("Member is not readable as DB data: " + observingList.get(i).name);
-            }
-            if (observingList.get(i).lid == null || observingList.get(i).lid.length == 0) {
-                throw new IllegalArgumentException("Missing LID path for " + observingList.get(i).name);
-            }
-			newList[i] = 
-				new S7CommPlusPacket.ItemAddress(observingList.get(i).relationId, observingList.get(i).getAccessSubArea(), observingList.get(i).lid);
-		}
+		ItemAddress[] newList = getItemAddressArr(observingList);
 		owner.recordingSession.updateSignals(observingList, newList);
 	}
 }
