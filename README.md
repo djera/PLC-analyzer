@@ -1,10 +1,14 @@
-# PLC analyzer
+# Siemens CPU analyzer
 
 Siemens PLC CPU analyzer is a root memory area analyzer, reader, and recorder with a standalone desktop GUI. It combines a Java core for Siemens S7CommPlus V3 communication (along with encryption digest calculation needed since Tia 17) with an Electron/React interface for browsing PLC data, selecting signals, and monitoring values and graphs. Although slightly dangerous, it is also able to set signals to PLC if needed.
 
 Run the packaged Windows application for an integrated GUI and core, or run only the Java core and connect your own client through WebSocket. PLC compatibility and available data depend on the CPU, firmware, access settings, and supported protocol features.
 
 ![PLC analyzer preview](electron/preview.png)
+
+### Tested on
+- S7-1500 (1515-3 PN/DP, compiled in Tia 19)
+- S7-1500 (1517-3 PN/DP, compiled in Tia 21)
 
 ## Features
 
