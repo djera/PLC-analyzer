@@ -12,6 +12,7 @@ import CloseIcon from '@mui/icons-material/Close';
 import RefreshIcon from '@mui/icons-material/Refresh';
 import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
 import MonitoringTable from './MonitoringTable';
+import { createPeekPayload } from './peekItem';
 import SortableGroupItems, { moveGroupItem, withDefaultSubgroup } from './SortableGroupItems';
 import MonitoringGraphsPanel from './MonitoringGraphsPanel';
 import { GRAPH_REFRESH_MS } from './graphTiming';
@@ -460,6 +461,7 @@ function IBA(props) {
     );
   }, [groups, readingStore]);
 
+  const peekMonitoringItem = useCallback((item) => sendMessage(createPeekPayload(item), 'peek-item'), [sendMessage]);
   const writeMonitoringValue = useCallback((item, value) => sendMessage({ ip: item.keyPath[0], DBValue: item.value, value }, 'iba-update-value'), [sendMessage]);
 
   const reorderObjectsInGroup = useCallback((groupId, pathKey, destinationId, destinationIndex) => {
@@ -620,6 +622,7 @@ function IBA(props) {
                     focusRequest={focusedMonitoringItem}
                     showWriteInputs
                     onWriteValue={writeMonitoringValue}
+                    onPeekItem={peekMonitoringItem}
                   />
                 ) : (
                   <Box sx={{ height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'text.secondary' }}>
@@ -774,16 +777,16 @@ function IBA(props) {
                         <Box
                           component="span"
                           role="img"
-                          aria-label={monitoringObjects[sessionKey]?.connected === true ? 'Connected' : 'Disconnected'}
-                          title={monitoringObjects[sessionKey]?.connected === true ? 'Connected' : 'Disconnected'}
+                          aria-label={connected && monitoringObjects[sessionKey]?.connected === true ? 'Connected' : 'Disconnected'}
+                          title={connected && monitoringObjects[sessionKey]?.connected === true ? 'Connected' : 'Disconnected'}
                           sx={{
                             ml: 'auto',
                             width: 9,
                             height: 9,
                             flexShrink: 0,
                             borderRadius: '50%',
-                            bgcolor: monitoringObjects[sessionKey]?.connected === true ? '#63df87' : '#f06b75',
-                            boxShadow: monitoringObjects[sessionKey]?.connected === true ? '0 0 5px #63df8766' : '0 0 5px #f06b7566'
+                            bgcolor: connected && monitoringObjects[sessionKey]?.connected === true ? '#63df87' : '#f06b75',
+                            boxShadow: connected && monitoringObjects[sessionKey]?.connected === true ? '0 0 5px #63df8766' : '0 0 5px #f06b7566'
                           }}
                         />
                       </Box>

@@ -22,7 +22,9 @@ function MonitoringNode({
   groupedAncestorPathSet,
   focusRequest,
   showWriteInputs = false,
-  onWriteValue
+  onWriteValue,
+  onPeekItem,
+  expandRequest
 }) {
   const [writeValue, setWriteValue] = useState('');
   const validWriteValue = isValidWriteValue(writeValue);
@@ -35,6 +37,11 @@ function MonitoringNode({
     if (isFocusAncestor) setOpen(true);
     if (focused) rowRef.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }, [focusRequest, isFocusAncestor, focused]);
+  const expandTarget = expandRequest?.keyPath;
+  const shouldExpand = !!expandTarget && expandTarget.length <= keyPath.length && expandTarget.every((key, index) => key === keyPath[index]);
+  useEffect(() => {
+    if (shouldExpand) setOpen(true);
+  }, [expandRequest, shouldExpand]);
   const object = value !== null && typeof value === 'object';
   const valueEntry = object && !Array.isArray(value) && (MEMBER_FIELDS.includes(keyPath[keyPath.length - 2]) || (typeof value.type === 'string' && 'name' in value));
   const boolEntry = valueEntry && String(value.type).trim().toUpperCase() === 'BOOL';
@@ -87,6 +94,8 @@ function MonitoringNode({
         databaseFilter={databaseFilter}
         showWriteInputs={showWriteInputs}
         onWriteValue={onWriteValue}
+        onPeekItem={onPeekItem}
+        expandRequest={expandRequest}
       />
     ));
   }
@@ -107,6 +116,8 @@ function MonitoringNode({
         databaseFilter={databaseFilter}
         showWriteInputs={showWriteInputs}
         onWriteValue={onWriteValue}
+        onPeekItem={onPeekItem}
+        expandRequest={expandRequest}
       />
     ));
   }
@@ -163,16 +174,15 @@ function MonitoringNode({
           </>
         )}
         {valueEntry && <ReadingField ip={keyPath[0]} value={value} label={displayLabel} hidden={structEntry} />}
-        {object &&
-          onSelectObject &&
-          (databaseEntry ? (
-            <button className="iba-db-monitor" type="button" aria-label={`Monitor ${displayLabel}`} title={`Monitor ${displayLabel}`}>
-              <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-                <path d="M1 3h5v3H2L1 3Zm9 0h5l-1 3h-4V3ZM6 4h4" stroke="currentColor" strokeWidth="1" strokeLinejoin="round" />
-                <path d="M6 9v6l6-3-6-3Z" fill="#63df87" />
-              </svg>
-            </button>
-          ) : !valueEntry || structEntry ? (
+        {(databaseEntry || structEntry) && onPeekItem ? (
+          <button className="iba-db-peek" type="button" aria-label={`Peek ${displayLabel}`} title={`Expand and peek ${displayLabel}`} onClick={() => onPeekItem(item)}>
+            <svg width="11" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
+              <circle cx="6.5" cy="6.5" r="4.5" />
+              <path d="m10 10 4 4" strokeLinecap="round" />
+            </svg>
+          </button>
+        ) : object && onSelectObject ? (
+          !valueEntry || structEntry ? (
             <span className="iba-db-select" aria-hidden="true" style={{ visibility: 'hidden', flexShrink: 0 }} />
           ) : (
             <input
@@ -183,7 +193,8 @@ function MonitoringNode({
               aria-label={`Select ${displayLabel}`}
               onChange={() => onSelectObject(item)}
             />
-          ))}
+          )
+        ) : null}
         {onSelectObject && (
           <Box
             component="span"
@@ -227,6 +238,8 @@ function MonitoringNode({
               databaseFilter={databaseFilter}
               showWriteInputs={showWriteInputs}
               onWriteValue={onWriteValue}
+              onPeekItem={onPeekItem}
+              expandRequest={expandRequest}
             />
           ))}
         </ul>
@@ -236,11 +249,13 @@ function MonitoringNode({
 }
 
 MonitoringNode.propTypes = {
+  expandRequest: PropTypes.shape({ keyPath: PropTypes.array.isRequired }),
   databaseFilter: PropTypes.string,
   groupedAncestorPathSet: PropTypes.instanceOf(Set),
   focusRequest: PropTypes.shape({ keyPath: PropTypes.array.isRequired }),
   showWriteInputs: PropTypes.bool,
   onWriteValue: PropTypes.func,
+  onPeekItem: PropTypes.func,
   value: PropTypes.any,
   label: PropTypes.string,
   path: PropTypes.string,
@@ -265,8 +280,14 @@ function MonitoringTable({
   databaseFilter = '',
   constrainWidth = false,
   showWriteInputs = false,
-  onWriteValue
+  onWriteValue,
+  onPeekItem
 }) {
+  const [expandRequest, setExpandRequest] = useState(null);
+  const peekItem = (item) => {
+    setExpandRequest({ keyPath: [...item.keyPath] });
+    onPeekItem?.(item);
+  };
   return (
     <Box className={`iba-db-tree${constrainWidth ? ' iba-db-tree-contained' : ''}`} sx={{ height: fillHeight ? '100%' : 'auto', overflow: 'auto', ...(constrainWidth ? { overflowX: 'hidden' } : {}) }}>
       <ul className="iba-db-root" aria-label="Monitoring data">
@@ -284,6 +305,8 @@ function MonitoringTable({
           databaseFilter={databaseFilter}
           showWriteInputs={showWriteInputs}
           onWriteValue={onWriteValue}
+          onPeekItem={onPeekItem ? peekItem : undefined}
+          expandRequest={expandRequest}
         />
       </ul>
     </Box>
@@ -297,6 +320,7 @@ MonitoringTable.propTypes = {
   focusRequest: PropTypes.shape({ keyPath: PropTypes.array.isRequired }),
   showWriteInputs: PropTypes.bool,
   onWriteValue: PropTypes.func,
+  onPeekItem: PropTypes.func,
   data: PropTypes.any,
   label: PropTypes.string,
   path: PropTypes.string,

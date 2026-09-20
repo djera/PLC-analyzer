@@ -16,7 +16,7 @@ export default function ReadingField({ ip, value, label, hidden }) {
   return (
     <span
       className={`iba-db-reading${String(text).length ? ' has-actual-value' : ''}${reading?.stale ? ' is-stale' : ''}`}
-      title={hidden ? undefined : reading?.stale ? 'Stale: sample timestamp has not advanced for 3 seconds' : undefined}
+      title={hidden ? undefined : reading?.stale ? 'Stale: sample timestamp has not advanced for 5 seconds' : undefined}
       aria-label={hidden ? undefined : `Reading for ${label}`}
       aria-hidden={hidden || undefined}
       style={hidden ? { visibility: 'hidden' } : undefined}>

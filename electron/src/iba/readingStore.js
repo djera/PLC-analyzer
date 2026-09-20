@@ -5,7 +5,7 @@ export function createReadingStore() {
   const key = (ip, address) => JSON.stringify([ip, address]);
   const markStale = (id, now) => {
     const reading = readings.get(id);
-    if (!reading || reading.stale || now - reading.receivedAt < 3000) return;
+    if (!reading || reading.stale || now - reading.receivedAt < 5000) return;
     readings.set(id, { ...reading, stale: true });
     listeners.get(id)?.forEach((listener) => listener());
   };

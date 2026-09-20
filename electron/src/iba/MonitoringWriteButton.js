@@ -26,7 +26,7 @@ export default function MonitoringWriteButton({ item, writeValue, validWriteValu
       onClick={() => {
         if (flipped !== null) {
           const latest = store?.get(item.keyPath[0], item.value.memAddress);
-          if (!latest || performance.now() - latest.receivedAt >= 3000) return;
+          if (!latest || performance.now() - latest.receivedAt >= 5000) return;
           const next = oppositeBool(latest);
           if (next !== null) onWriteValue?.(item, next);
         } else onWriteValue?.(item, writeValue);

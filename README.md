@@ -54,6 +54,43 @@ ws-port=9000
 
 The endpoint is `ws://localhost:9000/ws`; the server binds to all network interfaces. The current handler has no authentication, and write commands can modify PLC values, so expose it only to trusted clients. Keep the external `resources/keys` tree accessible relative to the core's working directory.
 
+## PostgreSQL connection and saved data
+
+PostgreSQL persistence is optional. To enable it, create a database owned by your application role. The examples below use `app_user` and `YOUR_DATABASE_PASSWORD` as placeholders; replace them with your own credentials. Run this as a PostgreSQL administrator, assuming your login role already exists:
+
+```sql
+CREATE DATABASE iba OWNER app_user;
+```
+
+Add these settings to the configuration file used by the running core:
+
+```properties
+ws-port=9000
+db-server=localhost:5432
+db-database=iba
+db-user=app_user
+db-password=YOUR_DATABASE_PASSWORD
+```
+
+`db-server` accepts a hostname or IP with an optional port, not a JDBC URL. The role must be able to connect and create tables in the database's active schema. The core creates and migrates its tables automatically. If the database is missing, it attempts creation through the `postgres` database; this requires `CREATEDB` permission. Creating it explicitly as above avoids that requirement.
+
+For **core-only operation**, set `PROPERTIES` to the configuration file's absolute path before starting Java. For the **desktop application**, edit the existing profile's `application.properties` (normally `%APPDATA%/iba-electron/application.properties`), then restart the core. Editing the bundled template does not overwrite an existing profile. If the GUI reused an already running core, configure and restart that process. Keep database passwords out of committed configuration files and distributed installers.
+
+Omit `db-server` to leave PostgreSQL persistence disabled. Connection and persistence failures are logged by the core.
+
+### What is saved currently
+
+| Table | Contents | When it is written |
+| --- | --- | --- |
+| `sessions` | One row per PLC IP: `sessionIp`, `sessionHash`, Java-serialized `bytePayload`, and `lastUpdateTime`. The snapshot contains session metadata, DB definitions, observing selection, and recording-session metadata. | Inserted when an IP is first encountered. Updated alongside a newly saved completed discovery snapshot. |
+| `session_discovery` | One row per PLC IP: `sessionIp`, `sessionHash`, gzip-compressed Java-serialized `rootObject` in `gzipPayload`, and `lastUpdateTime`. | After discovery finishes and the address book is compiled, if no discovery row exists or the schema hash changed. |
+
+The worker checks five seconds after startup, then waits five seconds after each check completes. Unchanged discovery hashes skip large payload writes. Saving a completed discovery updates both tables in one transaction. `lastUpdateTime` is a PostgreSQL timestamp with time zone reflecting the database save, not the most recent PLC sample; legacy session rows may have a null timestamp.
+
+On startup, the core restores stored sessions and matching discovery data. Live connections and threads are recreated, connection status is reset, recording is stopped, and the address lookup is rebuilt. The payloads are Java object snapshots, not JSON, and compatibility depends on the serialized Java classes.
+
+**This is not continuous historical value recording.** A snapshot can contain values present when it was saved, but there is no time-series table or sample history. Observing-only changes and live-value updates do not independently trigger a database write when the discovery schema hash stays unchanged. Removing a session from memory does not currently delete its stored row. Both tables retain only the latest saved snapshot per IP, not a version history.
+
 ## Core WebSocket API
 
 Messages are JSON text frames. Every client command requires a non-empty `identifier` and `clientUUID`. Generate a stable UUID for your client connection. The `iba-*` protocol names remain unchanged despite the application rename.

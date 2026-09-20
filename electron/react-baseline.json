@@ -1,14 +1,14 @@
 {
-  "source": "C:\\Users\\Ledinek\\Documents\\Projects\\universal\\frontend\\src\\app\\containers\\IBA",
-  "captured": "2026-09-18T09:31:47.660Z",
+  "source": "C:\\Users\\nejcr\\Documents\\projects\\universal\\frontend\\src\\app\\containers\\IBA",
+  "captured": "2026-09-20T13:15:38.593Z",
   "files": [
     {
       "path": "assets/comparison-different.svg",
-      "sha256": "058ad1aad05991ccbbf7095282685e13a5bb1848cac6c44689b28d1109006305"
+      "sha256": "213dfe7517db507a22b44e6c08d9151c0806fe2b521b75dc99d917fe3c8bf334"
     },
     {
       "path": "assets/comparison-identical.svg",
-      "sha256": "632a1cb32dad1c39e3caf483534b6385d4a631c43e40ee8ae6c376953c039094"
+      "sha256": "8d82bec5ffa76b3df229f1e02ba90f3129ca1ba7b9fe715fbfdd16d527fafb87"
     },
     {
       "path": "assets/iba-logo.png",
@@ -16,59 +16,63 @@
     },
     {
       "path": "checkIbaStateHashes.js",
-      "sha256": "0e2afb417ad0aa72e8a966f1669e9b1db903b6874b79b6b923c7b868f351b071"
+      "sha256": "b4029c77b57afc4ed66a9e885812ac5cdf8c5a91072709da9faaf6303273ab98"
     },
     {
       "path": "graphTiming.js",
-      "sha256": "4b8357df1af41aae3f3ef25fcad0236e3d79fd3948f133d2e7d8e903e870bb78"
+      "sha256": "20433ba0b8ed1923329e7cb3a8a0a221399d2db462db06fc45c37f2ea7e608d1"
     },
     {
       "path": "helpers.js",
-      "sha256": "8a9479c40392d5c46d3cbdf378ec0aaff338d8a6254379f03cecd5be7ee046c9"
+      "sha256": "0bc0201fef149a2b9d2c6f20180c28cf05b8ef4369e59a1c1f1d51bf345c98ba"
     },
     {
       "path": "index.js",
-      "sha256": "165b0f642e17acbdabc4882ffcac79fa1e32f03e3420805ac0e375a34f598adf"
+      "sha256": "c162068ba7b29b8df38999d40310c8b4b77d9e3866f2b762e5239850960f5701"
     },
     {
       "path": "Ipv4Input.js",
-      "sha256": "731d5021627f3d723829a08baece7b1df27fa55c8ed3ee4e36677046278d9126"
+      "sha256": "4ba5c818d5f0ed97d8708ae86e705b916a06a0c8e831da920f648598c97baf47"
     },
     {
       "path": "MonitoringGraphsPanel.js",
-      "sha256": "f3ad6760594538be7342eeecc1e08dd1bded3d7d2eacf70afd91aebbd4a178ab"
+      "sha256": "015d20fc1f0a19dd4420fa5358f1c945e42ee77bf344b987be10f583b0ff82da"
     },
     {
       "path": "MonitoringTable.css",
-      "sha256": "54822772592f6598d1188ca16704a06209376f9a4adfd64e638173213bb80b8d"
+      "sha256": "95d892b6c4289ca819bf8a3083918995ef77ad2898b458dd941e25e897934b25"
     },
     {
       "path": "MonitoringTable.js",
-      "sha256": "a2fb553f4ff27610b5fad927cf4986e39e3e5a0214ef7ab5470f52b90027e990"
+      "sha256": "f87e728abcf50cecb6f7fc9cd286ec68c5bf4591bf51b4405d6d06263d2a01d6"
     },
     {
       "path": "MonitoringWriteButton.js",
-      "sha256": "e6d1f826ffb3ac0a72331f6699104183300cef2fa7d714026c69803a44d080a8"
+      "sha256": "a75d497b9d295c570833c5bca95089e6a8594e0f32795142dd09719370735980"
     },
     {
       "path": "observing-hash.mjs",
-      "sha256": "dbb92476e9d6dbd0e89cc1ebb05f29fc1925674ae8de78eddbcb7392d896716d"
+      "sha256": "7b0e0999c2be8ac0e89dbf79d98a26315d5039582a2f6d0f9cceb420dc17490f"
+    },
+    {
+      "path": "peekItem.js",
+      "sha256": "ed95e6025cca0168015f95f22dce80eb7b82f1b99217ebc1887c9746487a5dfd"
     },
     {
       "path": "ReadingField.js",
-      "sha256": "49bfbdf9f9059f0d4c8dd9aca60dcb5ed11835f8371f908a8699804bc60a37c9"
+      "sha256": "36efa0aeaab925a4d6349dd51e4acc31fb80072a6800b4751458e4ab2fccf999"
     },
     {
       "path": "readingStore.js",
-      "sha256": "e3d70dab03938932cebdd334e237b74318b56e885b440de853ff1ec94131086e"
+      "sha256": "9ec377888b860377c3237d69587aef7137cf8b8d01f4b7dfd372804fdf464774"
     },
     {
       "path": "sessionCache.js",
-      "sha256": "d880652b9e0094dd4620898d8050a04cf2750052031a95f3b4c4e4dfcb8943c0"
+      "sha256": "776e4a544d2cfb198d3540ec43bf34e860eb512ec35440952c2dbb7638bc4dc8"
     },
     {
       "path": "SortableGroupItems.js",
-      "sha256": "ff0d61f6cdd8eeb989d85c9f0dd1432981aa15802277914471eeed1a082e8f4e"
+      "sha256": "67ab7bacf996295eafac02c350bfd84412a28d6ab186c875c43058cfd25a5c23"
     },
     {
       "path": "useIbaWebSocket.js",
