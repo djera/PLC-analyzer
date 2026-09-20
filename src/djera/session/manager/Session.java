@@ -298,12 +298,11 @@ public class Session extends RealtimeSerializable implements Serializable, djera
 	
 	}
 
-    /** Big-endian fields; packed BOOL runs end at a four-byte payload boundary. */
+    /** Big-endian fields; each BOOL run reserves two-byte blocks, without boundary alignment. */
     public static ArrayList<String> decodePackedValues(Cursor in, java.util.List<DBValue> flat) {
         if (in == null || flat == null) throw new IllegalArgumentException("Cursor and fields are required");
         ArrayList<String> values = new ArrayList<>();
         int boolCount = 0;
-        int payloadStart = in.position();
         for (DBValue field : flat) {
             if (field == null || field.type == null) throw new IllegalArgumentException("Missing packed field type");
             if (field.type == DBValue.DBValueType.BOOL) {
@@ -313,7 +312,7 @@ public class Session extends RealtimeSerializable implements Serializable, djera
                 continue;
             }
             if (boolCount > 0) {
-                finishPackedBools(in, boolCount, payloadStart);
+                in.readBytes(((boolCount + 15) / 16) * 2);
                 boolCount = 0;
             }
             
@@ -340,14 +339,8 @@ public class Session extends RealtimeSerializable implements Serializable, djera
                     throw new IllegalArgumentException("Unsupported packed type " + field.type + " for " + field.name);
             }
         }
-        if (boolCount > 0) finishPackedBools(in, boolCount, payloadStart);
+        if (boolCount > 0) in.readBytes(((boolCount + 15) / 16) * 2);
         return values;
     }
 
-    private static void finishPackedBools(Cursor in, int count, int payloadStart) {
-        int bytes = (count + 7) / 8;
-        int endOffset = in.position() - payloadStart + bytes;
-        int padding = (4 - endOffset % 4) % 4;
-        in.readBytes(bytes + padding);
-    }
 }
