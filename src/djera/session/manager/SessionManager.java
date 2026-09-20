@@ -37,7 +37,7 @@ public class SessionManager extends RealtimeSerializable implements Serializable
 	 * 
 	 */
 	private static final long serialVersionUID = -2898238524390582016L;
-	private static final long IQMAREA = 100;
+	public static final long IQMAREA = 100;
 	public static int DEFAULT_IBA_THREAD_TICK = 1;
 	public transient Line line;
 	public long tick = 0;

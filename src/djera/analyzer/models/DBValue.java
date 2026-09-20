@@ -4,6 +4,7 @@ import java.util.ArrayList;
 
 import djera.analyzer.models.S7CommPlusPacket.AccessSubArea;
 import djera.control.serialization.RealtimeSerializable;
+import djera.session.manager.SessionManager;
 
 public class DBValue extends RealtimeSerializable {
 	/**
@@ -233,6 +234,7 @@ public class DBValue extends RealtimeSerializable {
 
 	public AccessSubArea getAccessSubArea() {
 		if (controllerArea) return S7CommPlusPacket.AccessSubArea.CONTROLLER_AREA_VALUE_ACTUAL;
+		else if (this.relationId < SessionManager.IQMAREA) return S7CommPlusPacket.AccessSubArea.CONTROLLER_AREA_VALUE_ACTUAL;
 		else return S7CommPlusPacket.AccessSubArea.DB_VALUE_ACTUAL;
 	}
 }
