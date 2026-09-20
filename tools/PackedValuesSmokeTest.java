@@ -7,6 +7,7 @@ import djera.analyzer.models.S7CommPlusPacket.Cursor;
 public class PackedValuesSmokeTest {
     static DBValue field(DBValueType type) { DBValue v = new DBValue(); v.type = type; return v; }
     public static void main(String[] args) {
+        testOptimizedDB2();
         List<DBValue> fields = Arrays.asList(field(DBValueType.BOOL), field(DBValueType.BOOL),
             field(DBValueType.INT), field(DBValueType.REAL), field(DBValueType.BOOL), field(DBValueType.DINT));
         Cursor cursor = new Cursor(new byte[]{1, 0, (byte)255, (byte)254, 0x3f, (byte)0xc0, 0, 0, 1, 0, 0, 0, 3, 0x78});
@@ -34,5 +35,27 @@ public class PackedValuesSmokeTest {
         try { Session.decodePackedValues(new Cursor(new byte[10]), Arrays.asList(field(DBValueType.STRING))); throw new AssertionError(); }
         catch (IllegalArgumentException expected) { }
         System.out.println("Packed values: mixed types, BOOL boundaries/padding, truncation, ULINT, unsupported type passed");
+    }
+
+    static void testOptimizedDB2() {
+        DBValueType[] types = {DBValueType.BOOL, DBValueType.BOOL, DBValueType.BOOL,
+            DBValueType.REAL, DBValueType.REAL, DBValueType.BOOL, DBValueType.INT, DBValueType.BOOL, DBValueType.BOOL};
+        int[] offsets = {112, 120, 128, 32, 64, 136, 96, 144, 152};
+        ArrayList<DBValue> fields = new ArrayList<>();
+        for (int i = 0; i < types.length; i++) {
+            DBValue value = field(types[i]); value.reportedOffset = Integer.toString(offsets[i]); fields.add(value);
+        }
+        byte[] db2 = {2, 0, 0, 6, 0, 0x24, 0x74, 0x49, 0, 0, 0, 0, (byte)0x9d, (byte)0x85, 1, 1, 0, 1, 0, 0};
+        Cursor in = new Cursor(db2);
+        List<String> expected = Arrays.asList("true", "true", "false", "1000000.0", "0.0", "true", "-31331", "false", "false");
+        if (!Session.decodePackedValues(in, fields, Session.DBType.OPTIMIZED).equals(expected) || in.remaining() != 0)
+            throw new AssertionError("Optimized DB2 decoding");
+        Cursor truncated = new Cursor(Arrays.copyOf(db2, 19));
+        try { Session.decodePackedValues(truncated, fields, Session.DBType.OPTIMIZED); throw new AssertionError("Truncated DB2 accepted"); }
+        catch (IllegalArgumentException expectedError) { if (truncated.position() != 0) throw new AssertionError("Failed decode moved cursor"); }
+        fields.get(0).reportedOffset = "";
+        try { Session.decodePackedValues(new Cursor(db2), fields, Session.DBType.OPTIMIZED); throw new AssertionError("Missing offset accepted"); }
+        catch (IllegalArgumentException expectedError) { }
+        System.out.println("Optimized DB2: all nine values, out-of-order offsets, truncation and missing offsets passed");
     }
 }

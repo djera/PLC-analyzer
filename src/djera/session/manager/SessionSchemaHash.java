@@ -72,6 +72,7 @@ final class SessionSchemaHash {
             text(out, value.rid);
             text(out, value.offset);
             text(out, value.stdO);
+            text(out, value.reportedOffset);
             out.writeLong(value.relationId);
             out.writeBoolean(value.readable);
             out.writeInt(value.lid == null ? -1 : value.lid.length);

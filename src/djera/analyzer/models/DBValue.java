@@ -122,6 +122,8 @@ public class DBValue extends RealtimeSerializable {
 	public String memAddress = "";
 	/** Standard offset in bits, as supplied by @StdO. */
 	public String stdO = "";
+    /** Raw XML Offsets/o offset in bits, relative to its containing layout; empty when absent. */
+    public String reportedOffset = "";
 	public DBValueType type;
 	public ArrayList<DBValue> children = new ArrayList<>();
 
@@ -159,6 +161,7 @@ public class DBValue extends RealtimeSerializable {
                 flat.actualValue = child.actualValue;
                 flat.memAddress = child.memAddress;
                 flat.stdO = child.stdO;
+                flat.reportedOffset = child.reportedOffset;
                 flat.type = child.type;
                 flat.relationId = child.relationId;
                 flat.controllerArea = child.controllerArea;

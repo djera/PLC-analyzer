@@ -248,11 +248,13 @@ public class SessionManager extends RealtimeSerializable implements Serializable
         // Inline structures reference the enclosing table unless they declare their own.
         if (subParts.isMissingNode() && "Structure".equals(memberAttribute(part, "Kind")) && enclosingSubParts != null) subParts = enclosingSubParts;
         JsonNode payload = part.path("Payload");
-        JsonNode members = payload.path("Root").path("Member");
+        JsonNode layout = payload.path("Root");
+        JsonNode members = layout.path("Member");
         if (members.isMissingNode()) {
             // Inline Structure parts wrap their fields in Member ParentId="...",
             // whereas DBSource and referenced type parts use Root.
-            members = payload.path("Member").path("Member");
+            layout = payload.path("Member");
+            members = layout.path("Member");
         }
         if (members.isMissingNode() && "Values".equals(memberAttribute(part, "Kind"))) {
             // Instance DB metadata may wrap its BlockSource in a Values part.
@@ -273,11 +275,22 @@ public class SessionManager extends RealtimeSerializable implements Serializable
 			// The XML decoder only creates an array for repeated elements.
 			ret.add(parseMember(members, subParts, activeParts, relationId, parentLid, dbReadable, flatList));
 		}
+        applyReportedOffsets(ret, layout);
 		activeParts.remove(part);
 		return ret;
 	}
 
     private static final Pattern ARRAY_TYPE = Pattern.compile("^\\s*Array\\s*\\[\\s*(-?\\d+)\\s*\\.\\.\\s*(-?\\d+)\\s*\\]\\s+of\\s+(.+?)\\s*$", Pattern.CASE_INSENSITIVE);
+
+    private static void applyReportedOffsets(java.util.List<DBValue> values, JsonNode layout) {
+        JsonNode offsets = layout.path("Offsets").path("o");
+        for (int i = 0; i < values.size(); i++) {
+            JsonNode offset = offsets.isArray() ? offsets.path(i)
+                    : i == 0 ? offsets : com.fasterxml.jackson.databind.node.MissingNode.getInstance();
+            String reported = memberAttribute(offset, "o");
+            if (!reported.isEmpty()) values.get(i).reportedOffset = reported;
+        }
+    }
 
     private static DBValue parseMember(JsonNode member, JsonNode subParts, Set<JsonNode> activeParts, long relationId, long[] parentLid, boolean dbReadable, HashMap<String, DBValue> flatList) {
         DBValue value = new DBValue();
@@ -320,6 +333,7 @@ public class SessionManager extends RealtimeSerializable implements Serializable
                 if (subPart != null)
                     value.children = parsePartMembers(subPart, activeParts, relationId, childPath, dbReadable, flatList, subParts);
             }
+            if (inlineMembers.isArray() || inlineMembers.isObject()) applyReportedOffsets(value.children, member);
         } else if (hasSubPart || isArray) {
             JsonNode subPart = findSubPart(subParts, memberAttribute(member, "SubPartIndex"));
             if (isArray) {

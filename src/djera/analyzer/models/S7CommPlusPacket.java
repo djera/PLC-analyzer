@@ -367,7 +367,7 @@ public final class S7CommPlusPacket extends RealtimeSerializable {
 		 */
 		private static final long serialVersionUID = 3067353441676679246L;
 		protected final int flags;
-        protected long idNumber;
+        public long idNumber;
         private final int dataType;
 
         protected S7Value(int flags, int dataType, int idNumber) {

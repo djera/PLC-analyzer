@@ -7,6 +7,7 @@ import java.math.BigInteger;
 import java.util.ArrayList;
 import java.util.Date;
 import java.util.HashMap;
+import java.util.List;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 
@@ -32,7 +33,7 @@ public class Session extends RealtimeSerializable implements Serializable, djera
 	 */
 	private static final long serialVersionUID = 9000639191613605052L;
 	private static final long TIMEOUT_THRESHOLD = 1000;
-	private static final int MULTI_VAR_BLOB_INDEX = 4;
+	private static final long OPTIMIZED_BLOCK = 0x05;
 	public String name = "";
 	public String ip = "";
 	public short refreshTime = 5;
@@ -258,12 +259,13 @@ public class Session extends RealtimeSerializable implements Serializable, djera
 		}
 	}
 
-	public void updatePackedVariables(S7CommPlusPacket root, S7CommPlusPacket ret, ArrayList<DBValue> flat) {
+    public void updatePackedVariables(S7CommPlusPacket root, S7CommPlusPacket ret, ArrayList<DBValue> flat) {
 		try {
 			if (ret == null || ret.rootObject == null || ret.rootObject.attributes.isEmpty())
                 throw new IllegalArgumentException("Packed response requires a non empty response");
 			
 			BlobValue b = null;
+			DBType dbType = DBType.STANDARD;
 			
 			if (ret.rootObject.attributes.get(0).value instanceof BlobValue) {
 				// inner parts of DB
@@ -274,11 +276,12 @@ public class Session extends RealtimeSerializable implements Serializable, djera
 				// entire DB
 				MultiVarStructValue s = (MultiVarStructValue) ret.rootObject.attributes.get(0).value;
 				b = (BlobValue) s.getLargestBlob();
+				if (b.idNumber == OPTIMIZED_BLOCK) dbType = DBType.OPTIMIZED;
 			}
 			
 			if (b == null)  throw new IllegalArgumentException("Packed response - no data provided");
             
-			ArrayList<String> decoded = decodePackedValues(new Cursor(b.getValue()), flat);
+			ArrayList<String> decoded = decodePackedValues(new Cursor(b.getValue()), flat, dbType);
             long timestamp = System.currentTimeMillis();
 			
 			for (int i=0; i<flat.size(); i++) {
@@ -298,17 +301,39 @@ public class Session extends RealtimeSerializable implements Serializable, djera
 	
 	}
 
-    /** Big-endian fields; each BOOL run reserves two-byte blocks, without boundary alignment. */
+    public enum DBType { STANDARD, OPTIMIZED }
+
+    /** Existing callers retain standard decoding until they explicitly select a layout. */
     public static ArrayList<String> decodePackedValues(Cursor in, java.util.List<DBValue> flat) {
+        return decodePackedValues(in, flat, DBType.STANDARD);
+    }
+
+    /**
+     * STANDARD: big-endian declaration order with two-byte BOOL blocks.
+     * OPTIMIZED: little-endian fields at reported bit offsets relative to the
+     * cursor's initial position. Nested offsets must first be resolved to that
+     * same payload origin; this method does not infer enclosing structure bases.
+     */
+    public static ArrayList<String> decodePackedValues(Cursor in, List<DBValue> flat, DBType dbType) {
         if (in == null || flat == null) throw new IllegalArgumentException("Cursor and fields are required");
+        if (dbType == null) throw new IllegalArgumentException("DBType is required");
+        if (dbType == DBType.OPTIMIZED) return decodeOptimizedValues(in, flat);
         ArrayList<String> values = new ArrayList<>();
         int boolCount = 0;
+        DBValue previousBool = null;
         for (DBValue field : flat) {
             if (field == null || field.type == null) throw new IllegalArgumentException("Missing packed field type");
             if (field.type == DBValue.DBValueType.BOOL) {
+                // Flattening removes containers, but the parent LID path still
+                // separates independently padded BOOL runs in nested layouts.
+                if (boolCount > 0 && !samePackedParent(previousBool, field)) {
+                    in.readBytes(((boolCount + 15) / 16) * 2);
+                    boolCount = 0;
+                }
                 int bits = in.peekU8N(boolCount / 8);
                 values.add(Boolean.toString((bits & (1 << (boolCount % 8))) != 0));
                 boolCount++;
+                previousBool = field;
                 continue;
             }
             if (boolCount > 0) {
@@ -340,6 +365,46 @@ public class Session extends RealtimeSerializable implements Serializable, djera
             }
         }
         if (boolCount > 0) in.readBytes(((boolCount + 15) / 16) * 2);
+        return values;
+    }
+
+    private static boolean samePackedParent(DBValue a, DBValue b) {
+        // Without symbolic paths, retain the original contiguous-run behavior.
+        if (a.lid == null || a.lid.length == 0 || b.lid == null || b.lid.length == 0) return true;
+        if (a.relationId != b.relationId || a.lid.length != b.lid.length) return false;
+        for (int i = 0; i < a.lid.length - 1; i++) {
+            if (a.lid[i] != b.lid[i]) return false;
+        }
+        return true;
+    }
+
+    private static ArrayList<String> decodeOptimizedValues(Cursor in, java.util.List<DBValue> flat) {
+        ArrayList<String> values = new ArrayList<>();
+        int consumed = 0;
+        for (DBValue field : flat) {
+            if (field == null || field.type == null) throw new IllegalArgumentException("Missing packed field type");
+            if (field.reportedOffset == null || field.reportedOffset.trim().isEmpty())
+                throw new IllegalArgumentException("Missing reportedOffset for " + field.name);
+            long bitOffset;
+            try { bitOffset = Long.parseLong(field.reportedOffset.trim()); }
+            catch (NumberFormatException e) { throw new IllegalArgumentException("Invalid reportedOffset for " + field.name, e); }
+            int size = field.type == DBValue.DBValueType.BOOL ? 1 : field.type.getSizeInBytes();
+            if (size == 0) throw new IllegalArgumentException("Unsupported packed type " + field.type + " for " + field.name);
+            if (bitOffset < 0 || bitOffset / 8 > (long) in.remaining() - size)
+                throw new IllegalArgumentException("Reported field exceeds payload: " + field.name);
+            int offset = (int) (bitOffset / 8);
+            if (field.type == DBValue.DBValueType.BOOL) {
+                values.add(Boolean.toString((in.peekU8N(offset) & (1 << (int) (bitOffset % 8))) != 0));
+            } else {
+                if (bitOffset % 8 != 0) throw new IllegalArgumentException("Non-byte-aligned scalar: " + field.name);
+                // Reuse scalar conversion after reversing this field only, not the packet.
+                byte[] bigEndian = new byte[size];
+                for (int i = 0; i < size; i++) bigEndian[size - 1 - i] = (byte) in.peekU8N(offset + i);
+                values.add(decodePackedValues(new Cursor(bigEndian), java.util.Collections.singletonList(field), DBType.STANDARD).get(0));
+            }
+            consumed = Math.max(consumed, offset + size);
+        }
+        in.readBytes(consumed);
         return values;
     }
 

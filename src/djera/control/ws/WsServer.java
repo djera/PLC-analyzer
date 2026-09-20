@@ -88,7 +88,7 @@ public final class WsServer implements Runnable, AutoCloseable {
         server.setHandler(context);
         try {
             ServerContainer container = WebSocketServerContainerInitializer.configureContext(context);
-            container.setDefaultMaxTextMessageBufferSize(1024 * 1024);
+            container.setDefaultMaxTextMessageBufferSize(16384 * 1024);
             container.addEndpoint(ServerEndpointConfig.Builder.create(ClientEndpoint.class, "/ws")
                 .configurator(new ServerEndpointConfig.Configurator() {
                     @Override
