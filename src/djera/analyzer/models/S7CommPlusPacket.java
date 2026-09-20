@@ -1746,6 +1746,19 @@ public final class S7CommPlusPacket extends RealtimeSerializable {
         public List<S7Value> getChildren() { return new ArrayList<S7Value>(children); }
         protected String getString() { return "struct"; }
         protected void encodePayload(ByteArrayOutputStream out) { writeBytes(out, payload); }
+
+		public BlobValue getLargestBlob() {
+			BlobValue ret = null;
+			for (S7Value v : this.children) {
+				if (v instanceof BlobValue) {
+					if (ret == null) ret = (BlobValue) v;
+					else {
+						if (((BlobValue) v).value.length > ret.value.length) ret = (BlobValue) v;
+					}
+				}
+			}
+			return ret;
+		}
     }
 	
     private static int readFromVersion(int version, Cursor in) {

@@ -9,14 +9,14 @@ public class PackedValuesSmokeTest {
     public static void main(String[] args) {
         List<DBValue> fields = Arrays.asList(field(DBValueType.BOOL), field(DBValueType.BOOL),
             field(DBValueType.INT), field(DBValueType.REAL), field(DBValueType.BOOL), field(DBValueType.DINT));
-        Cursor cursor = new Cursor(new byte[]{1, 0, (byte)255, (byte)254, 0x3f, (byte)0xc0, 0, 0, 1, 0, 0, 0, 3, 0x78});
+        Cursor cursor = new Cursor(new byte[]{1, 0, 0, 0, (byte)255, (byte)254, 0x3f, (byte)0xc0, 0, 0, 1, 0, 0, 0, 0, 0, 3, 0x78});
         if (!Session.decodePackedValues(cursor, fields).equals(Arrays.asList("true", "false", "-2", "1.5", "true", "888")))
             throw new AssertionError("Mixed fields failed");
         if (cursor.remaining() != 0) throw new AssertionError("Wrong byte count");
         for (int count : new int[]{1, 8, 9, 16, 17, 32, 33}) {
             ArrayList<DBValue> bools = new ArrayList<>();
             for (int i=0; i<count; i++) bools.add(field(DBValueType.BOOL));
-            int size = ((count+15)/16)*2;
+            int size = ((count+31)/32)*4;
             byte[] bytes = new byte[size]; Arrays.fill(bytes, (byte)255);
             Cursor in = new Cursor(bytes);
             for (String value : Session.decodePackedValues(in, bools)) if (!value.equals("true")) throw new AssertionError();

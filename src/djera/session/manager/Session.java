@@ -3,6 +3,7 @@ package djera.session.manager;
 import java.io.IOException;
 import java.io.ObjectInputStream;
 import java.io.Serializable;
+import java.math.BigInteger;
 import java.util.ArrayList;
 import java.util.Date;
 import java.util.HashMap;
@@ -31,7 +32,7 @@ public class Session extends RealtimeSerializable implements Serializable, djera
 	 */
 	private static final long serialVersionUID = 9000639191613605052L;
 	private static final long TIMEOUT_THRESHOLD = 1000;
-	private static final int MULTI_VAR_BLOB_INDEX = 2;
+	private static final int MULTI_VAR_BLOB_INDEX = 4;
 	public String name = "";
 	public String ip = "";
 	public short refreshTime = 5;
@@ -270,9 +271,9 @@ public class Session extends RealtimeSerializable implements Serializable, djera
 			}
 			
 			if (ret.rootObject.attributes.get(0).value instanceof MultiVarStructValue) {
-				// inner parts of DB
+				// entire DB
 				MultiVarStructValue s = (MultiVarStructValue) ret.rootObject.attributes.get(0).value;
-				b = (BlobValue) s.getChildren().get(MULTI_VAR_BLOB_INDEX);
+				b = (BlobValue) s.getLargestBlob();
 			}
 			
 			if (b == null)  throw new IllegalArgumentException("Packed response - no data provided");
@@ -297,7 +298,7 @@ public class Session extends RealtimeSerializable implements Serializable, djera
 	
 	}
 
-    /** Fixed-width big-endian fields in declaration order; BOOL runs reserve 16-bit blocks. */
+    /** Fixed-width big-endian fields in declaration order; BOOL runs reserve 32-bit blocks. */
     public static ArrayList<String> decodePackedValues(Cursor in, java.util.List<DBValue> flat) {
         if (in == null || flat == null) throw new IllegalArgumentException("Cursor and fields are required");
         ArrayList<String> values = new ArrayList<>();
@@ -311,9 +312,10 @@ public class Session extends RealtimeSerializable implements Serializable, djera
                 continue;
             }
             if (boolCount > 0) {
-                in.readBytes(((boolCount + 15) / 16) * 2);
+                in.readBytes(((boolCount + 31) / 32) * 4);
                 boolCount = 0;
             }
+            
             switch (field.type) {
                 case BYTE: case USINT:
                     values.add(Integer.toString(in.readU8())); break;
@@ -330,14 +332,14 @@ public class Session extends RealtimeSerializable implements Serializable, djera
                 case REAL:
                     values.add(Float.toString(Float.intBitsToFloat((int) in.readU32()))); break;
                 case ULINT: case TIMESTAMP:
-                    values.add(new java.math.BigInteger(1, in.readBytes(8)).toString()); break;
+                    values.add(new BigInteger(1, in.readBytes(8)).toString()); break;
                 case TIMESPAN:
-                    values.add(new java.math.BigInteger(in.readBytes(8)).toString()); break;
+                    values.add(new BigInteger(in.readBytes(8)).toString()); break;
                 default:
                     throw new IllegalArgumentException("Unsupported packed type " + field.type + " for " + field.name);
             }
         }
-        if (boolCount > 0) in.readBytes(((boolCount + 15) / 16) * 2);
+        if (boolCount > 0) in.readBytes(((boolCount + 31) / 32) * 4);
         return values;
     }
 }
