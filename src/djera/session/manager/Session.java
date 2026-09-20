@@ -18,7 +18,10 @@ import djera.analyzer.models.DBValue;
 import djera.analyzer.models.DataBlock;
 import djera.analyzer.models.S7CommPlusPacket;
 import djera.analyzer.models.S7CommPlusPacket.Attribute;
+import djera.analyzer.models.S7CommPlusPacket.BlobValue;
+import djera.analyzer.models.S7CommPlusPacket.Cursor;
 import djera.analyzer.models.S7CommPlusPacket.ItemAddress;
+import djera.analyzer.models.S7CommPlusPacket.MultiVarStructValue;
 import djera.control.serialization.RealtimeSerializable;
 
 public class Session extends RealtimeSerializable implements Serializable, djera.control.serialization.WebStatusSnapshotProvider {
@@ -28,6 +31,7 @@ public class Session extends RealtimeSerializable implements Serializable, djera
 	 */
 	private static final long serialVersionUID = 9000639191613605052L;
 	private static final long TIMEOUT_THRESHOLD = 1000;
+	private static final int MULTI_VAR_BLOB_INDEX = 2;
 	public String name = "";
 	public String ip = "";
 	public short refreshTime = 5;
@@ -252,4 +256,88 @@ public class Session extends RealtimeSerializable implements Serializable, djera
 			}
 		}
 	}
+
+	public void updatePackedVariables(S7CommPlusPacket root, S7CommPlusPacket ret, ArrayList<DBValue> flat) {
+		try {
+			if (ret == null || ret.rootObject == null || ret.rootObject.attributes.isEmpty())
+                throw new IllegalArgumentException("Packed response requires a non empty response");
+			
+			BlobValue b = null;
+			
+			if (ret.rootObject.attributes.get(0).value instanceof BlobValue) {
+				// inner parts of DB
+				b = (BlobValue) ret.rootObject.attributes.get(0).value;
+			}
+			
+			if (ret.rootObject.attributes.get(0).value instanceof MultiVarStructValue) {
+				// inner parts of DB
+				MultiVarStructValue s = (MultiVarStructValue) ret.rootObject.attributes.get(0).value;
+				b = (BlobValue) s.getChildren().get(MULTI_VAR_BLOB_INDEX);
+			}
+			
+			if (b == null)  throw new IllegalArgumentException("Packed response - no data provided");
+            
+			ArrayList<String> decoded = decodePackedValues(new Cursor(b.getValue()), flat);
+            long timestamp = System.currentTimeMillis();
+			
+			for (int i=0; i<flat.size(); i++) {
+				DBValue v = flat.get(i);
+				String mLid = DBValue.addressKey(v.relationId, v.lid);
+				DBValue memArea = this.flatList.get(mLid);
+				if (memArea != null) {
+					memArea.actualValue = decoded.get(i);
+					memArea.lastUpdateTime = timestamp;
+					updateObservingValue(memArea);
+				}
+			}	
+		} catch (Exception e) {
+			System.out.println("Exception at update packed variables");
+			e.printStackTrace();
+		}
+	
+	}
+
+    /** Fixed-width big-endian fields in declaration order; BOOL runs reserve 16-bit blocks. */
+    public static ArrayList<String> decodePackedValues(Cursor in, java.util.List<DBValue> flat) {
+        if (in == null || flat == null) throw new IllegalArgumentException("Cursor and fields are required");
+        ArrayList<String> values = new ArrayList<>();
+        int boolCount = 0;
+        for (DBValue field : flat) {
+            if (field == null || field.type == null) throw new IllegalArgumentException("Missing packed field type");
+            if (field.type == DBValue.DBValueType.BOOL) {
+                int bits = in.peekU8N(boolCount / 8);
+                values.add(Boolean.toString((bits & (1 << (boolCount % 8))) != 0));
+                boolCount++;
+                continue;
+            }
+            if (boolCount > 0) {
+                in.readBytes(((boolCount + 15) / 16) * 2);
+                boolCount = 0;
+            }
+            switch (field.type) {
+                case BYTE: case USINT:
+                    values.add(Integer.toString(in.readU8())); break;
+                case CHAR:
+                    values.add(Character.toString((char) in.readU8())); break;
+                case WORD: case UINT:
+                    values.add(Integer.toString(in.readU16())); break;
+                case INT:
+                    values.add(Short.toString((short) in.readU16())); break;
+                case DWORD: case UDINT: case RID:
+                    values.add(Long.toString(in.readU32())); break;
+                case DINT: case TIME:
+                    values.add(Integer.toString((int) in.readU32())); break;
+                case REAL:
+                    values.add(Float.toString(Float.intBitsToFloat((int) in.readU32()))); break;
+                case ULINT: case TIMESTAMP:
+                    values.add(new java.math.BigInteger(1, in.readBytes(8)).toString()); break;
+                case TIMESPAN:
+                    values.add(new java.math.BigInteger(in.readBytes(8)).toString()); break;
+                default:
+                    throw new IllegalArgumentException("Unsupported packed type " + field.type + " for " + field.name);
+            }
+        }
+        if (boolCount > 0) in.readBytes(((boolCount + 15) / 16) * 2);
+        return values;
+    }
 }

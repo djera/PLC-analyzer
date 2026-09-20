@@ -1145,51 +1145,51 @@ public final class S7CommPlusPacket extends RealtimeSerializable {
         return true;
     }
     
-    private static final class Cursor {
+    public static final class Cursor {
 
         private final byte[] data;
         private int pos;
 
-        Cursor(byte[] data) {
+        public Cursor(byte[] data) {
             this.data = data;
         }
 
-        int position() {
+        public int position() {
             return pos;
         }
 
-        int length() {
+        public int length() {
             return data.length;
         }
 
-        int remaining() {
+        public int remaining() {
             return data.length - pos;
         }
         
-        int peekU8N(int n) {
+        public int peekU8N(int n) {
             require(n+1);
             return data[pos+n] & 0xFF;
         }
 
-        int peekU8() {
+        public int peekU8() {
             require(1);
             return data[pos] & 0xFF;
         }
 
-        int readU8() {
+        public int readU8() {
             require(1);
             return data[pos++] & 0xFF;
         }
 
-        int readU16() {
+        public int readU16() {
             return (readU8() << 8) | readU8();
         }
 
-        long readU32() {
+        public long readU32() {
             return ((long) readU8() << 24) | ((long) readU8() << 16) | ((long) readU8() << 8) | readU8();
         }
 
-        long readVlq() {
+        public long readVlq() {
             long value = 0;
 
             while (true) {
@@ -1201,7 +1201,7 @@ public final class S7CommPlusPacket extends RealtimeSerializable {
             }
         }
 
-        byte[] readBytes(int length) {
+        public byte[] readBytes(int length) {
             require(length);
             byte[] result = Arrays.copyOfRange(data, pos, pos + length);
             pos += length;
@@ -1568,8 +1568,7 @@ public final class S7CommPlusPacket extends RealtimeSerializable {
     // of the ninth byte. Signed values have their sign in the first group.
     private static BigInteger readMultiVarInteger(Cursor in, boolean signed, int bits) {
         int octet = in.readU8();
-        BigInteger value = BigInteger.valueOf(signed && (octet & 0x40) != 0
-                ? (octet & 0x7f) - 128 : octet & 0x7f);
+        BigInteger value = BigInteger.valueOf(signed && (octet & 0x40) != 0 ? (octet & 0x7f) - 128 : octet & 0x7f);
         int count = 1;
         while ((octet & 0x80) != 0) {
             if (bits == 64 && count == 8) {
@@ -1706,8 +1705,9 @@ public final class S7CommPlusPacket extends RealtimeSerializable {
                 long interfaceId = in.readU32();
                 if ((interfaceId > 0x90000000L && interfaceId < 0x9fffffffL) || (interfaceId > 0x02000000L && interfaceId < 0x02ffffffL)) {
                 	byte[] date = in.readBytes(8);
-                	int transportFlags = in.readU16();
-                	long itemCount = in.readVlq();
+                	int transportFlags = (int) in.readVlq();
+                	int arraySize = 0;
+                	if (isArray) arraySize = (int) in.readVlq();
                 	int payloadCount = (int) in.readVlq();
                 	return new BlobValue(transportFlags, 0, in.readBytes(payloadCount), idNumber, new ArrayList<JsonNode>());
                 }

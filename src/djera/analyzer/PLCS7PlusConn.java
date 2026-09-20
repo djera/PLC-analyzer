@@ -56,6 +56,7 @@ public class PLCS7PlusConn implements Runnable {
 	   ADDRESS_BOOK_SUBSCRIPTION_START, 
 	   V3_FETCH_ADDRESS_BOOK,
 	   V3_DB_3_INIT,
+	   V3_GET_MULTIVARIABLE_PEEK_SENT,
 	   V3_GET_MULTIVARIABLE_SENT,
 	   V3_GET_MULTIVARIABLE_RECEIVED,
 	   V3_SET_MULTIVARIABLE_SENT,
@@ -655,14 +656,13 @@ public class PLCS7PlusConn implements Runnable {
 								this.sequenceNumber++;
 							} else if (this.owner.peekItem != null) { 
 								ArrayList<DBValue> items = new ArrayList<>(Collections.singletonList(this.owner.peekItem));
-								ItemAddress[] addresses = this.getItemAddressArr(items);
+								ItemAddress[] addresses = this.getItemAddressArr(items, true);
 								if (addresses.length == 0) break;
 								GetMultiVariablesRequest readVariables = new S7CommPlusRequests.GetMultiVariablesRequest(0, addresses, S7CommPlusRequests.getDefaultObject(), this.authData.readIntegritySequence);					
 								this.sendPacket(S7CommPlusRequests.v3GetMultiVariables(this.authData, this.sequenceNumber, readVariables).encodeTcpPayload());
-								this.connectionState = ConnectionState.V3_GET_MULTIVARIABLE_SENT;
+								this.connectionState = ConnectionState.V3_GET_MULTIVARIABLE_PEEK_SENT;
 								this.authData.readIntegritySequence++;
-								ArrayList<DBValue> flatten = DBValue.flattenChildren(this.owner.peekItem);
-								this.owner.peekItem = null;
+					
 							} else {
 								ItemAddress[] readAddresses = owner.recordingSession.getCurrentVarReadObject();
 								if (readAddresses.length == 0) break;
@@ -760,7 +760,6 @@ public class PLCS7PlusConn implements Runnable {
 		if (v3p != null) {
 			switch (v3p.opcode) {
 				case RESPONSE:
-//					this.sequenceNumber++;
 					this.checkResponse(v3p);
 					break;
 				default:
@@ -803,7 +802,15 @@ public class PLCS7PlusConn implements Runnable {
 				break;
 			case GET_MULTIVARIABLES:
 //				S7UtilsTests.printOutValues(v3p);
-				this.updateActualValues(this.rootObject, v3p);
+				switch (this.connectionState) {
+					case V3_GET_MULTIVARIABLE_PEEK_SENT:
+						ArrayList<DBValue> flatten = DBValue.flattenChildren(this.owner.peekItem);
+						this.owner.updatePackedVariables(this.rootObject, v3p, flatten);
+						this.owner.peekItem = null;
+						break;						
+					default:
+						this.updateActualValues(this.rootObject, v3p);
+				}
 				this.connectionState = ConnectionState.V3_GET_MULTIVARIABLE_RECEIVED;
 				break;
 			case SET_MULTIVARIABLES:
@@ -822,14 +829,14 @@ public class PLCS7PlusConn implements Runnable {
 		}
 	}
 	
-	public ItemAddress[] getItemAddressArr(ArrayList<DBValue> list) {
+	public ItemAddress[] getItemAddressArr(ArrayList<DBValue> list, boolean ignoreMissingLid) {
 		ItemAddress[] newList = new ItemAddress[list.size()];
 		for (int i=0; i<list.size(); i++) {
             if (!list.get(i).readable) {
-                throw new IllegalArgumentException("Member is not readable as DB data: " + list.get(i).name);
+                if (!ignoreMissingLid) throw new IllegalArgumentException("Member is not readable as DB data: " + list.get(i).name);
             }
             if (list.get(i).lid == null || list.get(i).lid.length == 0) {
-                throw new IllegalArgumentException("Missing LID path for " + list.get(i).name);
+            	if (!ignoreMissingLid) throw new IllegalArgumentException("Missing LID path for " + list.get(i).name);
             }
 			newList[i] = new S7CommPlusPacket.ItemAddress(list.get(i).relationId, list.get(i).getAccessSubArea(), list.get(i).lid);
 		}
@@ -837,7 +844,7 @@ public class PLCS7PlusConn implements Runnable {
 	}
 
 	public void setObservingItems(ArrayList<DBValue> observingList) {
-		ItemAddress[] newList = getItemAddressArr(observingList);
+		ItemAddress[] newList = getItemAddressArr(observingList, false);
 		owner.recordingSession.updateSignals(observingList, newList);
 	}
 }
