@@ -12,7 +12,7 @@ import djera.session.manager.SessionManager;
 public class Line implements Runnable {
 	public static final int TICK_RATE = 500;
 	private static final long DB_CLEANUP_INTERVAL_NANOS = 20_000_000L;
-	private static final double TICKS = 100.0;
+	private static final double TICKS = 10.0;
 	public Thread lineArchiverThread;
 	public LineArchiver larch = null;
 	public int lineTick = 0;

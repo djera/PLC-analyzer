@@ -654,14 +654,19 @@ public class PLCS7PlusConn implements Runnable {
 								this.authData.writeIntegritySequence++;
 								this.sequenceNumber++;
 							} else if (this.owner.peekItem != null) { 
-								ArrayList<DBValue> items = new ArrayList<>(Collections.singletonList(this.owner.peekItem));
-								ItemAddress[] addresses = this.getItemAddressArr(items, true);
-								if (addresses.length == 0) break;
-								GetMultiVariablesRequest readVariables = new S7CommPlusRequests.GetMultiVariablesRequest(0, addresses, S7CommPlusRequests.getDefaultObject(), this.authData.readIntegritySequence);					
-								this.sendPacket(S7CommPlusRequests.v3GetMultiVariables(this.authData, this.sequenceNumber, readVariables).encodeTcpPayload());
-								this.connectionState = ConnectionState.V3_GET_MULTIVARIABLE_PEEK_SENT;
-								this.authData.readIntegritySequence++;
-					
+								DBValue value = this.owner.getFromFlatList(this.owner.peekItem);
+								if (value != null) {
+									this.owner.peekItem = value;
+									ArrayList<DBValue> items = new ArrayList<>(Collections.singletonList(value));
+									ItemAddress[] addresses = this.getItemAddressArr(items, true);
+									if (addresses.length == 0) break;
+									GetMultiVariablesRequest readVariables = new S7CommPlusRequests.GetMultiVariablesRequest(0, addresses, S7CommPlusRequests.getDefaultObject(), this.authData.readIntegritySequence);					
+									this.sendPacket(S7CommPlusRequests.v3GetMultiVariables(this.authData, this.sequenceNumber, readVariables).encodeTcpPayload());
+									this.connectionState = ConnectionState.V3_GET_MULTIVARIABLE_PEEK_SENT;
+									this.authData.readIntegritySequence++;
+								} else {
+									this.owner.peekItem = null; // error
+								}
 							} else {
 								ItemAddress[] readAddresses = owner.recordingSession.getCurrentVarReadObject();
 								if (readAddresses.length == 0) break;

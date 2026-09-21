@@ -27,7 +27,6 @@ import djera.analyzer.models.PeekItemRequest;
 import djera.analyzer.models.S7AddressList;
 import djera.control.Line;
 import djera.control.models.WSMAnnotation;
-import djera.control.models.WebStatusModel;
 import djera.control.serialization.RealtimeSerializable;
 import djera.control.serialization.WebStatusUpdater;
 

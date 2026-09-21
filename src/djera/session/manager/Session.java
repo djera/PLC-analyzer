@@ -411,4 +411,8 @@ public class Session extends RealtimeSerializable implements Serializable, djera
         return values;
     }
 
+	public DBValue getFromFlatList(DBValue peekItem) {
+		return this.flatList.get(peekItem.memAddress);
+	}
+
 }
