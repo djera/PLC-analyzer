@@ -12,12 +12,14 @@ public class DataBlock extends RealtimeSerializable {
 	public int dbNumber;
 	public String name;
 	public long relationId;
-	
+	public String memAddress;
 	public ArrayList<DBValue> values;
+	
 	public DataBlock(int dbNumber, String name, ArrayList<DBValue> dbValues, long relationId) {
 		this.dbNumber = dbNumber;
 		this.name = name;
 		this.values = dbValues;
 		this.relationId = relationId;
+		this.memAddress = Long.toHexString(relationId).toUpperCase();
 	}
 }
