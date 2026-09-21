@@ -20,6 +20,7 @@ public class DBValue extends RealtimeSerializable {
         DWORD, 
         DINT, 
         REAL,
+        LREAL,
         TIME,
         USINT, 
         UINT, 
@@ -40,7 +41,7 @@ public class DBValue extends RealtimeSerializable {
                 case BYTE: case CHAR: case USINT: return 1;
                 case WORD: case INT: case UINT: return 2;
                 case DWORD: case DINT: case REAL: case TIME: case UDINT: case RID: return 4;
-                case ULINT: case TIMESTAMP: case TIMESPAN: return 8;
+                case LREAL: case ULINT: case TIMESTAMP: case TIMESPAN: return 8;
                 default: return 0;
             }
         }
@@ -84,6 +85,7 @@ public class DBValue extends RealtimeSerializable {
                 case 0x0b: return WORD;
                 case 0x0c: return DWORD;
                 case 0x0e: return REAL;
+                case 0x0f: return LREAL;
                 case 0x10: return TIMESTAMP;
                 case 0x11: return TIMESPAN;
                 case 0x12: return RID;

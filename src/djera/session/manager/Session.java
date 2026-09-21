@@ -356,6 +356,9 @@ public class Session extends RealtimeSerializable implements Serializable, djera
                     values.add(Integer.toString((int) in.readU32())); break;
                 case REAL:
                     values.add(Float.toString(Float.intBitsToFloat((int) in.readU32()))); break;
+                case LREAL:
+                    long doubleBits = (in.readU32() << 32) | in.readU32();
+                    values.add(Double.toString(Double.longBitsToDouble(doubleBits))); break;
                 case ULINT: case TIMESTAMP:
                     values.add(new BigInteger(1, in.readBytes(8)).toString()); break;
                 case TIMESPAN:
