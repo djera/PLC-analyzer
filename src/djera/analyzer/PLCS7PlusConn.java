@@ -9,14 +9,13 @@ import java.net.Socket;
 import java.net.SocketAddress;
 import java.net.SocketTimeoutException;
 import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.LinkedList;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import com.nimbusds.jose.util.StandardCharset;
-
 import djera.analyzer.Telegram.Type;
 import djera.analyzer.models.DBValue;
 import djera.analyzer.models.S7AddressList;
@@ -570,7 +569,7 @@ public class PLCS7PlusConn implements Runnable {
 							this.closeTransport();
 						case TCP_CONNECTION:
 							// send initial COTP packet
-							byte[] out = Cotp.connectionRequest(COTP_DST_REF, COTP_SRC_REF, 1024, COTP_SRC_REF_STR.getBytes(StandardCharset.UTF_8), COTP_DST_REF_STR.getBytes(StandardCharset.UTF_8));
+							byte[] out = Cotp.connectionRequest(COTP_DST_REF, COTP_SRC_REF, 1024, COTP_SRC_REF_STR.getBytes(StandardCharsets.UTF_8), COTP_DST_REF_STR.getBytes(StandardCharsets.UTF_8));
 							this.sendPacket(out);
 							this.connectionState = ConnectionState.INITIAL_COTP_SENT;
 						case INITIAL_COTP_SENT:
