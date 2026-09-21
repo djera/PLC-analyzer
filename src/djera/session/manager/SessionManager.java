@@ -182,6 +182,18 @@ public class SessionManager extends RealtimeSerializable implements Serializable
 		return result;
 	}
 
+    static void indexBlockRoot(DataBlock block, HashMap<String, DBValue> flatList) {
+        DBValue root = new DBValue();
+        root.name = block.name;
+        root.type = DBValue.DBValueType.STRUCT;
+        root.relationId = block.relationId;
+        root.lid = new long[0];
+        root.memAddress = DBValue.addressKey(block.relationId, root.lid);
+        root.children = block.values;
+        block.memAddress = root.memAddress;
+        flatList.put(root.memAddress, root);
+    }
+
 	public void cleanupDBList() {
 		for (Session s : snapshotSessions()) {
 			ArrayList<S7AddressList> addressBook = s.rootObject != null ? s.rootObject.addressBookList : null;
@@ -201,6 +213,7 @@ public class SessionManager extends RealtimeSerializable implements Serializable
 						if (dbValues.size() > 0) {
 							DataBlock dataBlock = new DataBlock(dbNumber, name, dbValues, item.relationId);
 							entireList.add(dataBlock);
+                            indexBlockRoot(dataBlock, flatList);
 						}
 					}
 				}
