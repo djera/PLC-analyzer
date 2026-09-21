@@ -5,14 +5,13 @@ import java.util.ConcurrentModificationException;
 import djera.control.dbstorage.PostgresDatabase;
 import djera.control.dbstorage.SessionStore;
 import djera.control.models.WebStatusMap;
-import djera.control.models.WebStatusSnapshot;
 import djera.control.serialization.LineArchiver;
 import djera.control.ws.WsServer;
 import djera.session.manager.SessionManager;
 
 public class Line implements Runnable {
-	public static final int TICK_RATE = 10;
-	private static final long STATUS_INTERVAL_NANOS = 20_000_000L;
+	public static final int TICK_RATE = 500;
+	private static final long DB_CLEANUP_INTERVAL_NANOS = 20_000_000L;
 	private static final double TICKS = 100.0;
 	public Thread lineArchiverThread;
 	public LineArchiver larch = null;
@@ -70,7 +69,7 @@ public class Line implements Runnable {
 			e.printStackTrace();
 		}
 
-		long nextStatusAt = System.nanoTime();
+		long nextDbCleanupAt = System.nanoTime();
 		while (true) {
 			
 			long startTime = System.currentTimeMillis();
@@ -84,18 +83,13 @@ public class Line implements Runnable {
 				e.printStackTrace();
 			}
 
-            if (System.nanoTime() - nextStatusAt >= 0) {
+            if (System.nanoTime() - nextDbCleanupAt >= 0) {
                 try {
                     this.sessionManager.cleanupDBList();
-                    WebStatusMap next = new WebStatusMap();
-                    this.sessionManager.updateWebStatusMap(next);
-                    this.wsMap = next;
-                    this.wsServer.setWsMap(new WebStatusSnapshot(next));
                 } catch (Exception e) {
                     e.printStackTrace();
                 }
-                // Publication is bounded even if snapshot construction takes longer than a tick.
-                nextStatusAt = System.nanoTime() + STATUS_INTERVAL_NANOS;
+                nextDbCleanupAt = System.nanoTime() + DB_CLEANUP_INTERVAL_NANOS;
             }
 			try {
 				this.lineTick++;
