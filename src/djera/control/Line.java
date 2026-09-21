@@ -13,6 +13,7 @@ import djera.session.manager.SessionManager;
 public class Line implements Runnable {
 	public static final int TICK_RATE = 10;
 	private static final long STATUS_INTERVAL_NANOS = 20_000_000L;
+	private static final double TICKS = 100.0;
 	public Thread lineArchiverThread;
 	public LineArchiver larch = null;
 	public int lineTick = 0;
@@ -25,7 +26,7 @@ public class Line implements Runnable {
 	public WebStatusMap wsMap;
 	public String apiServer;
 	public double maxCycle = 0;
-	private long totalCycle;
+	private double totalCycle;
 	
 	public Line(WebStatusMap wsMap) {
 		this.sessionManager = new SessionManager(this);
@@ -101,8 +102,9 @@ public class Line implements Runnable {
 				long diff = System.currentTimeMillis() - startTime;
 				if (diff > this.maxCycle) this.maxCycle = diff;
 				this.totalCycle += diff;
-				if (this.lineTick % 100 == 0) {
-					System.out.println("Line.java - diff " + this.maxCycle + " " + this.totalCycle);
+				if (this.lineTick % TICKS == 0) {
+					if (this.totalCycle == 0) this.totalCycle = 1;
+					System.out.println("Line.java - diff max: " + this.maxCycle + ", total: " + this.totalCycle + ", avg: " + (this.totalCycle / TICKS));
 					this.maxCycle = 0;
 					this.totalCycle = 0;
 				}

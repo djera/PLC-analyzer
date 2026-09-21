@@ -65,6 +65,7 @@ public final class WsServer implements Runnable, AutoCloseable {
 
     public WsServer(int port) {
         if (port < 1 || port > 65535) throw new IllegalArgumentException("ws-port must be between 1 and 65535");
+        registerHandler("pong", (session, message) -> { });
         registerHandler("iba-connect", (session, message) -> {
             System.out.println("iba-connect clientUUID: " + message.clientUUID);
             broadcastCurrentState();
@@ -220,7 +221,8 @@ public final class WsServer implements Runnable, AutoCloseable {
         try {
             IncomingMessage message = gson.fromJson(text, IncomingMessage.class);
             if (message == null || message.identifier == null || message.identifier.trim().isEmpty()
-                    || message.clientUUID == null || message.clientUUID.trim().isEmpty()) {
+                    || (!"pong".equals(message.identifier)
+                        && (message.clientUUID == null || message.clientUUID.trim().isEmpty()))) {
                 System.err.println("WebSocket message requires identifier and clientUUID");
                 return;
             }
@@ -246,6 +248,10 @@ public final class WsServer implements Runnable, AutoCloseable {
             try { send(client, message); }
             catch (RuntimeException e) { System.err.println("WebSocket send failed: " + e.getMessage()); }
         }
+    }
+
+    private void broadcastPing() {
+        broadcast("{\"identifier\":\"ping\"}");
     }
 
     private void broadcastCurrentState() {
@@ -284,6 +290,7 @@ public final class WsServer implements Runnable, AutoCloseable {
         try {
             server.start();
             stateBroadcaster.scheduleAtFixedRate(this::broadcastCurrentState, 1, 1, java.util.concurrent.TimeUnit.SECONDS);
+            stateBroadcaster.scheduleAtFixedRate(this::broadcastPing, 60, 60, java.util.concurrent.TimeUnit.SECONDS);
             stateBroadcaster.scheduleAtFixedRate(this::broadcastActualValues, 10, 10, java.util.concurrent.TimeUnit.MILLISECONDS);
             System.out.println("WebSocket server listening at " + server.getURI() + "ws");
             server.join();
