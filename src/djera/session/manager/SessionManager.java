@@ -193,13 +193,15 @@ public class SessionManager extends RealtimeSerializable implements Serializable
         flatList.put(root.memAddress, root);
     }
 
-	public void cleanupDBList() {
+	public void cleanupDBList(boolean firstPass) {
 		for (Session s : snapshotSessions()) {
 			ArrayList<S7AddressList> addressBook = s.rootObject != null ? s.rootObject.addressBookList : null;
 			boolean addressBookFinished = s.rootObject != null ? s.rootObject.addressBookFinished : false;
 			boolean addressBookCompiled = s.rootObject != null ? s.rootObject.addressBookCompiled : false;
+			
+			addressBookCompiled = false;
 			HashMap<String, DBValue> flatList = new HashMap<>();
-			if (addressBook != null && addressBookFinished && !addressBookCompiled) {
+			if ((addressBook != null && addressBookFinished && !addressBookCompiled) || firstPass) {
 				ArrayList<DataBlock> entireList = new ArrayList<>();
 				for (S7AddressList item : addressBook) {
 					int dbNumber = item.fetchDBNum();

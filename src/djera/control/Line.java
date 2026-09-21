@@ -36,6 +36,7 @@ public class Line implements Runnable {
 	private void initLine() {
 		try {
 			this.sessionManager.updateSessions(true);
+			this.sessionManager.cleanupDBList(true);			
 		} catch (Exception e) {
 			e.printStackTrace();
 		}
@@ -85,7 +86,7 @@ public class Line implements Runnable {
 
             if (System.nanoTime() - nextDbCleanupAt >= 0) {
                 try {
-                    this.sessionManager.cleanupDBList();
+                    this.sessionManager.cleanupDBList(false);
                 } catch (Exception e) {
                     e.printStackTrace();
                 }
