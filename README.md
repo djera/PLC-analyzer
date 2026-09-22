@@ -119,7 +119,7 @@ Replace localhost with the core server's hostname or IP when accessing over the 
 ]
 ```
 
-Each recording includes a `signals` array with the same signal objects as `getSignalList` (identifier, recordingId, memAddress, definition, minValue, maxValue). It is empty when the recording has no stored signals. Raw samples are not included.
+Each recording includes a `signals` array with the signal metadata from `getSignalList` (identifier, recordingId, memAddress, definition, minValue, maxValue). It is empty when the recording has no stored signals. Raw samples are not included.
 
 Times are Unix epoch milliseconds. endedAt is null for an active recording. sampleCount counts committed individual signal readings, not read cycles. Results come from the bulk writer's in-memory history cache, refreshed after write passes (normally around one second); they may lag pending samples. An empty list is returned when no matching history is loaded, including before the initial database refresh or when recording persistence is not configured.
 
@@ -127,11 +127,13 @@ An explicitly empty ip returns HTTP 400, an unknown API path returns HTTP 404, a
 
 ### GET /api/getSignalList
 
-Returns one signal definition per memory address for a recording, without raw samples:
+Returns one signal per memory address for a recording, including all committed raw readings:
 
 `GET http://localhost:9000/api/getSignalList?recordingId=<recording UUID>`
 
-Each array entry contains `identifier` (`<recording UUID>-<memAddress>`), `recordingId`, `memAddress`, `definition`, `minValue`, and `maxValue`. The definition includes the signal name, type, address, offset, relation ID, LID, RID, StdO, and controller-area flag. Unknown recordings return an empty array. Missing or malformed recordingId returns HTTP 400; unavailable recording storage returns HTTP 503.
+Each array entry contains `identifier` (`<recording UUID>-<memAddress>`), `recordingId`, `memAddress`, `definition`, `minValue`, `maxValue`, and `rawData`. The definition includes the signal name, type, address, offset, relation ID, LID, RID, StdO, and controller-area flag. Unknown recordings return an empty array. Missing or malformed recordingId returns HTTP 400; unavailable recording storage returns HTTP 503.
+
+`rawData` is an array of `{ "timestamp": 1790078400000, "timestampNs": "1790078400000000000", "value": 12.5 }` objects, sorted oldest first. `timestamp` is Unix epoch milliseconds; `timestampNs` is an exact decimal string to avoid JavaScript integer precision loss. Values are JSON numbers, strings, or null; BOOL readings use numeric 1/0 in integer_value. Startup converts existing bool_value readings and removes that column; nonfinite floating-point values are strings. Signals without samples have `rawData: []`. Unknown recordings return `[]`. This endpoint returns the entire recording without pagination, so long recordings can produce large responses and high memory usage. The `getSessionList` endpoint still returns metadata only.
 
 Signal definitions are queued when observing selections change and when recording starts or is restored. They are persisted by the background writer even before the first sample. Removed signals remain in the recording's historical list. Starting a new recording creates separate signal entities and ranges. Raw samples reference these entities through the existing numeric signal_id foreign key; the public identifier is derived from their unique recording UUID and memory address.
 
