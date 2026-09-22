@@ -12,6 +12,10 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 
 import djera.session.manager.Session;
+import djera.session.manager.RecordingSession;
+import djera.analyzer.models.DBValue;
+import java.util.ArrayList;
+import java.util.UUID;
 import djera.session.manager.SessionManager;
 
 /** Session snapshots plus schema-versioned, compressed discovery data. Owned by Line. */
@@ -70,6 +74,13 @@ public final class SessionStore implements AutoCloseable {
                 + "\"sessionHash\" TEXT NOT NULL, \"gzipPayload\" BYTEA NOT NULL, "
                 + "\"lastUpdateTime\" TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP)");
         }
+        try (Statement statement = connection.createStatement()) {
+            statement.executeUpdate("CREATE TABLE IF NOT EXISTS recording_sessions ("
+                + "\"sessionIp\" TEXT PRIMARY KEY REFERENCES sessions(\"sessionIp\") ON DELETE CASCADE, "
+                + "\"recordingId\" UUID NOT NULL, recording BOOLEAN NOT NULL, \"startedAtNs\" BIGINT NOT NULL, "
+                + "\"recordedSignals\" BYTEA NOT NULL, \"stateHash\" TEXT NOT NULL, "
+                + "\"lastUpdateTime\" TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP)");
+        }
         try (Statement statement = connection.createStatement();
              ResultSet rows = statement.executeQuery("SELECT \"sessionIp\", \"sessionHash\", \"bytePayload\" FROM sessions")) {
             while (rows.next()) {
@@ -80,6 +91,7 @@ public final class SessionStore implements AutoCloseable {
                         throw new IOException("Session IP or hash does not match its payload");
                     }
                     restoreDiscovery(connection, session);
+                    restoreRecording(connection, session);
                     manager.restoreSession(session);
                 } catch (IOException | ClassNotFoundException | RuntimeException e) {
                     System.err.println("Cannot restore stored session " + ip + ": " + e.getMessage());
@@ -100,6 +112,7 @@ public final class SessionStore implements AutoCloseable {
             for (Session session : manager.snapshotSessions()) {
                 try {
                     if (existing.contains(session.ip)) {
+                        saveRecording(connection, session);
                         saveDiscovery(connection, session);
                         continue;
                     }
@@ -109,10 +122,79 @@ public final class SessionStore implements AutoCloseable {
                         insert.setBytes(3, serialize(session));
                     }
                     insert.executeUpdate();
+                    saveRecording(connection, session);
                     saveDiscovery(connection, session);
                 } catch (IOException e) {
                     System.err.println("Cannot save session " + session.ip + ": " + e.getMessage());
                 }
+            }
+        }
+    }
+
+    private void saveRecording(Connection connection, Session session) throws SQLException, IOException {
+        RecordingSession recording = session.recordingSession;
+        String savedHash = null;
+        try (PreparedStatement query = connection.prepareStatement("SELECT \"stateHash\" FROM recording_sessions WHERE \"sessionIp\"=?")) {
+            query.setString(1, session.ip);
+            try (ResultSet rows = query.executeQuery()) {
+                if (rows.next()) savedHash = rows.getString(1);
+            }
+        }
+        String hash;
+        UUID id;
+        boolean active;
+        long started;
+        byte[] signals;
+        synchronized (recording) {
+            hash = recording.persistenceHash();
+            if (hash.equals(savedHash)) return;
+            id = recording.recordingId;
+            active = recording.recording;
+            started = recording.startedAtNs;
+            ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+            try (ObjectOutputStream output = new ObjectOutputStream(bytes)) {
+                output.writeObject(recording.recordedSignals);
+            }
+            signals = bytes.toByteArray();
+        }
+        try (PreparedStatement update = connection.prepareStatement("INSERT INTO recording_sessions "
+                + "(\"sessionIp\", \"recordingId\", recording, \"startedAtNs\", \"recordedSignals\", \"stateHash\") VALUES (?, ?, ?, ?, ?, ?) "
+                + "ON CONFLICT (\"sessionIp\") DO UPDATE SET \"recordingId\"=EXCLUDED.\"recordingId\", recording=EXCLUDED.recording, "
+                + "\"startedAtNs\"=EXCLUDED.\"startedAtNs\", \"recordedSignals\"=EXCLUDED.\"recordedSignals\", "
+                + "\"stateHash\"=EXCLUDED.\"stateHash\", \"lastUpdateTime\"=CURRENT_TIMESTAMP")) {
+            update.setString(1, session.ip);
+            update.setObject(2, id);
+            update.setBoolean(3, active);
+            update.setLong(4, started);
+            update.setBytes(5, signals);
+            update.setString(6, hash);
+            update.executeUpdate();
+        }
+    }
+
+    private void restoreRecording(Connection connection, Session session) throws SQLException, IOException, ClassNotFoundException {
+        try (PreparedStatement query = connection.prepareStatement("SELECT \"recordingId\", recording, \"startedAtNs\", \"recordedSignals\" FROM recording_sessions WHERE \"sessionIp\"=?")) {
+            query.setString(1, session.ip);
+            try (ResultSet rows = query.executeQuery()) {
+                RecordingSession recording = session.recordingSession;
+                boolean hasSavedRecording = rows.next();
+                if (hasSavedRecording) {
+                    recording = new RecordingSession(UUID.fromString(rows.getString(1)));
+                    recording.recording = rows.getBoolean(2);
+                    recording.startedAtNs = rows.getLong(3);
+                    try (ObjectInputStream input = new ObjectInputStream(new ByteArrayInputStream(rows.getBytes(4)))) {
+                        Object payload = input.readObject();
+                        if (!(payload instanceof ArrayList<?>)) throw new IOException("Invalid recorded signals payload");
+                        for (Object value : (ArrayList<?>) payload) {
+                            if (!(value instanceof DBValue)) throw new IOException("Invalid recorded signal");
+                            recording.recordedSignals.add((DBValue) value);
+                        }
+                    }
+                }
+                recording.rebuildReadAddresses();
+                session.recordingSession = recording;
+                // Session.refresh uses observingList to republish the recording read addresses.
+                if (hasSavedRecording) session.updateObservingValues(recording.recordedSignals);
             }
         }
     }

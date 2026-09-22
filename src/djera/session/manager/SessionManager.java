@@ -63,7 +63,7 @@ public class SessionManager extends RealtimeSerializable implements Serializable
 		Map<String, Object> state = new LinkedHashMap<>();
 		state.put("sessionManagerhash", calculateCurrentSchema(hashes.values()));
     Map<String, Object> sessionStates = new java.util.TreeMap<>();
-    Map<String, String> observing = new java.util.TreeMap<>();
+    Map<String, Object> observing = new java.util.TreeMap<>();
     for (Map.Entry<String, Session> entry : sessions.entrySet()) {
         Session session = entry.getValue();
         Map<String, Object> sessionState = new LinkedHashMap<>();
@@ -71,7 +71,15 @@ public class SessionManager extends RealtimeSerializable implements Serializable
         sessionState.put("connectionState", session.connectionState);
         sessionState.put("connected", session.connected);
         sessionStates.put(entry.getKey(), sessionState);
-        observing.put(entry.getKey(), session.observingHash);
+        Map<String, Object> recordingState = new LinkedHashMap<>();
+        RecordingSession recording = session.recordingSession;
+        synchronized (recording) {
+            recordingState.put("recordingId", recording.recordingId.toString());
+            recordingState.put("recording", recording.recording);
+            recordingState.put("startedAt", recording.startedAtNs / 1_000_000L);
+        }
+        recordingState.put("observingHash", session.observingHash);
+        observing.put(entry.getKey(), recordingState);
     }
 		state.put("sessions", sessionStates);
 		state.put("observing", observing);
@@ -121,7 +129,11 @@ public class SessionManager extends RealtimeSerializable implements Serializable
 
 	public synchronized Session openSession(String name, String ip, short refreshTime) {
 		Session previous = sessions.remove(ip);
-		if (previous != null) previous.close();
+        if (previous != null) {
+            retainRecording(previous);
+            previous.recordingSession.stop();
+            previous.close();
+        }
 
 		Session replacement = new Session(name, ip, refreshTime);
 		sessions.put(ip, replacement);
@@ -140,6 +152,15 @@ public class SessionManager extends RealtimeSerializable implements Serializable
 		if (session != null) session.close();
 	}
 
+    public synchronized void toggleRecording(String ip) {
+        RecordingSession recording = requireSession(ip).recordingSession;
+        if (line != null && line.recordingWriter != null) line.recordingWriter.track(ip, recording);
+        synchronized (recording) {
+            if (recording.recording) recording.stop();
+            else recording.start();
+        }
+    }
+
     public void deleteSession(String ip) {
         if (line == null || line.sessionStore == null) {
             removeSession(ip);
@@ -153,9 +174,22 @@ public class SessionManager extends RealtimeSerializable implements Serializable
     }
 
 	public synchronized void removeSession(String ip) {
-		Session session = sessions.remove(ip);
-		if (session != null) session.close();
+        Session session = sessions.remove(ip);
+        if (session != null) {
+            retainRecording(session);
+            session.recordingSession.stop();
+            session.close();
+        }
 	}
+
+    private void retainRecording(Session session) {
+        if (line != null && line.recordingWriter != null) line.recordingWriter.track(session.ip, session.recordingSession);
+    }
+
+    public java.util.List<java.util.Map<String, Object>> getRecordedSessions(String ip) {
+        return line == null || line.recordingWriter == null
+            ? java.util.Collections.emptyList() : line.recordingWriter.getRecordedSessions(ip);
+    }
 
 	public synchronized void closeAll() {
 		for (Session session : sessions.values()) session.close();
@@ -212,7 +246,6 @@ public class SessionManager extends RealtimeSerializable implements Serializable
 			boolean addressBookFinished = s.rootObject != null ? s.rootObject.addressBookFinished : false;
 			boolean addressBookCompiled = s.rootObject != null ? s.rootObject.addressBookCompiled : false;
 			
-			addressBookCompiled = false;
 			HashMap<String, DBValue> flatList = new HashMap<>();
 			if ((addressBook != null && addressBookFinished && !addressBookCompiled) || firstPass) {
 				ArrayList<DataBlock> entireList = new ArrayList<>();

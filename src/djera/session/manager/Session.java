@@ -75,7 +75,6 @@ public class Session extends RealtimeSerializable implements Serializable, djera
 		if (observingList == null) observingList = new ArrayList<>();
 		for (DataBlock block : dbList) indexRestoredValues(block.values);
 		actualValues = new ConcurrentHashMap<>();
-		recordingSession.stop();
 	}
 
     private void indexRestoredValues(ArrayList<DBValue> values) {
@@ -254,6 +253,7 @@ public class Session extends RealtimeSerializable implements Serializable, djera
 					memArea.actualValue = value;
 					memArea.lastUpdateTime = new Date().getTime();
 					updateObservingValue(memArea);
+                    recording.bufferSample(ip, memArea);
 				}
 			}
 		}

@@ -1,0 +1,218 @@
+package djera.control.dbstorage;
+
+import java.sql.*;
+import java.math.BigDecimal;
+import java.util.*;
+import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicBoolean;
+import djera.session.manager.RecordingSession;
+import djera.session.manager.RecordingSession.Sample;
+import djera.session.manager.RecordingSession.Boundary;
+import djera.session.manager.Session;
+import djera.session.manager.SessionManager;
+
+/** One database writer; buffers are acknowledged only after their transaction commits. */
+public final class RecordingWriter implements AutoCloseable {
+    private final PostgresDatabase database;
+    private final SessionManager manager;
+    private final ConcurrentMap<RecordingSession, String> tracked = new ConcurrentHashMap<>();
+    private final AtomicBoolean requested = new AtomicBoolean();
+    private final ScheduledExecutorService worker = Executors.newSingleThreadScheduledExecutor(task -> {
+        Thread thread = new Thread(task, "Recording bulk writer");
+        thread.setDaemon(true);
+        return thread;
+    });
+    private boolean initialized;
+    private volatile Map<String, List<Map<String, Object>>> recordedSessions = Collections.emptyMap();
+
+    public List<Map<String, Object>> getRecordedSessions(String ip) {
+        return recordedSessions.getOrDefault(ip, Collections.emptyList());
+    }
+
+    private void refreshHistory(Connection connection) throws SQLException {
+        Map<String, List<Map<String, Object>>> history = new LinkedHashMap<>();
+        try (Statement sql = connection.createStatement();
+             ResultSet rows = sql.executeQuery("SELECT recording_uuid, session_ip, started_at_ns, stopped_at_ns, sample_count FROM recordings ORDER BY started_at_ns DESC")) {
+            while (rows.next()) {
+                Map<String, Object> item = new LinkedHashMap<>();
+                item.put("recordingId", rows.getString(1));
+                item.put("ip", rows.getString(2));
+                item.put("startedAt", rows.getLong(3) / 1_000_000L);
+                long stopped = rows.getLong(4);
+                item.put("endedAt", rows.wasNull() ? null : stopped / 1_000_000L);
+                item.put("sampleCount", rows.getLong(5));
+                history.computeIfAbsent(rows.getString(2), key -> new ArrayList<>()).add(Collections.unmodifiableMap(item));
+            }
+        }
+        history.replaceAll((ip, list) -> Collections.unmodifiableList(list));
+        recordedSessions = Collections.unmodifiableMap(history);
+    }
+
+    public RecordingWriter(PostgresDatabase database, SessionManager manager) {
+        this.database = database;
+        this.manager = manager;
+    }
+
+    public void start() {
+        for (Session session : manager.snapshotSessions()) track(session.ip, session.recordingSession);
+        worker.scheduleWithFixedDelay(this::flush, 1, 1, TimeUnit.SECONDS);
+    }
+
+    public void track(String ip, RecordingSession recording) {
+        if (tracked.putIfAbsent(recording, ip) == null) recording.setBatchReady(this::requestFlush);
+    }
+
+    private void requestFlush() {
+        if (!requested.compareAndSet(false, true)) return;
+        try {
+            worker.execute(() -> { try { flush(); } finally { requested.set(false); } });
+        } catch (RejectedExecutionException e) { requested.set(false); }
+    }
+
+    private void initialize(Connection connection) throws SQLException {
+        try (Statement sql = connection.createStatement()) {
+            sql.executeUpdate("CREATE TABLE IF NOT EXISTS recordings (recording_uuid UUID PRIMARY KEY, session_ip TEXT NOT NULL, started_at_ns BIGINT NOT NULL, stopped_at_ns BIGINT, recording BOOLEAN NOT NULL, sample_count BIGINT NOT NULL DEFAULT 0)");
+            sql.executeUpdate("CREATE TABLE IF NOT EXISTS recording_signals (signal_id BIGSERIAL PRIMARY KEY, recording_uuid UUID NOT NULL REFERENCES recordings(recording_uuid), mem_address TEXT NOT NULL, definition JSONB NOT NULL, UNIQUE(recording_uuid, mem_address), UNIQUE(recording_uuid, signal_id))");
+            sql.executeUpdate("CREATE TABLE IF NOT EXISTS samples (recording_uuid UUID NOT NULL, signal_id BIGINT NOT NULL, timestamp_ns BIGINT NOT NULL, producer_uuid UUID NOT NULL, sample_seq BIGINT NOT NULL, bool_value BOOLEAN, integer_value NUMERIC(20,0), real_value DOUBLE PRECISION, text_value TEXT, PRIMARY KEY(recording_uuid, producer_uuid, sample_seq, timestamp_ns), FOREIGN KEY(recording_uuid, signal_id) REFERENCES recording_signals(recording_uuid, signal_id))");
+            sql.executeUpdate("CREATE INDEX IF NOT EXISTS samples_recording_signal_time ON samples(recording_uuid, signal_id, timestamp_ns)");
+        }
+        initialized = true;
+    }
+
+    private void flush() {
+        Set<RecordingSession> live = new HashSet<>();
+        for (Session session : manager.snapshotSessions()) {
+            live.add(session.recordingSession);
+            track(session.ip, session.recordingSession);
+        }
+        try (Connection connection = database.openConnection()) {
+            if (!initialized) initialize(connection);
+            for (Map.Entry<RecordingSession, String> entry : tracked.entrySet()) {
+                try {
+                    // Bound each turn so another PLC can also flush under continuous load.
+                    for (int i = 0; i < 10; i++) {
+                        if (!writeBatch(connection, entry.getValue(), entry.getKey())) break;
+                    }
+                    RecordingSession recording = entry.getKey();
+                    synchronized (recording) {
+                        if (!live.contains(recording) && !recording.recording
+                                && recording.getBufferedSampleCount() == 0 && recording.peekBoundaries().isEmpty()) {
+                            tracked.remove(recording, entry.getValue());
+                        }
+                    }
+                } catch (Exception e) {
+                    System.err.println("Recording write failed for " + entry.getValue() + "; samples retained: " + e);
+                }
+            }
+            refreshHistory(connection);
+        } catch (SQLException e) {
+            System.err.println("Recording database unavailable; samples retained: " + e.getMessage());
+        }
+    }
+
+    private boolean writeBatch(Connection connection, String ip, RecordingSession recording) throws SQLException {
+        ArrayList<Sample> samples;
+        ArrayList<Boundary> boundaries;
+        synchronized (recording) {
+            samples = recording.peekBufferedSamples(1000);
+            boundaries = recording.peekBoundaries();
+        }
+        if (samples.isEmpty() && boundaries.isEmpty()) return false;
+        connection.setAutoCommit(false);
+        try {
+            try (PreparedStatement event = connection.prepareStatement("INSERT INTO recordings (recording_uuid, session_ip, started_at_ns, stopped_at_ns, recording) VALUES (?, ?, ?, ?, ?) ON CONFLICT (recording_uuid) DO UPDATE SET stopped_at_ns=EXCLUDED.stopped_at_ns, recording=EXCLUDED.recording")) {
+                for (Boundary boundary : boundaries) {
+                    event.setObject(1, boundary.recordingId);
+                    event.setString(2, ip);
+                    event.setLong(3, boundary.startedAtNs);
+                    if (boundary.stoppedAtNs == null) event.setNull(4, Types.BIGINT); else event.setLong(4, boundary.stoppedAtNs);
+                    event.setBoolean(5, boundary.recording);
+                    event.addBatch();
+                }
+                event.executeBatch();
+            }
+            Map<String, Long> signalIds = new HashMap<>();
+            try (PreparedStatement run = connection.prepareStatement("INSERT INTO recordings (recording_uuid, session_ip, started_at_ns, recording) VALUES (?, ?, ?, true) ON CONFLICT DO NOTHING");
+                 PreparedStatement signal = connection.prepareStatement("INSERT INTO recording_signals (recording_uuid, mem_address, definition) VALUES (?, ?, CAST(? AS jsonb)) ON CONFLICT (recording_uuid, mem_address) DO NOTHING");
+                 PreparedStatement lookup = connection.prepareStatement("SELECT signal_id FROM recording_signals WHERE recording_uuid=? AND mem_address=?")) {
+                Set<UUID> runs = new HashSet<>();
+                for (Sample sample : samples) {
+                    if (runs.add(sample.recordingId)) {
+                        run.setObject(1, sample.recordingId); run.setString(2, sample.sessionIp); run.setLong(3, sample.startedAtNs); run.executeUpdate();
+                    }
+                    String key = sample.recordingId + ":" + sample.memAddress;
+                    if (signalIds.containsKey(key)) continue;
+                    signal.setObject(1, sample.recordingId); signal.setString(2, sample.memAddress); signal.setString(3, sample.definitionJson); signal.executeUpdate();
+                    lookup.setObject(1, sample.recordingId); lookup.setString(2, sample.memAddress);
+                    try (ResultSet rows = lookup.executeQuery()) {
+                        if (!rows.next()) throw new SQLException("Missing recording signal " + key);
+                        signalIds.put(key, rows.getLong(1));
+                    }
+                }
+            }
+            try (PreparedStatement insert = connection.prepareStatement("WITH inserted AS (INSERT INTO samples (recording_uuid, signal_id, timestamp_ns, producer_uuid, sample_seq, bool_value, integer_value, real_value, text_value) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING RETURNING recording_uuid) UPDATE recordings SET sample_count=sample_count+1 WHERE recording_uuid IN (SELECT recording_uuid FROM inserted)")) {
+                for (Sample sample : samples) {
+                    insert.setObject(1, sample.recordingId);
+                    insert.setLong(2, signalIds.get(sample.recordingId + ":" + sample.memAddress));
+                    insert.setLong(3, sample.timestampNs);
+                    insert.setObject(4, sample.producerId);
+                    insert.setLong(5, sample.sequence);
+                    setValue(insert, sample);
+                    insert.addBatch();
+                }
+                insert.executeBatch();
+            }
+            connection.commit();
+        } catch (SQLException | RuntimeException e) {
+            try { connection.rollback(); } catch (SQLException rollback) { e.addSuppressed(rollback); }
+            throw e;
+        } finally { connection.setAutoCommit(true); }
+        recording.acknowledgeBufferedSamples(samples);
+        recording.acknowledgeBoundaries(boundaries);
+        return samples.size() == 1000;
+    }
+
+    private static void setValue(PreparedStatement sql, Sample sample) throws SQLException {
+        sql.setNull(6, Types.BOOLEAN);
+        sql.setNull(7, Types.NUMERIC);
+        sql.setNull(8, Types.DOUBLE);
+        sql.setNull(9, Types.VARCHAR);
+        if (sample.type != null && sample.value != null) {
+            try {
+                switch (sample.type) {
+                    case BOOL:
+                        if ("true".equalsIgnoreCase(sample.value) || "false".equalsIgnoreCase(sample.value)) {
+                            sql.setBoolean(6, Boolean.parseBoolean(sample.value)); return;
+                        }
+                        break;
+                    case BYTE: case WORD: case DWORD: case INT: case DINT: case USINT:
+                    case UINT: case UDINT: case ULINT: case TIME: case TIMESTAMP: case TIMESPAN: case RID:
+                        BigDecimal integer = new BigDecimal(sample.value);
+                        if (integer.stripTrailingZeros().scale() <= 0 && integer.abs().compareTo(new BigDecimal("100000000000000000000")) < 0) {
+                            sql.setBigDecimal(7, integer); return;
+                        }
+                        break;
+                    case REAL: case LREAL:
+                        sql.setDouble(8, Double.parseDouble(sample.value)); return;
+                    default: break;
+                }
+            } catch (NumberFormatException ignored) { /* Preserve nonnumeric representations as text. */ }
+        }
+        sql.setString(9, sample.value);
+    }
+
+    @Override public void close() {
+        worker.shutdown();
+        try {
+            if (!worker.awaitTermination(15, TimeUnit.SECONDS)) {
+                System.err.println("Recording writer did not stop in time; pending samples remain in memory");
+                worker.shutdownNow();
+                return;
+            }
+            flush();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            worker.shutdownNow();
+        }
+    }
+}

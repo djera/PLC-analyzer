@@ -131,20 +131,18 @@ public final class WsServer implements Runnable, AutoCloseable {
         });
     }
 
-    private void sendLatestSnapshot(Session session, String clientUUID) {
-        WebStatusSnapshot snapshot = latestSnapshot;
-        com.google.gson.JsonObject response = new com.google.gson.JsonObject();
-        response.addProperty("identifier", "latestSnapshot");
-        response.addProperty("clientUUID", clientUUID);
-        response.add("data", gson.toJsonTree(snapshot));
-        send(session, gson.toJson(response));
-    }
-
     /** Register the existing PLC commands against this Line's session manager. */
     public void setSessionManager(SessionManager manager) {
         java.util.Objects.requireNonNull(manager, "manager");
         this.sessionManager = manager;
         setSchemaSupplier(manager::getCurrentSchema);
+        registerHandler("record-session", (session, message) -> {
+            AnalyzerFrontendRequest request = deserializeData(message, AnalyzerFrontendRequest.class);
+            if (request == null || request.ip == null || request.ip.trim().isEmpty())
+                throw new IllegalArgumentException("record-session requires data.ip");
+            manager.toggleRecording(request.ip.trim());
+            broadcastCurrentState();
+        });
         registerHandler("delete-session", (session, message) -> {
             AnalyzerFrontendRequest request = deserializeData(message, AnalyzerFrontendRequest.class);
             if (request == null || request.ip == null || request.ip.trim().isEmpty())
@@ -182,8 +180,19 @@ public final class WsServer implements Runnable, AutoCloseable {
             if (request.ip == null || request.ip.trim().isEmpty()) {
                 throw new IllegalArgumentException("request-data requires ip");
             }
+            if ("recordings".equals(request.type)) {
+                com.google.gson.JsonObject response = new com.google.gson.JsonObject();
+                response.addProperty("identifier", "request-data");
+                response.addProperty("type", "request-data");
+                response.addProperty("dataType", "recordings");
+                response.addProperty("ip", request.ip);
+                response.addProperty("clientUUID", message.clientUUID);
+                response.add("data", gson.toJsonTree(manager.getRecordedSessions(request.ip)));
+                send(client, gson.toJson(response));
+                return;
+            }
             if (!"session".equals(request.type) && !"observing".equals(request.type)) {
-                throw new IllegalArgumentException("request-data type must be session or observing");
+                throw new IllegalArgumentException("request-data type must be session, observing or recordings");
             }
             djera.session.manager.Session requestedSession = manager.getSession(request.ip);
             if (requestedSession == null) {

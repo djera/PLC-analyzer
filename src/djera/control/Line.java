@@ -3,6 +3,7 @@ package djera.control;
 import java.util.ConcurrentModificationException;
 
 import djera.control.dbstorage.PostgresDatabase;
+import djera.control.dbstorage.RecordingWriter;
 import djera.control.dbstorage.SessionStore;
 import djera.control.models.WebStatusMap;
 import djera.control.serialization.LineArchiver;
@@ -21,6 +22,7 @@ public class Line implements Runnable {
 	public WsServer wsServer;
 	public PostgresDatabase database;
 	public SessionStore sessionStore;
+    public djera.control.dbstorage.RecordingWriter recordingWriter;
 	public Object lock = new Object();
 	public WebStatusMap wsMap;
 	public String apiServer;
@@ -46,10 +48,13 @@ public class Line implements Runnable {
         if (database == null || sessionStore != null) return;
         sessionStore = new SessionStore(database, sessionManager);
         sessionStore.start();
+        recordingWriter = new RecordingWriter(database, sessionManager);
+        recordingWriter.start();
     }
 
     public void closeSessionPersistence() {
         if (sessionStore != null) sessionStore.close();
+        if (recordingWriter != null) recordingWriter.close();
     }
 
 	public void updateWebStatus() {
