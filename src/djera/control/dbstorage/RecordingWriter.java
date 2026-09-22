@@ -8,6 +8,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import djera.session.manager.RecordingSession;
 import djera.session.manager.RecordingSession.Sample;
 import djera.session.manager.RecordingSession.Boundary;
+import djera.session.manager.RecordingSession.SignalDefinition;
 import djera.session.manager.Session;
 import djera.session.manager.SessionManager;
 
@@ -34,7 +35,40 @@ public final class RecordingWriter implements AutoCloseable {
         return Collections.unmodifiableList(result);
     }
 
+    public List<Map<String, Object>> getSignalList(UUID recordingId) throws SQLException {
+        List<Map<String, Object>> result = new ArrayList<>();
+        try (Connection connection = database.openConnection();
+             PreparedStatement query = connection.prepareStatement("SELECT recording_uuid, mem_address, definition::text, min_value, max_value FROM recording_signals WHERE recording_uuid=? ORDER BY mem_address")) {
+            query.setObject(1, recordingId);
+            try (ResultSet rows = query.executeQuery()) {
+                while (rows.next()) {
+                    result.add(readSignal(rows));
+                }
+            }
+        }
+        return result;
+    }
+
+    private Map<String, Object> readSignal(ResultSet rows) throws SQLException {
+        Map<String, Object> signal = new LinkedHashMap<>();
+        signal.put("identifier", rows.getString(1) + "-" + rows.getString(2));
+        signal.put("recordingId", rows.getString(1));
+        signal.put("memAddress", rows.getString(2));
+        signal.put("definition", new com.google.gson.Gson().fromJson(rows.getString(3), com.google.gson.JsonObject.class));
+        signal.put("minValue", rows.getBigDecimal(4));
+        signal.put("maxValue", rows.getBigDecimal(5));
+        return Collections.unmodifiableMap(signal);
+    }
+
     private void refreshHistory(Connection connection) throws SQLException {
+        Map<String, List<Map<String, Object>>> signals = new HashMap<>();
+        try (Statement sql = connection.createStatement();
+             ResultSet rows = sql.executeQuery("SELECT recording_uuid, mem_address, definition::text, min_value, max_value FROM recording_signals ORDER BY recording_uuid, mem_address")) {
+            while (rows.next()) {
+                signals.computeIfAbsent(rows.getString(1), key -> new ArrayList<>()).add(readSignal(rows));
+            }
+        }
+        signals.replaceAll((id, list) -> Collections.unmodifiableList(list));
         Map<String, List<Map<String, Object>>> history = new LinkedHashMap<>();
         try (Statement sql = connection.createStatement();
              ResultSet rows = sql.executeQuery("SELECT recording_uuid, session_ip, started_at_ns, stopped_at_ns, sample_count FROM recordings ORDER BY started_at_ns DESC")) {
@@ -46,6 +80,7 @@ public final class RecordingWriter implements AutoCloseable {
                 long stopped = rows.getLong(4);
                 item.put("endedAt", rows.wasNull() ? null : stopped / 1_000_000L);
                 item.put("sampleCount", rows.getLong(5));
+                item.put("signals", signals.getOrDefault(rows.getString(1), Collections.emptyList()));
                 history.computeIfAbsent(rows.getString(2), key -> new ArrayList<>()).add(Collections.unmodifiableMap(item));
             }
         }
@@ -78,6 +113,7 @@ public final class RecordingWriter implements AutoCloseable {
         try (Statement sql = connection.createStatement()) {
             sql.executeUpdate("CREATE TABLE IF NOT EXISTS recordings (recording_uuid UUID PRIMARY KEY, session_ip TEXT NOT NULL, started_at_ns BIGINT NOT NULL, stopped_at_ns BIGINT, recording BOOLEAN NOT NULL, sample_count BIGINT NOT NULL DEFAULT 0)");
             sql.executeUpdate("CREATE TABLE IF NOT EXISTS recording_signals (signal_id BIGSERIAL PRIMARY KEY, recording_uuid UUID NOT NULL REFERENCES recordings(recording_uuid), mem_address TEXT NOT NULL, definition JSONB NOT NULL, UNIQUE(recording_uuid, mem_address), UNIQUE(recording_uuid, signal_id))");
+            sql.executeUpdate("ALTER TABLE recording_signals ADD COLUMN IF NOT EXISTS min_value NUMERIC, ADD COLUMN IF NOT EXISTS max_value NUMERIC");
             sql.executeUpdate("CREATE TABLE IF NOT EXISTS samples (recording_uuid UUID NOT NULL, signal_id BIGINT NOT NULL, timestamp_ns BIGINT NOT NULL, producer_uuid UUID NOT NULL, sample_seq BIGINT NOT NULL, bool_value BOOLEAN, integer_value NUMERIC(20,0), real_value DOUBLE PRECISION, text_value TEXT, PRIMARY KEY(recording_uuid, producer_uuid, sample_seq, timestamp_ns), FOREIGN KEY(recording_uuid, signal_id) REFERENCES recording_signals(recording_uuid, signal_id))");
             sql.executeUpdate("CREATE INDEX IF NOT EXISTS samples_recording_signal_time ON samples(recording_uuid, signal_id, timestamp_ns)");
         }
@@ -101,7 +137,7 @@ public final class RecordingWriter implements AutoCloseable {
                     RecordingSession recording = entry.getKey();
                     synchronized (recording) {
                         if (!live.contains(recording) && !recording.recording
-                                && recording.getBufferedSampleCount() == 0 && recording.peekBoundaries().isEmpty()) {
+                                && recording.getBufferedSampleCount() == 0 && recording.peekBoundaries().isEmpty() && recording.peekSignalDefinitions().isEmpty()) {
                             tracked.remove(recording, entry.getValue());
                         }
                     }
@@ -118,11 +154,13 @@ public final class RecordingWriter implements AutoCloseable {
     private boolean writeBatch(Connection connection, String ip, RecordingSession recording) throws SQLException {
         ArrayList<Sample> samples;
         ArrayList<Boundary> boundaries;
+        ArrayList<SignalDefinition> definitions;
         synchronized (recording) {
             samples = recording.peekBufferedSamples(1000);
             boundaries = recording.peekBoundaries();
+            definitions = recording.peekSignalDefinitions();
         }
-        if (samples.isEmpty() && boundaries.isEmpty()) return false;
+        if (samples.isEmpty() && boundaries.isEmpty() && definitions.isEmpty()) return false;
         connection.setAutoCommit(false);
         try {
             try (PreparedStatement event = connection.prepareStatement("INSERT INTO recordings (recording_uuid, session_ip, started_at_ns, stopped_at_ns, recording) VALUES (?, ?, ?, ?, ?) ON CONFLICT (recording_uuid) DO UPDATE SET stopped_at_ns=EXCLUDED.stopped_at_ns, recording=EXCLUDED.recording")) {
@@ -135,6 +173,21 @@ public final class RecordingWriter implements AutoCloseable {
                     event.addBatch();
                 }
                 event.executeBatch();
+            }
+            try (PreparedStatement run = connection.prepareStatement("INSERT INTO recordings (recording_uuid, session_ip, started_at_ns, recording) VALUES (?, ?, ?, false) ON CONFLICT DO NOTHING");
+                 PreparedStatement signal = connection.prepareStatement("INSERT INTO recording_signals (recording_uuid, mem_address, definition) VALUES (?, ?, CAST(? AS jsonb)) ON CONFLICT (recording_uuid, mem_address) DO UPDATE SET definition=EXCLUDED.definition")) {
+                for (SignalDefinition definition : definitions) {
+                    run.setObject(1, definition.recordingId);
+                    run.setString(2, ip);
+                    run.setLong(3, definition.startedAtNs);
+                    run.addBatch();
+                    signal.setObject(1, definition.recordingId);
+                    signal.setString(2, definition.memAddress);
+                    signal.setString(3, definition.definitionJson);
+                    signal.addBatch();
+                }
+                run.executeBatch();
+                signal.executeBatch();
             }
             Map<String, Long> signalIds = new HashMap<>();
             try (PreparedStatement run = connection.prepareStatement("INSERT INTO recordings (recording_uuid, session_ip, started_at_ns, recording) VALUES (?, ?, ?, true) ON CONFLICT DO NOTHING");
@@ -167,6 +220,24 @@ public final class RecordingWriter implements AutoCloseable {
                 }
                 insert.executeBatch();
             }
+            Map<Long, BigDecimal[]> ranges = new HashMap<>();
+            for (Sample sample : samples) {
+                BigDecimal value = numericValue(sample);
+                if (value == null) continue;
+                long id = signalIds.get(sample.recordingId + ":" + sample.memAddress);
+                BigDecimal[] range = ranges.computeIfAbsent(id, key -> new BigDecimal[] { value, value });
+                range[0] = range[0].min(value);
+                range[1] = range[1].max(value);
+            }
+            try (PreparedStatement update = connection.prepareStatement("UPDATE recording_signals SET min_value=LEAST(min_value, ?), max_value=GREATEST(max_value, ?) WHERE signal_id=?")) {
+                for (Map.Entry<Long, BigDecimal[]> entry : ranges.entrySet()) {
+                    update.setBigDecimal(1, entry.getValue()[0]);
+                    update.setBigDecimal(2, entry.getValue()[1]);
+                    update.setLong(3, entry.getKey());
+                    update.addBatch();
+                }
+                update.executeBatch();
+            }
             connection.commit();
         } catch (SQLException | RuntimeException e) {
             try { connection.rollback(); } catch (SQLException rollback) { e.addSuppressed(rollback); }
@@ -174,7 +245,29 @@ public final class RecordingWriter implements AutoCloseable {
         } finally { connection.setAutoCommit(true); }
         recording.acknowledgeBufferedSamples(samples);
         recording.acknowledgeBoundaries(boundaries);
+        recording.acknowledgeSignalDefinitions(definitions);
         return samples.size() == 1000;
+    }
+
+    private static BigDecimal numericValue(Sample sample) {
+        if (sample.type == null || sample.value == null) return null;
+        try {
+            switch (sample.type) {
+                case BOOL:
+                    if ("true".equalsIgnoreCase(sample.value)) return BigDecimal.ONE;
+                    if ("false".equalsIgnoreCase(sample.value)) return BigDecimal.ZERO;
+                    return null;
+                case BYTE: case WORD: case DWORD: case INT: case DINT: case USINT:
+                case UINT: case UDINT: case ULINT: case TIME: case TIMESTAMP: case TIMESPAN: case RID:
+                    BigDecimal integer = new BigDecimal(sample.value);
+                    return integer.stripTrailingZeros().scale() <= 0
+                        && integer.abs().compareTo(new BigDecimal("100000000000000000000")) < 0 ? integer : null;
+                case REAL: case LREAL:
+                    double value = Double.parseDouble(sample.value);
+                    return Double.isFinite(value) ? BigDecimal.valueOf(value) : null;
+                default: return null;
+            }
+        } catch (NumberFormatException ignored) { return null; }
     }
 
     private static void setValue(PreparedStatement sql, Sample sample) throws SQLException {

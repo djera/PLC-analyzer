@@ -172,6 +172,7 @@ public class Session extends RealtimeSerializable implements Serializable, djera
 		synchronized (this) {
 			this.observingList = published;
 			this.observingHash = hash;
+            recordingSession.updateObservedSignals(published);
 		}
 	}
 	

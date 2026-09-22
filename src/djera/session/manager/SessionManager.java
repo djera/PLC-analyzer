@@ -186,6 +186,12 @@ public class SessionManager extends RealtimeSerializable implements Serializable
         if (line != null && line.recordingWriter != null) line.recordingWriter.track(session.ip, session.recordingSession);
     }
 
+    public java.util.List<java.util.Map<String, Object>> getSignalList(java.util.UUID recordingId) throws java.sql.SQLException {
+        if (line == null || line.recordingWriter == null)
+            throw new java.sql.SQLException("Recording storage is not configured");
+        return line.recordingWriter.getSignalList(recordingId);
+    }
+
     public java.util.List<java.util.Map<String, Object>> getRecordedSessions(String ip) {
         return line == null || line.recordingWriter == null
             ? java.util.Collections.emptyList() : line.recordingWriter.getRecordedSessions(ip);

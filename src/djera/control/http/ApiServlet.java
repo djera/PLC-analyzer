@@ -24,13 +24,31 @@ public final class ApiServlet extends HttpServlet {
         response.setCharacterEncoding("UTF-8");
         response.setContentType("application/json");
         response.setHeader("Cache-Control", "no-store");
-        if (!"/getSessionList".equals(request.getPathInfo())) {
+        response.setHeader("Access-Control-Allow-Origin", "*");
+        if (!"/getSessionList".equals(request.getPathInfo()) && !"/getSignalList".equals(request.getPathInfo())) {
             error(response, HttpServletResponse.SC_NOT_FOUND, "Unknown API endpoint");
             return;
         }
         SessionManager manager = managerSupplier.get();
         if (manager == null) {
             error(response, HttpServletResponse.SC_SERVICE_UNAVAILABLE, "Session manager is not ready");
+            return;
+        }
+        if ("/getSignalList".equals(request.getPathInfo())) {
+            String id = request.getParameter("recordingId");
+            java.util.UUID recordingId;
+            try {
+                recordingId = java.util.UUID.fromString(id == null ? "" : id.trim());
+                if (!recordingId.toString().equalsIgnoreCase(id.trim())) throw new IllegalArgumentException();
+            } catch (IllegalArgumentException e) {
+                error(response, HttpServletResponse.SC_BAD_REQUEST, "recordingId must be a UUID");
+                return;
+            }
+            try {
+                response.getWriter().write(gson.toJson(manager.getSignalList(recordingId)));
+            } catch (java.sql.SQLException e) {
+                error(response, HttpServletResponse.SC_SERVICE_UNAVAILABLE, "Recording storage is unavailable");
+            }
             return;
         }
         String ip = request.getParameter("ip");

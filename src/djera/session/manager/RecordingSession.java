@@ -22,6 +22,58 @@ public final class RecordingSession implements Serializable {
     private transient java.util.Map<String, String> signalDefinitions = new java.util.HashMap<>();
     private transient java.util.ArrayDeque<Boundary> boundaries = new java.util.ArrayDeque<>();
     private transient Runnable batchReady;
+    private transient java.util.Map<String, SignalDefinition> pendingSignals = new java.util.LinkedHashMap<>();
+
+    public static final class SignalDefinition {
+        public final UUID recordingId;
+        public final long startedAtNs;
+        public final String memAddress;
+        public final String definitionJson;
+
+        private SignalDefinition(RecordingSession source, String address, String json) {
+            recordingId = source.recordingId;
+            startedAtNs = source.startedAtNs;
+            memAddress = address;
+            definitionJson = json;
+        }
+    }
+
+    public synchronized void updateObservedSignals(ArrayList<DBValue> signals) {
+        recordedSignals = new ArrayList<>(signals);
+        signalDefinitions.clear();
+        for (DBValue signal : signals) {
+            String json = definitionJson(signal);
+            signalDefinitions.put(signal.memAddress, json);
+            if (startedAtNs > 0) {
+                pendingSignals.put(recordingId + "-" + signal.memAddress,
+                    new SignalDefinition(this, signal.memAddress, json));
+            }
+        }
+        if (batchReady != null) batchReady.run();
+    }
+
+    public synchronized ArrayList<SignalDefinition> peekSignalDefinitions() {
+        return new ArrayList<>(pendingSignals.values());
+    }
+
+    public synchronized void acknowledgeSignalDefinitions(java.util.List<SignalDefinition> batch) {
+        for (SignalDefinition signal : batch)
+            pendingSignals.remove(signal.recordingId + "-" + signal.memAddress, signal);
+    }
+
+    private static String definitionJson(DBValue signal) {
+        java.util.Map<String, Object> metadata = new java.util.LinkedHashMap<>();
+        metadata.put("name", signal.name);
+        metadata.put("type", signal.type);
+        metadata.put("memAddress", signal.memAddress);
+        metadata.put("offset", signal.offset);
+        metadata.put("relationId", signal.relationId);
+        metadata.put("lid", signal.lid);
+        metadata.put("rid", signal.rid);
+        metadata.put("stdO", signal.stdO);
+        metadata.put("controllerArea", signal.controllerArea);
+        return new com.google.gson.Gson().toJson(metadata);
+    }
 
     public static final class Boundary {
         public final UUID recordingId;
@@ -38,6 +90,7 @@ public final class RecordingSession implements Serializable {
 
     public synchronized void setBatchReady(Runnable callback) {
         batchReady = callback;
+        updateObservedSignals(recordedSignals);
         if (recording && startedAtNs > 0 && boundaries.isEmpty()) boundaries.add(new Boundary(this));
     }
 
@@ -87,17 +140,7 @@ public final class RecordingSession implements Serializable {
         }
         String definition = signalDefinitions.get(signal.memAddress);
         if (definition == null) {
-            java.util.Map<String, Object> metadata = new java.util.LinkedHashMap<>();
-            metadata.put("name", signal.name);
-            metadata.put("type", signal.type);
-            metadata.put("memAddress", signal.memAddress);
-            metadata.put("offset", signal.offset);
-            metadata.put("relationId", signal.relationId);
-            metadata.put("lid", signal.lid);
-            metadata.put("rid", signal.rid);
-            metadata.put("stdO", signal.stdO);
-            metadata.put("controllerArea", signal.controllerArea);
-            definition = new com.google.gson.Gson().toJson(metadata);
+            definition = definitionJson(signal);
             signalDefinitions.put(signal.memAddress, definition);
         }
         sampleBuffer.addLast(new Sample(sessionIp, recordingId, startedAtNs, signal, producerId, ++sampleSequence, definition));
@@ -161,7 +204,7 @@ public final class RecordingSession implements Serializable {
         recording = true;
         startedAtNs = System.currentTimeMillis() * 1_000_000L;
         recordingId = UUID.randomUUID();
-        signalDefinitions.clear();
+        updateObservedSignals(recordedSignals);
         boundaries.addLast(new Boundary(this));
         if (batchReady != null) batchReady.run();
     }
@@ -187,6 +230,7 @@ public final class RecordingSession implements Serializable {
         input.defaultReadObject();
         sampleBuffer = new java.util.ArrayDeque<>();
         boundaries = new java.util.ArrayDeque<>();
+        pendingSignals = new java.util.LinkedHashMap<>();
         signalDefinitions = new java.util.HashMap<>();
         producerId = UUID.randomUUID();
         sampleSequence = 0;

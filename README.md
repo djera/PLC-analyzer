@@ -113,14 +113,29 @@ Replace localhost with the core server's hostname or IP when accessing over the 
     "ip": "10.9.250.90",
     "startedAt": 1790078400000,
     "endedAt": null,
-    "sampleCount": 12345
+    "sampleCount": 12345,
+    "signals": []
   }
 ]
 ```
 
+Each recording includes a `signals` array with the same signal objects as `getSignalList` (identifier, recordingId, memAddress, definition, minValue, maxValue). It is empty when the recording has no stored signals. Raw samples are not included.
+
 Times are Unix epoch milliseconds. endedAt is null for an active recording. sampleCount counts committed individual signal readings, not read cycles. Results come from the bulk writer's in-memory history cache, refreshed after write passes (normally around one second); they may lag pending samples. An empty list is returned when no matching history is loaded, including before the initial database refresh or when recording persistence is not configured.
 
 An explicitly empty ip returns HTTP 400, an unknown API path returns HTTP 404, and an uninitialized session manager returns HTTP 503. These errors have the JSON shape `{"error":"message"}`. Responses disable HTTP caching. This endpoint currently has no pagination and does not return sample values.
+
+### GET /api/getSignalList
+
+Returns one signal definition per memory address for a recording, without raw samples:
+
+`GET http://localhost:9000/api/getSignalList?recordingId=<recording UUID>`
+
+Each array entry contains `identifier` (`<recording UUID>-<memAddress>`), `recordingId`, `memAddress`, `definition`, `minValue`, and `maxValue`. The definition includes the signal name, type, address, offset, relation ID, LID, RID, StdO, and controller-area flag. Unknown recordings return an empty array. Missing or malformed recordingId returns HTTP 400; unavailable recording storage returns HTTP 503.
+
+Signal definitions are queued when observing selections change and when recording starts or is restored. They are persisted by the background writer even before the first sample. Removed signals remain in the recording's historical list. Starting a new recording creates separate signal entities and ranges. Raw samples reference these entities through the existing numeric signal_id foreign key; the public identifier is derived from their unique recording UUID and memory address.
+
+Min/max is updated once per signal per bulk batch, in the same transaction as the samples. Numeric values retain numeric ranges, BOOL uses 0/1, and text or nonfinite values do not contribute. Bounds remain null until an eligible sample is committed. Existing samples are preserved but are not scanned to backfill historical min/max; ranges begin with writes made after this change. Startup schema initialization adds the two nullable range columns to recording_signals.
 
 ## Core WebSocket API
 
