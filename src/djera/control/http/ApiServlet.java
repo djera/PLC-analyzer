@@ -1,0 +1,51 @@
+package djera.control.http;
+
+import java.io.IOException;
+import java.util.Collections;
+import java.util.function.Supplier;
+import javax.servlet.http.HttpServlet;
+import javax.servlet.http.HttpServletRequest;
+import javax.servlet.http.HttpServletResponse;
+import com.google.gson.Gson;
+import com.google.gson.GsonBuilder;
+import djera.session.manager.SessionManager;
+
+public final class ApiServlet extends HttpServlet {
+    private static final long serialVersionUID = 1L;
+    private final Supplier<SessionManager> managerSupplier;
+    private final Gson gson = new GsonBuilder().serializeNulls().create();
+
+    public ApiServlet(Supplier<SessionManager> managerSupplier) {
+        this.managerSupplier = managerSupplier;
+    }
+
+    @Override
+    protected void doGet(HttpServletRequest request, HttpServletResponse response) throws IOException {
+        response.setCharacterEncoding("UTF-8");
+        response.setContentType("application/json");
+        response.setHeader("Cache-Control", "no-store");
+        if (!"/getSessionList".equals(request.getPathInfo())) {
+            error(response, HttpServletResponse.SC_NOT_FOUND, "Unknown API endpoint");
+            return;
+        }
+        SessionManager manager = managerSupplier.get();
+        if (manager == null) {
+            error(response, HttpServletResponse.SC_SERVICE_UNAVAILABLE, "Session manager is not ready");
+            return;
+        }
+        String ip = request.getParameter("ip");
+        if (ip != null) {
+            ip = ip.trim();
+            if (ip.isEmpty()) {
+                error(response, HttpServletResponse.SC_BAD_REQUEST, "ip must not be empty");
+                return;
+            }
+        }
+        response.getWriter().write(gson.toJson(manager.getRecordedSessions(ip)));
+    }
+
+    private void error(HttpServletResponse response, int status, String message) throws IOException {
+        response.setStatus(status);
+        response.getWriter().write(gson.toJson(Collections.singletonMap("error", message)));
+    }
+}

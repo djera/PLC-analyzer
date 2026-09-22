@@ -86,6 +86,8 @@ public final class WsServer implements Runnable, AutoCloseable {
         server.setStopTimeout(5000);
         ServletContextHandler context = new ServletContextHandler(ServletContextHandler.SESSIONS);
         context.setContextPath("/");
+        context.addServlet(new org.eclipse.jetty.servlet.ServletHolder(
+                new djera.control.http.ApiServlet(() -> sessionManager)), "/api/*");
         server.setHandler(context);
         try {
             ServerContainer container = WebSocketServerContainerInitializer.configureContext(context);

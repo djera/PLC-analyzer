@@ -26,7 +26,12 @@ public final class RecordingWriter implements AutoCloseable {
     private volatile Map<String, List<Map<String, Object>>> recordedSessions = Collections.emptyMap();
 
     public List<Map<String, Object>> getRecordedSessions(String ip) {
-        return recordedSessions.getOrDefault(ip, Collections.emptyList());
+        Map<String, List<Map<String, Object>>> snapshot = recordedSessions;
+        if (ip != null) return snapshot.getOrDefault(ip, Collections.emptyList());
+        List<Map<String, Object>> result = new ArrayList<>();
+        for (List<Map<String, Object>> recordings : snapshot.values()) result.addAll(recordings);
+        result.sort((a, b) -> Long.compare(((Number) b.get("startedAt")).longValue(), ((Number) a.get("startedAt")).longValue()));
+        return Collections.unmodifiableList(result);
     }
 
     private void refreshHistory(Connection connection) throws SQLException {

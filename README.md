@@ -19,7 +19,7 @@ Run the packaged Windows application for an integrated GUI and core, or run only
 - Compressed session snapshots and separate live-value broadcasts.
 - Standalone Windows installer and portable ZIP, including the Java core and runtime.
 
-Recording support is under development. The current WebSocket API does not expose dedicated recording start/stop or recording export commands.
+Recording can be toggled through the WebSocket `record-session` command. Recording history is available through the HTTP API below; sample export is not yet exposed.
 
 ## Running the standalone GUI
 
@@ -87,9 +87,40 @@ Omit `db-server` to leave PostgreSQL persistence disabled. Connection and persis
 
 The worker checks five seconds after startup, then waits five seconds after each check completes. Unchanged discovery hashes skip large payload writes. Saving a completed discovery updates both tables in one transaction. `lastUpdateTime` is a PostgreSQL timestamp with time zone reflecting the database save, not the most recent PLC sample; legacy session rows may have a null timestamp.
 
-On startup, the core restores stored sessions and matching discovery data. Live connections and threads are recreated, connection status is reset, recording is stopped, and the address lookup is rebuilt. The payloads are Java object snapshots, not JSON, and compatibility depends on the serialized Java classes.
+On startup, the core restores stored sessions and matching discovery data. Live connections and threads are recreated, connection status is reset, and the address lookup is rebuilt. Saved recording state is restored from `recording_sessions` when available. The payloads are Java object snapshots, not JSON, and compatibility depends on the serialized Java classes.
 
-**This is not continuous historical value recording.** A snapshot can contain values present when it was saved, but there is no time-series table or sample history. Observing-only changes and live-value updates do not independently trigger a database write when the discovery schema hash stays unchanged. Removing a session from memory does not currently delete its stored row. Both tables retain only the latest saved snapshot per IP, not a version history.
+Historical recording uses separate `recordings`, `recording_signals`, and `samples` tables. While recording is enabled, a background writer flushes samples every second or when 1,000 samples accumulate. Each start creates a new recording UUID while preserving observing selections. `delete-session` removes the live session and its snapshots but retains recording history. Uncommitted samples remain memory-only.
+
+## HTTP API
+
+HTTP and WebSocket share the Jetty listener configured by `ws-port` (default `9000`). WebSocket upgrades use `/ws`; HTTP API requests are routed separately under `/api/*` by `ApiServlet`.
+
+The API is currently accessible to network clients without authentication, on all interfaces (`0.0.0.0`). No clientUUID or WebSocket connection is required. Cross-origin browser access is not configured; use the same origin or a reverse proxy for browser clients.
+
+### GET /api/getSessionList
+
+Returns recorded-session history, not the list of currently connected PLC sessions.
+
+- `GET http://localhost:9000/api/getSessionList`: all recordings, newest first.
+- `GET http://localhost:9000/api/getSessionList?ip=10.9.250.90`: recordings for one PLC IP, including removed live sessions.
+
+Replace localhost with the core server's hostname or IP when accessing over the network. The response is a JSON array:
+
+```json
+[
+  {
+    "recordingId": "8bd74335-5625-4e9c-b8b3-1c1398921ba1",
+    "ip": "10.9.250.90",
+    "startedAt": 1790078400000,
+    "endedAt": null,
+    "sampleCount": 12345
+  }
+]
+```
+
+Times are Unix epoch milliseconds. endedAt is null for an active recording. sampleCount counts committed individual signal readings, not read cycles. Results come from the bulk writer's in-memory history cache, refreshed after write passes (normally around one second); they may lag pending samples. An empty list is returned when no matching history is loaded, including before the initial database refresh or when recording persistence is not configured.
+
+An explicitly empty ip returns HTTP 400, an unknown API path returns HTTP 404, and an uninitialized session manager returns HTTP 503. These errors have the JSON shape `{"error":"message"}`. Responses disable HTTP caching. This endpoint currently has no pagination and does not return sample values.
 
 ## Core WebSocket API
 
