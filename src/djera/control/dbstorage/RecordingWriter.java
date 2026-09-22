@@ -37,12 +37,36 @@ public final class RecordingWriter implements AutoCloseable {
 
     public List<Map<String, Object>> getSignalList(UUID recordingId) throws SQLException {
         List<Map<String, Object>> result = new ArrayList<>();
+        String sql = "SELECT r.recording_uuid, r.mem_address, r.definition::text, r.min_value, r.max_value, "
+            + "s.timestamp_ns, s.integer_value, s.real_value, s.text_value "
+            + "FROM recording_signals r LEFT JOIN samples s ON s.recording_uuid=r.recording_uuid AND s.signal_id=r.signal_id "
+            + "WHERE r.recording_uuid=? ORDER BY r.mem_address, s.timestamp_ns, s.producer_uuid, s.sample_seq";
         try (Connection connection = database.openConnection();
-             PreparedStatement query = connection.prepareStatement("SELECT recording_uuid, mem_address, definition::text, min_value, max_value FROM recording_signals WHERE recording_uuid=? ORDER BY mem_address")) {
+             PreparedStatement query = connection.prepareStatement(sql)) {
             query.setObject(1, recordingId);
             try (ResultSet rows = query.executeQuery()) {
+                String address = null;
+                List<Map<String, Object>> readings = null;
                 while (rows.next()) {
-                    result.add(readSignal(rows));
+                    String currentAddress = rows.getString(2);
+                    if (readings == null || !currentAddress.equals(address)) {
+                        address = currentAddress;
+                        Map<String, Object> signal = new LinkedHashMap<>(readSignal(rows));
+                        readings = new ArrayList<>();
+                        signal.put("rawData", readings);
+                        result.add(signal);
+                    }
+                    long timestampNs = rows.getLong(6);
+                    if (rows.wasNull()) continue;
+                    Object value = rows.getBigDecimal(7);
+                    if (value == null) value = rows.getObject(8);
+                    if (value == null) value = rows.getString(9);
+                    if (value instanceof Double && !Double.isFinite((Double) value)) value = value.toString();
+                    Map<String, Object> reading = new LinkedHashMap<>();
+                    reading.put("timestamp", timestampNs / 1_000_000L);
+                    reading.put("timestampNs", Long.toString(timestampNs));
+                    reading.put("value", value);
+                    readings.add(reading);
                 }
             }
         }
@@ -114,7 +138,10 @@ public final class RecordingWriter implements AutoCloseable {
             sql.executeUpdate("CREATE TABLE IF NOT EXISTS recordings (recording_uuid UUID PRIMARY KEY, session_ip TEXT NOT NULL, started_at_ns BIGINT NOT NULL, stopped_at_ns BIGINT, recording BOOLEAN NOT NULL, sample_count BIGINT NOT NULL DEFAULT 0)");
             sql.executeUpdate("CREATE TABLE IF NOT EXISTS recording_signals (signal_id BIGSERIAL PRIMARY KEY, recording_uuid UUID NOT NULL REFERENCES recordings(recording_uuid), mem_address TEXT NOT NULL, definition JSONB NOT NULL, UNIQUE(recording_uuid, mem_address), UNIQUE(recording_uuid, signal_id))");
             sql.executeUpdate("ALTER TABLE recording_signals ADD COLUMN IF NOT EXISTS min_value NUMERIC, ADD COLUMN IF NOT EXISTS max_value NUMERIC");
-            sql.executeUpdate("CREATE TABLE IF NOT EXISTS samples (recording_uuid UUID NOT NULL, signal_id BIGINT NOT NULL, timestamp_ns BIGINT NOT NULL, producer_uuid UUID NOT NULL, sample_seq BIGINT NOT NULL, bool_value BOOLEAN, integer_value NUMERIC(20,0), real_value DOUBLE PRECISION, text_value TEXT, PRIMARY KEY(recording_uuid, producer_uuid, sample_seq, timestamp_ns), FOREIGN KEY(recording_uuid, signal_id) REFERENCES recording_signals(recording_uuid, signal_id))");
+            sql.executeUpdate("CREATE TABLE IF NOT EXISTS samples (recording_uuid UUID NOT NULL, signal_id BIGINT NOT NULL, timestamp_ns BIGINT NOT NULL, producer_uuid UUID NOT NULL, sample_seq BIGINT NOT NULL, integer_value NUMERIC(20,0), real_value DOUBLE PRECISION, text_value TEXT, PRIMARY KEY(recording_uuid, producer_uuid, sample_seq, timestamp_ns), FOREIGN KEY(recording_uuid, signal_id) REFERENCES recording_signals(recording_uuid, signal_id))");
+            sql.executeUpdate("DO $$ BEGIN IF EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid=to_regclass('samples') AND attname='bool_value' AND NOT attisdropped) THEN "
+                + "UPDATE samples SET integer_value=CASE WHEN bool_value THEN 1 ELSE 0 END WHERE bool_value IS NOT NULL; "
+                + "ALTER TABLE samples DROP COLUMN bool_value; END IF; END; $$;");
             sql.executeUpdate("CREATE INDEX IF NOT EXISTS samples_recording_signal_time ON samples(recording_uuid, signal_id, timestamp_ns)");
         }
         initialized = true;
@@ -208,7 +235,7 @@ public final class RecordingWriter implements AutoCloseable {
                     }
                 }
             }
-            try (PreparedStatement insert = connection.prepareStatement("WITH inserted AS (INSERT INTO samples (recording_uuid, signal_id, timestamp_ns, producer_uuid, sample_seq, bool_value, integer_value, real_value, text_value) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING RETURNING recording_uuid) UPDATE recordings SET sample_count=sample_count+1 WHERE recording_uuid IN (SELECT recording_uuid FROM inserted)")) {
+            try (PreparedStatement insert = connection.prepareStatement("WITH inserted AS (INSERT INTO samples (recording_uuid, signal_id, timestamp_ns, producer_uuid, sample_seq, integer_value, real_value, text_value) VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING RETURNING recording_uuid) UPDATE recordings SET sample_count=sample_count+1 WHERE recording_uuid IN (SELECT recording_uuid FROM inserted)")) {
                 for (Sample sample : samples) {
                     insert.setObject(1, sample.recordingId);
                     insert.setLong(2, signalIds.get(sample.recordingId + ":" + sample.memAddress));
@@ -271,32 +298,31 @@ public final class RecordingWriter implements AutoCloseable {
     }
 
     private static void setValue(PreparedStatement sql, Sample sample) throws SQLException {
-        sql.setNull(6, Types.BOOLEAN);
-        sql.setNull(7, Types.NUMERIC);
-        sql.setNull(8, Types.DOUBLE);
-        sql.setNull(9, Types.VARCHAR);
+        sql.setNull(6, Types.NUMERIC);
+        sql.setNull(7, Types.DOUBLE);
+        sql.setNull(8, Types.VARCHAR);
         if (sample.type != null && sample.value != null) {
             try {
                 switch (sample.type) {
                     case BOOL:
                         if ("true".equalsIgnoreCase(sample.value) || "false".equalsIgnoreCase(sample.value)) {
-                            sql.setBoolean(6, Boolean.parseBoolean(sample.value)); return;
+                            sql.setInt(6, Boolean.parseBoolean(sample.value) ? 1 : 0); return;
                         }
                         break;
                     case BYTE: case WORD: case DWORD: case INT: case DINT: case USINT:
                     case UINT: case UDINT: case ULINT: case TIME: case TIMESTAMP: case TIMESPAN: case RID:
                         BigDecimal integer = new BigDecimal(sample.value);
                         if (integer.stripTrailingZeros().scale() <= 0 && integer.abs().compareTo(new BigDecimal("100000000000000000000")) < 0) {
-                            sql.setBigDecimal(7, integer); return;
+                            sql.setBigDecimal(6, integer); return;
                         }
                         break;
                     case REAL: case LREAL:
-                        sql.setDouble(8, Double.parseDouble(sample.value)); return;
+                        sql.setDouble(7, Double.parseDouble(sample.value)); return;
                     default: break;
                 }
             } catch (NumberFormatException ignored) { /* Preserve nonnumeric representations as text. */ }
         }
-        sql.setString(9, sample.value);
+        sql.setString(8, sample.value);
     }
 
     @Override public void close() {
