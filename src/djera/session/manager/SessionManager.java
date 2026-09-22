@@ -17,6 +17,7 @@ import java.util.regex.Pattern;
 import com.fasterxml.jackson.databind.JsonNode;
 
 import djera.analyzer.PLCS7PlusConn;
+import djera.analyzer.PLCS7PlusConn.Action;
 import djera.analyzer.PLCS7PlusConn.ConnectionState;
 import djera.analyzer.models.ActualValue;
 import djera.analyzer.models.AnalyzerFrontendRequest;
@@ -138,6 +139,18 @@ public class SessionManager extends RealtimeSerializable implements Serializable
 		Session session = sessions.get(ip);
 		if (session != null) session.close();
 	}
+
+    public void deleteSession(String ip) {
+        if (line == null || line.sessionStore == null) {
+            removeSession(ip);
+            return;
+        }
+        try {
+            line.sessionStore.deleteSession(ip);
+        } catch (java.sql.SQLException e) {
+            throw new IllegalStateException("Cannot delete stored session " + ip + ": " + e.getMessage(), e);
+        }
+    }
 
 	public synchronized void removeSession(String ip) {
 		Session session = sessions.remove(ip);
@@ -498,6 +511,8 @@ public class SessionManager extends RealtimeSerializable implements Serializable
 		Session s = this.sessions.get(ifr.ip);
 		if (s != null && s.connection != null) {
 			s.connection.connectionState = ConnectionState.NO_CONNECTION;
+			s.connection.actionState = Action.READ_ADDRESS_BOOK;
+			s.connection.rootObject = null;
 		}
 	}
 

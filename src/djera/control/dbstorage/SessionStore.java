@@ -57,7 +57,7 @@ public final class SessionStore implements AutoCloseable {
         } catch (Exception e) { report(e); }
     }
 
-    public void initialize(Connection connection) throws SQLException {
+    public synchronized void initialize(Connection connection) throws SQLException {
         try (Statement statement = connection.createStatement()) {
             statement.executeUpdate("CREATE TABLE IF NOT EXISTS sessions ("
                 + "\"sessionIp\" TEXT PRIMARY KEY, \"sessionHash\" TEXT NOT NULL, \"bytePayload\" BYTEA NOT NULL, "
@@ -88,7 +88,7 @@ public final class SessionStore implements AutoCloseable {
         }
     }
 
-    public void saveMissing(Connection connection) throws SQLException {
+    public synchronized void saveMissing(Connection connection) throws SQLException {
         Set<String> existing = new HashSet<>();
         try (Statement statement = connection.createStatement();
              ResultSet rows = statement.executeQuery("SELECT \"sessionIp\" FROM sessions")) {
@@ -115,6 +115,15 @@ public final class SessionStore implements AutoCloseable {
                 }
             }
         }
+    }
+
+    public synchronized void deleteSession(String ip) throws SQLException {
+        try (Connection connection = database.openConnection();
+             PreparedStatement delete = connection.prepareStatement("DELETE FROM sessions WHERE \"sessionIp\" = ?")) {
+            delete.setString(1, ip);
+            delete.executeUpdate();
+        }
+        manager.removeSession(ip);
     }
 
     private void saveDiscovery(Connection connection, Session session) throws SQLException, IOException {

@@ -145,6 +145,13 @@ public final class WsServer implements Runnable, AutoCloseable {
         java.util.Objects.requireNonNull(manager, "manager");
         this.sessionManager = manager;
         setSchemaSupplier(manager::getCurrentSchema);
+        registerHandler("delete-session", (session, message) -> {
+            AnalyzerFrontendRequest request = deserializeData(message, AnalyzerFrontendRequest.class);
+            if (request == null || request.ip == null || request.ip.trim().isEmpty())
+                throw new IllegalArgumentException("delete-session requires data.ip");
+            manager.deleteSession(request.ip.trim());
+            broadcastCurrentState();
+        });
         registerHandler("peek-item", (session, message) -> {
             PeekItemRequest request = deserializeData(message, PeekItemRequest.class);
             manager.handlePeekItem(request);
