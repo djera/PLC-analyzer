@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import Box from '@mui/material/Box';
 import DragIndicatorIcon from '@mui/icons-material/DragIndicator';
+import { FastReadingContext } from './ReadingField';
 
 export function withDefaultSubgroup(group) {
   const subgroups = group.subgroups || [];
@@ -23,6 +24,17 @@ export function reorderGroupItems(items, pathKey, destinationIndex) {
   return reordered;
 }
 
+export function getDisplayObjects(group) {
+  const remaining = new Map(group.objects.map((item) => [item.pathKey, item]));
+  const ordered = [];
+  (group.displayOrder || []).forEach((pathKey) => {
+    if (!remaining.has(pathKey)) return;
+    ordered.push(remaining.get(pathKey));
+    remaining.delete(pathKey);
+  });
+  return [...ordered, ...remaining.values()];
+}
+
 export function moveGroupItem(group, pathKey, destinationId, destinationIndex) {
   const item = group.objects.find((entry) => entry.pathKey === pathKey);
   if (!item) return group;
@@ -32,14 +44,15 @@ export function moveGroupItem(group, pathKey, destinationId, destinationIndex) {
     subgroupId = 'subgroup-' + (group.nextSubgroupId || 1);
     subgroups.push({ id: subgroupId, label: 'Subgroup ' + (group.nextSubgroupId || 1) });
   } else if (subgroupId && !subgroups.some((section) => section.id === subgroupId)) return group;
-  const objects = group.objects.filter((entry) => entry.pathKey !== pathKey);
+  const objects = getDisplayObjects(group).filter((entry) => entry.pathKey !== pathKey);
   const siblings = objects.filter((entry) => entry.subgroupId === subgroupId);
   const target = siblings[Math.max(0, destinationIndex)];
   const insertionIndex = target ? objects.indexOf(target) : siblings.length ? objects.indexOf(siblings[siblings.length - 1]) + 1 : objects.length;
   objects.splice(insertionIndex, 0, { ...item, subgroupId });
   return {
     ...group,
-    objects,
+    objects: group.objects.map((entry) => (entry.pathKey === pathKey ? { ...entry, subgroupId } : entry)),
+    displayOrder: objects.map((entry) => entry.pathKey),
     subgroups: subgroups.filter((subgroup) => objects.some((entry) => entry.subgroupId === subgroup.id)),
     nextSubgroupId: destinationId === 'new' ? (group.nextSubgroupId || 1) + 1 : group.nextSubgroupId
   };
@@ -49,6 +62,7 @@ const GROUP_DRAG_TYPE = 'application/x-iba-group-item';
 
 export default function SortableGroupItems({ group, onMove, onMonitoringDrop, children }) {
   const [dropTarget, setDropTarget] = useState(null);
+  const displayObjects = getDisplayObjects(group);
   useEffect(() => {
     const clear = () => setDropTarget(null);
     window.addEventListener('dragend', clear);
@@ -91,9 +105,9 @@ export default function SortableGroupItems({ group, onMove, onMonitoringDrop, ch
     }
   });
   return (
-    <>
+    <FastReadingContext.Provider value={true}>
       {[{ id: 'main' }, ...(group.subgroups || [])].map((section) => {
-        const items = group.objects.filter((item) => (item.subgroupId || 'main') === section.id);
+        const items = displayObjects.filter((item) => (item.subgroupId || 'main') === section.id);
         return (
           <Box
             key={section.id}
@@ -142,6 +156,6 @@ export default function SortableGroupItems({ group, onMove, onMonitoringDrop, ch
         }}>
         Drop here to create a subgroup +
       </Box>
-    </>
+    </FastReadingContext.Provider>
   );
 }

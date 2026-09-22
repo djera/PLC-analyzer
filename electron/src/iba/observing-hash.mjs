@@ -41,6 +41,7 @@ export async function calculateObservingHash(values, subtle = globalThis.crypto?
       for (const key of ['name', 'structName', 'type', 'rid', 'offset', 'stdO']) {
         text(field(value, key, key === 'type' ? null : ''));
       }
+      text(field(value, 'reportedOffset', null));
       int64(field(value, 'relationId', 0));
       bytes.push(field(value, 'readable', false) ? 1 : 0);
       const lids = field(value, 'lid', []);

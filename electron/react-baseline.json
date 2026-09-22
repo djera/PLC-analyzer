@@ -1,14 +1,14 @@
 {
-  "source": "C:\\Users\\nejcr\\Documents\\projects\\universal\\frontend\\src\\app\\containers\\IBA",
-  "captured": "2026-09-20T13:15:38.593Z",
+  "source": "C:\\Users\\Ledinek\\Documents\\Projects\\universal\\frontend\\src\\app\\containers\\IBA",
+  "captured": "2026-09-22T13:33:54.568Z",
   "files": [
     {
       "path": "assets/comparison-different.svg",
-      "sha256": "213dfe7517db507a22b44e6c08d9151c0806fe2b521b75dc99d917fe3c8bf334"
+      "sha256": "058ad1aad05991ccbbf7095282685e13a5bb1848cac6c44689b28d1109006305"
     },
     {
       "path": "assets/comparison-identical.svg",
-      "sha256": "8d82bec5ffa76b3df229f1e02ba90f3129ca1ba7b9fe715fbfdd16d527fafb87"
+      "sha256": "632a1cb32dad1c39e3caf483534b6385d4a631c43e40ee8ae6c376953c039094"
     },
     {
       "path": "assets/iba-logo.png",
@@ -16,67 +16,99 @@
     },
     {
       "path": "checkIbaStateHashes.js",
-      "sha256": "b4029c77b57afc4ed66a9e885812ac5cdf8c5a91072709da9faaf6303273ab98"
+      "sha256": "0e2afb417ad0aa72e8a966f1669e9b1db903b6874b79b6b923c7b868f351b071"
+    },
+    {
+      "path": "graphDiagnostics.js",
+      "sha256": "989eb69cad503c663e89d842c226175abff07aa727f9e52c2dc565634bf8e324"
     },
     {
       "path": "graphTiming.js",
-      "sha256": "20433ba0b8ed1923329e7cb3a8a0a221399d2db462db06fc45c37f2ea7e608d1"
+      "sha256": "d2815ee60b3a6816c12f29950ff4222ed24cf9d47ff21930b2f96d148e556506"
     },
     {
       "path": "helpers.js",
-      "sha256": "0bc0201fef149a2b9d2c6f20180c28cf05b8ef4369e59a1c1f1d51bf345c98ba"
+      "sha256": "8a9479c40392d5c46d3cbdf378ec0aaff338d8a6254379f03cecd5be7ee046c9"
+    },
+    {
+      "path": "ibaApi.js",
+      "sha256": "666796b88d56e86b509c425b4c05a183449ef1f6e87ec809b55cf26755f5a707"
     },
     {
       "path": "index.js",
-      "sha256": "c162068ba7b29b8df38999d40310c8b4b77d9e3866f2b762e5239850960f5701"
+      "sha256": "07c760964a775f65998775d17d75cc26b8de7448986a309ea958392ae1b1a597"
     },
     {
       "path": "Ipv4Input.js",
-      "sha256": "4ba5c818d5f0ed97d8708ae86e705b916a06a0c8e831da920f648598c97baf47"
+      "sha256": "731d5021627f3d723829a08baece7b1df27fa55c8ed3ee4e36677046278d9126"
+    },
+    {
+      "path": "LiveMonitoringGraphs.js",
+      "sha256": "5f14a0d9c0af428d2ecc6f5d562bf552d9ed970092e1cac1d59296074594e9ab"
     },
     {
       "path": "MonitoringGraphsPanel.js",
-      "sha256": "015d20fc1f0a19dd4420fa5358f1c945e42ee77bf344b987be10f583b0ff82da"
+      "sha256": "edcbcd3cb1cf987bd244536db3c581d21e0c2d92e72551b3a286a2c257c529af"
     },
     {
       "path": "MonitoringTable.css",
-      "sha256": "95d892b6c4289ca819bf8a3083918995ef77ad2898b458dd941e25e897934b25"
+      "sha256": "ce75310be1a09739e276c70f63c47ab57901f83a6e611ccd5c74f6405bdbc18d"
     },
     {
       "path": "MonitoringTable.js",
-      "sha256": "f87e728abcf50cecb6f7fc9cd286ec68c5bf4591bf51b4405d6d06263d2a01d6"
+      "sha256": "a399da0b2a5e788136a20499f20df072ae4004ac2dad85fb64c5e62f6bd66ccf"
     },
     {
       "path": "MonitoringWriteButton.js",
-      "sha256": "a75d497b9d295c570833c5bca95089e6a8594e0f32795142dd09719370735980"
+      "sha256": "c00e467ae11c9091d0a815599a9873d09930861405d28052372c4898bb33fde0"
+    },
+    {
+      "path": "normalizeSubgroups.js",
+      "sha256": "bbfd1e91050255623159ef28a81effc26adb0a8e8cbf3723f74086e382cd3c21"
     },
     {
       "path": "observing-hash.mjs",
-      "sha256": "7b0e0999c2be8ac0e89dbf79d98a26315d5039582a2f6d0f9cceb420dc17490f"
+      "sha256": "c217a2913b1ace8ddbcdf1b404777da8eef9976943184d99a83421c7bf436744"
     },
     {
       "path": "peekItem.js",
-      "sha256": "ed95e6025cca0168015f95f22dce80eb7b82f1b99217ebc1887c9746487a5dfd"
+      "sha256": "d1896f74dbd30580777cb2ebec0c15e02f39f8890f85fe21f0b83d6530bc6e99"
     },
     {
       "path": "ReadingField.js",
-      "sha256": "36efa0aeaab925a4d6349dd51e4acc31fb80072a6800b4751458e4ab2fccf999"
+      "sha256": "ed65b820d1d251412af84c0893e18bb66e66c54a721e0ef732ac4dcc87d371b5"
     },
     {
       "path": "readingStore.js",
-      "sha256": "9ec377888b860377c3237d69587aef7137cf8b8d01f4b7dfd372804fdf464774"
+      "sha256": "b4bbd88d2372333c561435a3154deade68d0b32886b580701eb98c2158df258f"
+    },
+    {
+      "path": "RecordedMonitoringGraphs.js",
+      "sha256": "9fa8f856fcd9e39640086d105d454b47979d2d063cfe5c2a79afd550b9705f14"
+    },
+    {
+      "path": "RecordedSessions.js",
+      "sha256": "ac32fce9e1d3ca947a487513b59ac53a018331be428419fc600bcf9c2be2765e"
+    },
+    {
+      "path": "RecordedSignals.js",
+      "sha256": "e96e310ab2f1b8213e8b09488a32e3e68750123940960bc02c68812a46c8dc1a"
     },
     {
       "path": "sessionCache.js",
-      "sha256": "776e4a544d2cfb198d3540ec43bf34e860eb512ec35440952c2dbb7638bc4dc8"
+      "sha256": "dff493d7c76b700ddfc5e56d7eb353c5dcc7ca6ac2a975972d7b43997b4acf07"
     },
     {
       "path": "SortableGroupItems.js",
-      "sha256": "67ab7bacf996295eafac02c350bfd84412a28d6ab186c875c43058cfd25a5c23"
+      "sha256": "05f67b105562cd26b9d2605801739baae820e5acdedfdf148f3cca25781d059f"
     },
     {
       "path": "useIbaWebSocket.js",
-      "sha256": "1fabd923ea358e6c3c0458e284a463449e171366b9618cb8d6d0f00c3411ffe4"
+      "sha256": "d271a894768203ad2d3c560a93e3fe14bdbb213179479d7f3e7f0b0a54ea1c28"
+    },
+    {
+      "path": "useRecordedSignals.js",
+      "sha256": "cb52a957dfb0308c88b3f3a9e4f5e9099ca1eb067fc53d7c03e2533369541e25"
     }
   ]
 }

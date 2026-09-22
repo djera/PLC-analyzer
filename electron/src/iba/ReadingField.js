@@ -2,11 +2,16 @@ import { createContext, useCallback, useContext, useSyncExternalStore } from 're
 import PropTypes from 'prop-types';
 
 export const ReadingStoreContext = createContext(null);
+export const FastReadingContext = createContext(false);
 
 export function useReading(ip, address, hidden = false) {
   const store = useContext(ReadingStoreContext);
-  const subscribe = useCallback((listener) => (store && !hidden ? store.subscribe(ip, address, listener) : () => {}), [store, ip, address, hidden]);
-  const getSnapshot = useCallback(() => store?.get(ip, address), [store, ip, address]);
+  const fast = useContext(FastReadingContext);
+  const subscribe = useCallback(
+    (listener) => (store && !hidden ? (fast ? store.subscribeFast(ip, address, listener) : store.subscribe(ip, address, listener)) : () => {}),
+    [store, ip, address, hidden, fast]
+  );
+  const getSnapshot = useCallback(() => (fast ? store?.getFastDisplay(ip, address) : store?.getDisplay(ip, address)), [store, ip, address, fast]);
   return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 }
 

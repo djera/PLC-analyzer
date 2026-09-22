@@ -1,13 +1,19 @@
 const OMIT = new Set(['actualValue', 'actualValues', 'lastUpdateTime', 'receivedAt', 'stale', 'connectionState', 'connected', 'running', 'history', 'graphs']);
+const snapshots = new WeakMap();
+const serializedSnapshots = new WeakMap();
 
 export function cacheSnapshot(value) {
-  if (Array.isArray(value)) return value.map(cacheSnapshot);
   if (value && typeof value === 'object') {
-    return Object.fromEntries(
-      Object.entries(value)
-        .filter(([key]) => !OMIT.has(key))
-        .map(([key, child]) => [key, cacheSnapshot(child)])
-    );
+    if (snapshots.has(value)) return snapshots.get(value);
+    const snapshot = Array.isArray(value)
+      ? value.map(cacheSnapshot)
+      : Object.fromEntries(
+          Object.entries(value)
+            .filter(([key]) => !OMIT.has(key))
+            .map(([key, child]) => [key, cacheSnapshot(child)])
+        );
+    snapshots.set(value, snapshot);
+    return snapshot;
   }
   if (typeof value === 'string' && /^[\[{]/.test(value.trim())) {
     try {
@@ -17,6 +23,20 @@ export function cacheSnapshot(value) {
     }
   }
   return value;
+}
+
+// Schema definitions are immutable: reuse serialized branches across status updates.
+export function serializeCacheSnapshot(value) {
+  if (!value || typeof value !== 'object') return JSON.stringify(value);
+  if (serializedSnapshots.has(value)) return serializedSnapshots.get(value);
+  const text = Array.isArray(value)
+    ? `[${value.map((child) => serializeCacheSnapshot(child) ?? 'null').join(',')}]`
+    : `{${Object.entries(value)
+        .filter(([, child]) => child !== undefined)
+        .map(([key, child]) => `${JSON.stringify(key)}:${serializeCacheSnapshot(child)}`)
+        .join(',')}}`;
+  serializedSnapshots.set(value, text);
+  return text;
 }
 
 function openCache() {

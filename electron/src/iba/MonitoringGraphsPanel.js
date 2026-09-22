@@ -3,6 +3,8 @@ import PropTypes from 'prop-types';
 import { Box, IconButton, MenuItem, Paper, Select, SvgIcon, Switch, Tooltip as MuiTooltip, Typography } from '@mui/material';
 import CloseIcon from '@mui/icons-material/Close';
 import { GRAPH_SCROLL_MS } from './graphTiming';
+import { getDisplayObjects } from './SortableGroupItems';
+import { recordGraphTiming } from './graphDiagnostics';
 import RefreshIcon from '@mui/icons-material/Refresh';
 import PlayArrowIcon from '@mui/icons-material/PlayArrow';
 import PauseIcon from '@mui/icons-material/Pause';
@@ -34,7 +36,7 @@ const COLORS = [
   '#8EA9AB',
   '#C7A3D2'
 ];
-const formatTime = (time) => new Date(time).toLocaleTimeString();
+const formatTime = (time) => new Date(time).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false });
 const formatSampleTime = (time) => `${formatTime(time)}.${String(new Date(time).getMilliseconds()).padStart(3, '0')}`;
 const formatValue = (value) => (typeof value === 'number' ? Number(value.toFixed(3)).toString() : String(value ?? '—'));
 const downloadSampleData = () => {
@@ -313,7 +315,7 @@ function SubgroupChart({ graphs, liveTime, limitHistory, timeDomain, onRemove, m
   );
 }
 
-function MonitoringGraphsPanel({ groups, graphs, onRemove, onRefresh, limitHistory, onLimitHistoryChange, windowMs, onWindowChange }) {
+function MonitoringGraphsPanel({ groups, graphs, onRemove, onRefresh, limitHistory, onLimitHistoryChange, windowMs, onWindowChange, recorded = false }) {
   const [markers, setMarkers] = useState([
     { enabled: false, position: 0.33 },
     { enabled: false, position: 0.67 }
@@ -321,7 +323,7 @@ function MonitoringGraphsPanel({ groups, graphs, onRemove, onRefresh, limitHisto
   const moveMarker = (index, position) => setMarkers((current) => current.map((marker, i) => (i === index ? { ...marker, position } : marker)));
   const [liveTime, setLiveTime] = useState(Date.now);
   const [pausedSnapshot, setPausedSnapshot] = useState(null);
-  const paused = pausedSnapshot !== null;
+  const paused = recorded || pausedSnapshot !== null;
   const [zoomDomain, setZoomDomain] = useState(null);
   const displayWindowMs = pausedSnapshot?.windowMs ?? windowMs;
   const displayGroups = pausedSnapshot?.groups ?? groups;
@@ -342,10 +344,14 @@ function MonitoringGraphsPanel({ groups, graphs, onRemove, onRefresh, limitHisto
     const startTime = Date.now();
     const startFrame = performance.now();
     let lastFrame = startFrame;
+    let previousFrame = startFrame;
     let frame;
     setLiveTime(startTime);
     const advance = (now) => {
+      recordGraphTiming('animationFrameInterval', now - previousFrame);
+      previousFrame = now;
       if (now - lastFrame >= GRAPH_SCROLL_MS) {
+        recordGraphTiming('viewportClockOffset', startTime + now - startFrame - Date.now());
         setLiveTime(startTime + now - startFrame);
         lastFrame = now - ((now - lastFrame) % GRAPH_SCROLL_MS);
       }
@@ -355,21 +361,30 @@ function MonitoringGraphsPanel({ groups, graphs, onRemove, onRefresh, limitHisto
     return () => cancelAnimationFrame(frame);
   }, [limitHistory, paused]);
 
+  useEffect(() => {
+    if (paused) return;
+    const now = Date.now();
+    graphs.forEach((graph) => {
+      const latest = graph.history[graph.history.length - 1];
+      if (latest) recordGraphTiming(`latestSampleAgeAtCommit:${graph.keyPath[0]}`, now - latest.time);
+    });
+  }, [graphs, liveTime, paused]);
+
   const sections = useMemo(
     () =>
       displayGroups
-        .filter((group) => group.expanded)
+        .filter((group) => group.expanded && groups.some((current) => current.id === group.id && current.expanded))
         .flatMap((group) =>
           (group.subgroups || []).map((subgroup) => {
-            const paths = new Set(group.objects.filter((item) => item.subgroupId === subgroup.id).map((item) => item.pathKey));
+            const items = getDisplayObjects(group).filter((item) => item.subgroupId === subgroup.id);
             return {
               id: JSON.stringify([group.id, subgroup.id]),
               label: group.ip + ' — ' + subgroup.label,
-              graphs: displayGraphs.filter((graph) => graph.groupId === group.id && paths.has(graph.objectPathKey))
+              graphs: items.map((item) => displayGraphs.find((graph) => graph.groupId === group.id && graph.objectPathKey === item.pathKey)).filter(Boolean)
             };
           })
         ),
-    [displayGroups, displayGraphs]
+    [displayGroups, displayGraphs, groups]
   );
   const fullTimeDomain = useMemo(() => {
     let min = Infinity;
@@ -427,7 +442,7 @@ function MonitoringGraphsPanel({ groups, graphs, onRemove, onRefresh, limitHisto
         <Box sx={{ ml: 'auto', display: 'flex', alignItems: 'center', gap: 1 }}>
           {limitHistory && (
             <Typography component="span" sx={{ font: '11px monospace', color: 'text.secondary' }}>
-              {formatTime(displayTime)}
+              {formatSampleTime(displayTime)}
             </Typography>
           )}
           {onRefresh && (
@@ -437,19 +452,21 @@ function MonitoringGraphsPanel({ groups, graphs, onRemove, onRefresh, limitHisto
               </IconButton>
             </MuiTooltip>
           )}
-          <Select
-            disabled={paused}
-            size="small"
-            value={windowMs}
-            onChange={(event) => onWindowChange(Number(event.target.value))}
-            inputProps={{ 'aria-label': 'Graph time window' }}
-            sx={{ height: 26, fontSize: 11, '& .MuiSelect-select': { py: 0.25, pl: 1 } }}>
-            {[5, 10, 30, 60].map((seconds) => (
-              <MenuItem key={seconds} value={seconds * 1000}>
-                {seconds}s
-              </MenuItem>
-            ))}
-          </Select>
+          {!recorded && (
+            <Select
+              disabled={paused}
+              size="small"
+              value={windowMs}
+              onChange={(event) => onWindowChange(Number(event.target.value))}
+              inputProps={{ 'aria-label': 'Graph time window' }}
+              sx={{ height: 26, fontSize: 11, '& .MuiSelect-select': { py: 0.25, pl: 1 } }}>
+              {[5, 10, 30, 60].map((seconds) => (
+                <MenuItem key={seconds} value={seconds * 1000}>
+                  {seconds}s
+                </MenuItem>
+              ))}
+            </Select>
+          )}
           {paused && zoomDomain && (
             <MuiTooltip title="Reset zoom">
               <IconButton aria-label="Reset graph zoom" onClick={() => setZoomDomain(null)} size="small">
@@ -460,22 +477,26 @@ function MonitoringGraphsPanel({ groups, graphs, onRemove, onRefresh, limitHisto
               </IconButton>
             </MuiTooltip>
           )}
-          <MuiTooltip title={paused ? 'Resume graphing' : 'Pause graphs for analysis'}>
-            <IconButton
-              onClick={togglePlayback}
-              aria-label={paused ? 'Play graphs' : 'Pause graphs'}
-              sx={{ width: 26, height: 26, p: 0, color: paused ? '#34C759' : '#ff453a', bgcolor: 'transparent' }}>
-              {paused ? <PlayArrowIcon sx={{ fontSize: 26 }} /> : <PauseIcon sx={{ fontSize: 26 }} />}
-            </IconButton>
-          </MuiTooltip>
-          <MuiTooltip title={limitHistory ? `Last ${windowMs / 1000} seconds — turn off to keep history` : `Keeping history — turn on to keep only the last ${windowMs / 1000} seconds`}>
-            <Switch
-              checked={limitHistory}
-              onChange={(event) => onLimitHistoryChange(event.target.checked)}
-              inputProps={{ 'aria-label': `Keep only the last ${windowMs / 1000} seconds` }}
-              sx={IPHONE_SWITCH_SX}
-            />
-          </MuiTooltip>
+          {!recorded && (
+            <MuiTooltip title={paused ? 'Resume graphing' : 'Pause graphs for analysis'}>
+              <IconButton
+                onClick={togglePlayback}
+                aria-label={paused ? 'Play graphs' : 'Pause graphs'}
+                sx={{ width: 26, height: 26, p: 0, color: paused ? '#34C759' : '#ff453a', bgcolor: 'transparent' }}>
+                {paused ? <PlayArrowIcon sx={{ fontSize: 26 }} /> : <PauseIcon sx={{ fontSize: 26 }} />}
+              </IconButton>
+            </MuiTooltip>
+          )}
+          {!recorded && (
+            <MuiTooltip title={limitHistory ? `Last ${windowMs / 1000} seconds — turn off to keep history` : `Keeping history — turn on to keep only the last ${windowMs / 1000} seconds`}>
+              <Switch
+                checked={limitHistory}
+                onChange={(event) => onLimitHistoryChange(event.target.checked)}
+                inputProps={{ 'aria-label': `Keep only the last ${windowMs / 1000} seconds` }}
+                sx={IPHONE_SWITCH_SX}
+              />
+            </MuiTooltip>
+          )}
         </Box>
       </Box>
       <Box sx={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column', overflowY: 'auto' }}>
@@ -484,7 +505,7 @@ function MonitoringGraphsPanel({ groups, graphs, onRemove, onRefresh, limitHisto
             <Box key={section.id} sx={{ flex: '1 0 160px', minHeight: 160, display: 'flex', flexDirection: 'column', borderTop: '1px solid #344154' }}>
               <Typography sx={{ px: 1.5, fontSize: 11, color: 'text.secondary' }}>{section.label}</Typography>
               <SubgroupChart
-                graphs={zoomDomain ? section.graphs.map((graph) => ({ ...graph, yDomain: zoomGraphDomain(graph, zoomDomain) })) : section.graphs}
+                graphs={zoomDomain && !recorded ? section.graphs.map((graph) => ({ ...graph, yDomain: zoomGraphDomain(graph, zoomDomain) })) : section.graphs}
                 paused={paused}
                 onZoom={setZoomDomain}
                 liveTime={displayTime}
@@ -498,7 +519,9 @@ function MonitoringGraphsPanel({ groups, graphs, onRemove, onRefresh, limitHisto
             </Box>
           ))
         ) : (
-          <Box sx={{ m: 'auto', px: 2, color: 'text.secondary', fontSize: 12 }}>Drag signals into a subgroup to graph them.</Box>
+          <Box sx={{ m: 'auto', px: 2, color: 'text.secondary', fontSize: 12 }}>
+            {recorded ? 'All signals are hidden. Restore signals to show them again.' : 'Drag signals into a subgroup to graph them.'}
+          </Box>
         )}
       </Box>
     </Paper>
@@ -506,6 +529,7 @@ function MonitoringGraphsPanel({ groups, graphs, onRemove, onRefresh, limitHisto
 }
 
 MonitoringGraphsPanel.propTypes = {
+  recorded: PropTypes.bool,
   groups: PropTypes.array.isRequired,
   graphs: PropTypes.arrayOf(
     PropTypes.shape({
@@ -522,9 +546,9 @@ MonitoringGraphsPanel.propTypes = {
   onRemove: PropTypes.func.isRequired,
   limitHistory: PropTypes.bool.isRequired,
   windowMs: PropTypes.number.isRequired,
-  onWindowChange: PropTypes.func.isRequired,
+  onWindowChange: PropTypes.func,
 
-  onLimitHistoryChange: PropTypes.func.isRequired,
+  onLimitHistoryChange: PropTypes.func,
   onRefresh: PropTypes.func
 };
 

@@ -4,8 +4,8 @@ The existing IBA React view in a standalone Windows x64 application. The enclosi
 
 ## Run
 
-- Installer: release/PLC-analyzer-1.0.2-x64.exe
-- Portable distribution: release/PLC-analyzer-1.0.2-x64.zip
+- Installer: release/PLC-analyzer-1.0.5-x64.exe
+- Portable distribution: release/PLC-analyzer-1.0.5-x64.zip
 - Unpacked application: release/win-unpacked/PLC analyzer.exe
 
 The installer and ZIP include Electron, the Java runtime, and the Java core. Users do not need Node, Java, a browser server, or development tools. Extract the entire ZIP before running; do not distribute its executable by itself.
@@ -21,6 +21,10 @@ Arguments:
 - --user-data=C:/path/to/profile: use a separate configuration/cache directory.
 
 The Windows installer is unsigned; signing can be added when a distribution certificate is available.
+
+## PostgreSQL
+
+Version 1.0.4 bundles automatic local PostgreSQL setup in the Windows installer. Existing installations and configured profiles are preserved. See [release notes](RELEASE-1.0.4.md) for setup, credentials, recovery and portable usage.
 
 ## Develop / rebuild
 

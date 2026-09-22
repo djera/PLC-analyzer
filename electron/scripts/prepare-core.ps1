@@ -12,6 +12,11 @@ New-Item -ItemType Directory -Path $build -Force | Out-Null
 foreach ($name in @('src', 'resources', 'pom.xml')) {
     Copy-Item -LiteralPath (Join-Path $CorePath $name) -Destination $build -Recurse
 }
+# Sanitize the configuration inside the JAR as well as the external template.
+$buildConfig = Join-Path $build 'resources/application.properties'
+$buildConfigText = [regex]::Replace([IO.File]::ReadAllText($buildConfig), '(?m)^\s*db-(server|user|password|database)\s*[=:].*$', 'db-$1=')
+[IO.File]::WriteAllText($buildConfig, $buildConfigText)
+
 # Preserve binary resources and leave the original Maven project unchanged.
 $pom = Join-Path $build 'pom.xml'
 [IO.File]::WriteAllText($pom, [IO.File]::ReadAllText($pom).Replace('<filtering>true</filtering>', '<filtering>false</filtering>'))
@@ -25,6 +30,12 @@ $jar = Get-ChildItem (Join-Path $build 'target') -Filter '*-jar-with-dependencie
 if (!$jar) { throw 'Core dependency jar missing' }
 Copy-Item -LiteralPath $jar.FullName -Destination (Join-Path $destination 'iba-core.jar') -Force
 Copy-Item (Join-Path $CorePath 'resources/application.properties') $destination -Force
+# Installation provisions local credentials; never distribute the developer's DB settings.
+$templatePath = Join-Path $destination 'application.properties'
+$template = [IO.File]::ReadAllText($templatePath)
+$template = [regex]::Replace($template, '(?m)^\s*db-(server|user|password|database)\s*[=:].*$', 'db-$1=')
+[IO.File]::WriteAllText($templatePath, $template)
+
 # PublicKeyLoader reads resources/keys relative to the application directory.
 # Entries inside the fat JAR do not satisfy that filesystem lookup.
 $keyDestination = Join-Path $root 'resources/keys'

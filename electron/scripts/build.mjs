@@ -5,7 +5,7 @@ await build({
   entryPoints: ['src/main.jsx'], bundle: true, minify: true,
   outfile: 'renderer/app.js', platform: 'browser', target: 'chrome140',
   loader: { '.js': 'jsx', '.svg': 'dataurl', '.png': 'dataurl' },
-  define: { 'process.env.NODE_ENV': '"production"', 'process.env.REACT_APP_IBA_LOCALHOST': 'undefined' },
+  define: { 'process.env.NODE_ENV': '"production"', 'process.env.REACT_APP_IBA_LOCALHOST': JSON.stringify('http://localhost:9000/ws') },
   jsx: 'automatic', legalComments: 'linked'
 });
 await writeFile('renderer/index.html', `<!doctype html>

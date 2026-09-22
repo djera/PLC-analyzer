@@ -17,11 +17,14 @@ else {
     });
     const endpoint = await supervisor.start({ remote: process.argv.includes('--remote'), endpoint: arg('--endpoint') });
     const endpointOrigin = new URL(endpoint).origin;
+    const apiUrl = new URL(endpoint);
+    apiUrl.protocol = apiUrl.protocol === 'wss:' ? 'https:' : 'http:';
+    const apiOrigin = apiUrl.origin;
     session.defaultSession.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
     session.defaultSession.setPermissionCheckHandler(() => false);
     session.defaultSession.webRequest.onHeadersReceived((details, callback) => callback({
       responseHeaders: { ...details.responseHeaders, 'Content-Security-Policy': [
-        "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src " + endpointOrigin + "; object-src 'none'; base-uri 'none'; frame-src 'none'"
+        "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src " + endpointOrigin + " " + apiOrigin + "; object-src 'none'; base-uri 'none'; frame-src 'none'"
       ] }
     }));
     const entry = path.join(__dirname, '..', 'renderer', 'index.html');

@@ -1,6 +1,6 @@
 {
   "name": "iba-electron",
-  "version": "1.0.3",
+  "version": "1.0.5",
   "private": true,
   "description": "Standalone PLC analyzer application",
   "author": "IBA",
@@ -11,7 +11,8 @@
     "start": "electron .",
     "test": "node --test tests/core.test.cjs",
     "test:ui": "node tests/electron-smoke.cjs",
-    "package:win": "npm run build && electron-builder --win nsis zip --x64"
+    "package:win": "npm run prepare:postgresql && npm run build && electron-builder --win nsis zip --x64",
+    "prepare:postgresql": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/prepare-postgresql.ps1"
   },
   "dependencies": {
     "ws": "8.18.3"
@@ -19,18 +20,19 @@
   "devDependencies": {
     "@emotion/react": "11.14.0",
     "@emotion/styled": "11.14.1",
-    "@mui/material": "5.16.7",
     "@mui/icons-material": "5.16.7",
-    "react": "18.2.0",
-    "react-dom": "18.2.0",
-    "prop-types": "15.8.1",
-    "recharts": "2.12.7",
-    "pako": "2.1.0",
-    "uuid": "9.0.1",
+    "@mui/material": "5.16.7",
+    "@playwright/test": "1.63.0",
+    "axios": "1.20.0",
     "electron": "44.4.1",
     "electron-builder": "26.15.3",
     "esbuild": "0.28.2",
-    "@playwright/test": "1.63.0"
+    "pako": "2.1.0",
+    "prop-types": "15.8.1",
+    "react": "18.2.0",
+    "react-dom": "18.2.0",
+    "recharts": "2.12.7",
+    "uuid": "9.0.1"
   },
   "build": {
     "appId": "com.iba.monitoring",
@@ -60,6 +62,14 @@
       {
         "from": "resources/keys",
         "to": "keys"
+      },
+      {
+        "from": "resources/postgresql",
+        "to": "postgresql"
+      },
+      {
+        "from": "scripts/setup-postgresql.ps1",
+        "to": "postgresql/setup-postgresql.ps1"
       }
     ],
     "win": {
@@ -74,7 +84,8 @@
       "perMachine": false,
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
-      "createStartMenuShortcut": true
+      "createStartMenuShortcut": true,
+      "include": "build/installer.nsh"
     },
     "artifactName": "PLC-analyzer-${version}-${arch}.${ext}"
   }

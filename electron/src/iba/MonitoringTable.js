@@ -66,10 +66,11 @@ function MonitoringNode({
     return null;
   const branch = object && (!valueEntry || structEntry);
   const displayLabel = databaseEntry ? `${value.name ?? label}${Number(value.dbNumber) === 0 ? '' : ` (DB${value.dbNumber ?? ''})`}` : valueEntry ? String(value.name ?? label) : label;
+  const debugLabel = showWriteInputs && object && !Array.isArray(value) ? `${displayLabel} [${value.memAddress ?? 'no memAddress'}]` : displayLabel;
   const selected = !structEntry && (selectedObjectPathSet?.has(JSON.stringify(keyPath)) || false);
   const entries = branch
     ? Object.entries(value)
-        .filter(([key]) => key !== 'relationId')
+        .filter(([key]) => key !== 'relationId' && key !== 'memAddress')
         .filter(([key, child]) => !structEntry || (MEMBER_FIELDS.includes(key) && child !== null && typeof child === 'object'))
         .filter(([key]) => !databaseEntry || (key !== 'name' && key !== 'dbNumber'))
         .sort(([a], [b]) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' }))
@@ -138,12 +139,12 @@ function MonitoringNode({
           aria-hidden="true"
         />
         {branch ? (
-          <button className="iba-db-label" type="button" onClick={() => setOpen(!open)} aria-expanded={open} title={`${displayLabel}\n${path}`}>
-            {displayLabel}
+          <button className="iba-db-label" type="button" onClick={() => setOpen(!open)} aria-expanded={open} title={`${debugLabel}\n${path}`}>
+            {debugLabel}
           </button>
         ) : (
-          <span className="iba-db-label" title={`${displayLabel}\n${path}`}>
-            {displayLabel}
+          <span className="iba-db-label" title={`${debugLabel}\n${path}`}>
+            {debugLabel}
           </span>
         )}
         {valueEntry ? (

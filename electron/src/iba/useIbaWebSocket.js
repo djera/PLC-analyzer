@@ -2,7 +2,9 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { v4 as uuidv4 } from 'uuid';
 import pako from 'pako';
 import { createReadingStore } from './readingStore';
-import { cacheSnapshot, readSessionCache, writeSessionCache } from './sessionCache';
+import { startGraphDiagnostics } from './graphDiagnostics';
+import normalizeSubgroups from './normalizeSubgroups';
+import { cacheSnapshot, serializeCacheSnapshot, readSessionCache, writeSessionCache } from './sessionCache';
 
 export function decodeSessionData(payload) {
   let session = payload;
@@ -15,6 +17,7 @@ export function decodeSessionData(payload) {
 }
 
 export default function useIbaWebSocket() {
+  //useEffect(startGraphDiagnostics, []);
   const [clientUUID] = useState(() => uuidv4());
   const [currentSchema] = useState(0);
   const [sessions, setSessions] = useState({});
@@ -56,7 +59,7 @@ export default function useIbaWebSocket() {
   useEffect(() => {
     if (!cacheReady) return;
     const snapshot = cacheSnapshot({ sessions, groups });
-    const serialized = JSON.stringify(snapshot);
+    const serialized = serializeCacheSnapshot(snapshot);
     if (serialized === savedCache.current) return;
     savedCache.current = serialized;
     cacheWrites.current = cacheWrites.current
@@ -134,11 +137,19 @@ export default function useIbaWebSocket() {
 
       socket.addEventListener('open', handleOpen);
       const handleMessage = (event) => {
+        if (event.data === 'ping') {
+          if (socket.readyState === WebSocket.OPEN) socket.send('pong');
+          return;
+        }
         let message;
         try {
           message = JSON.parse(event.data);
         } catch (error) {
           console.warn('Invalid IBA WebSocket JSON', error);
+          return;
+        }
+        if (message?.identifier === 'ping') {
+          sendMessage({}, 'pong');
           return;
         }
         if (message?.identifier === 'actual-values') {
@@ -165,6 +176,7 @@ export default function useIbaWebSocket() {
         }
         if (message?.identifier === 'current-state') {
           const state = message.data;
+          console.log(state);
           resetWatchdog();
           if (
             state &&
@@ -194,6 +206,7 @@ export default function useIbaWebSocket() {
               );
               return changed ? next : current;
             });
+            setGroups(normalizeSubgroups);
             setWs((current) => ({ ...current, 'current-iba-state': state }));
           }
           return;
@@ -225,5 +238,5 @@ export default function useIbaWebSocket() {
       disconnect();
     };
   }, [clientUUID, currentSchema, sendMessage, readingStore, updateSessions, cacheReady, endpoint]);
-  return { sendMessage, sendPacket, sessions, groups, setGroups, observingResponses, ws, connected, clientUUID, readingStore };
+  return { sendMessage, sendPacket, sessions, groups, setGroups, observingResponses, ws, connected, clientUUID, readingStore, wsEndpoint: endpoint.toString() };
 }
