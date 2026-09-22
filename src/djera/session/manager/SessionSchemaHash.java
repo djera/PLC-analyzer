@@ -17,7 +17,7 @@ final class SessionSchemaHash {
             ByteArrayOutputStream bytes = new ByteArrayOutputStream();
             DataOutputStream out = new DataOutputStream(bytes);
             text(out, "iba-observing-v2");
-            members(out, values);
+            members(out, values, true);
             out.flush();
             byte[] digest = MessageDigest.getInstance("SHA-256").digest(bytes.toByteArray());
             StringBuilder hash = new StringBuilder(64);
@@ -46,7 +46,7 @@ final class SessionSchemaHash {
                 out.writeInt(block.dbNumber);
                 text(out, block.name);
                 out.writeLong(block.relationId);
-                members(out, block.values);
+                members(out, block.values, true);
             }
             out.flush();
             StringBuilder hash = new StringBuilder(64);
@@ -60,7 +60,7 @@ final class SessionSchemaHash {
         }
     }
 
-    private static void members(DataOutputStream out, List<DBValue> values) throws IOException {
+    private static void members(DataOutputStream out, List<DBValue> values, boolean countChildren) throws IOException {
         out.writeInt(values == null ? -1 : values.size());
         if (values == null) return;
         for (DBValue value : values) {
@@ -77,7 +77,7 @@ final class SessionSchemaHash {
             out.writeBoolean(value.readable);
             out.writeInt(value.lid == null ? -1 : value.lid.length);
             if (value.lid != null) for (long lid : value.lid) out.writeLong(lid);
-            members(out, value.children);
+            if (countChildren) members(out, value.children, countChildren);
         }
     }
 

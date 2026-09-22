@@ -50,6 +50,9 @@
 						<manifest>
 							<mainClass>djera.control.Main</mainClass>
 						</manifest>
+						<manifestEntries>
+							<Multi-Release>true</Multi-Release>
+						</manifestEntries>
 					</archive>
 				</configuration>
 				<executions>
