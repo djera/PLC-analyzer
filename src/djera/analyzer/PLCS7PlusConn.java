@@ -808,8 +808,12 @@ public class PLCS7PlusConn implements Runnable {
 //				S7UtilsTests.printOutValues(v3p);
 				switch (this.connectionState) {
 					case V3_GET_MULTIVARIABLE_PEEK_SENT:
-						ArrayList<DBValue> flatten = DBValue.flattenChildren(this.owner.peekItem);
-						this.owner.updatePackedVariables(this.rootObject, v3p, flatten);
+						try {
+							ArrayList<DBValue> flatten = DBValue.flattenChildren(this.owner.peekItem);
+							this.owner.updatePackedVariables(this.rootObject, v3p, flatten);
+						} catch (Exception e) {
+							e.printStackTrace();
+						}
 						this.owner.peekItem = null;
 						break;						
 					default:
