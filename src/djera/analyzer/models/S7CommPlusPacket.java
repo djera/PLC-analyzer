@@ -1415,9 +1415,9 @@ public final class S7CommPlusPacket extends RealtimeSerializable {
             
             // USint:
             case 0x06:
-            	int sintValue = 0;
+            	long sintValue = 0;
 				try {
-					sintValue = in.readU8();
+					sintValue = in.readVlq();
 				} catch (Exception e) {
 					e.printStackTrace();
 				}
