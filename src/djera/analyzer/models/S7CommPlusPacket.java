@@ -1413,6 +1413,15 @@ public final class S7CommPlusPacket extends RealtimeSerializable {
 				}
             	return new UDIntValue(flags, varint64_val, idNumber);
             
+            // USint:
+            case 0x06:
+            	int sintValue = 0;
+				try {
+					sintValue = in.readU8();
+				} catch (Exception e) {
+					e.printStackTrace();
+				}
+            	return new UDIntValue(flags, sintValue, idNumber);
             // DInt:
             case 0x08:
             	return new UIntValue(flags, in.readVlq(), idNumber);
