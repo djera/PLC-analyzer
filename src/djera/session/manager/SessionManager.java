@@ -348,6 +348,20 @@ public class SessionManager extends RealtimeSerializable implements Serializable
 
     private static final Pattern ARRAY_TYPE = Pattern.compile("^\\s*Array\\s*\\[\\s*(-?\\d+)\\s*\\.\\.\\s*(-?\\d+)\\s*\\]\\s+of\\s+(.+?)\\s*$", Pattern.CASE_INSENSITIVE);
 
+    private static final Pattern STRING_TYPE = Pattern.compile("^\\s*String\\s*(?:\\[\\s*(\\d+)\\s*\\])?\\s*$", Pattern.CASE_INSENSITIVE);
+
+    private static void applyStringType(DBValue value, String declaration) {
+        Matcher string = STRING_TYPE.matcher(declaration);
+        if (string.matches()) {
+            int capacity = string.group(1) == null ? 254 : Integer.parseInt(string.group(1));
+            if (capacity > 254) throw new IllegalArgumentException("Invalid STRING capacity for " + value.name);
+            value.type = DBValue.DBValueType.STRING;
+            value.stringMaxLength = capacity;
+        } else if (value.type == DBValue.DBValueType.STRING) {
+            value.stringMaxLength = 254;
+        }
+    }
+
     private static void applyReportedOffsets(java.util.List<DBValue> values, JsonNode layout) {
         JsonNode offsets = layout.path("Offsets").path("o");
         for (int i = 0; i < values.size(); i++) {
@@ -371,6 +385,10 @@ public class SessionManager extends RealtimeSerializable implements Serializable
         value.rid = memberAttribute(member, "RID");
         value.stdO = memberAttribute(member, "StdO");
         value.type = DBValue.DBValueType.fromRid(value.rid);
+        applyStringType(value, memberAttribute(member, "Type"));
+        if (value.type == DBValue.DBValueType.UNKNOWN) {
+            value.type = arrayElementType(memberAttribute(member, "Type"));
+        }
         value.relationId = relationId;
         
         boolean hasSubPart = member.has("@SubPartIndex") || member.has("SubPartIndex");
@@ -415,6 +433,7 @@ public class SessionManager extends RealtimeSerializable implements Serializable
                     DBValue element = new DBValue();
                     element.name = "[" + index + "]";
                     element.type = hasSubPart ? DBValue.DBValueType.STRUCT : arrayElementType(array.group(3));
+                    if (!hasSubPart) applyStringType(element, array.group(3));
                     element.structName = value.structName;
                     element.relationId = relationId;
                     if (value.lid.length > 0) {
@@ -441,7 +460,9 @@ public class SessionManager extends RealtimeSerializable implements Serializable
         }
         
         value.missingLid = value.lid.length == 0;
-        value.readable = dbReadable && !value.missingLid;
+        value.readable = dbReadable && !value.missingLid
+                && value.type != DBValue.DBValueType.UNKNOWN
+                && (value.type != DBValue.DBValueType.STRUCT || !value.children.isEmpty());
         if (!value.missingLid) {
             value.memAddress = DBValue.addressKey(relationId, value.lid);
             if (value.readable) flatList.put(value.memAddress, value);
@@ -456,7 +477,9 @@ public class SessionManager extends RealtimeSerializable implements Serializable
         value.controllerArea = true;
         value.name = memberAttribute(ident, "Name");
         JsonNode simpleType = ident.path("SimpleType");
-        value.type = arrayElementType(simpleType.isObject() ? simpleType.path("#text").asText("") : simpleType.asText(""));
+        String typeName = simpleType.isObject() ? simpleType.path("#text").asText("") : simpleType.asText("");
+        value.type = arrayElementType(typeName);
+        applyStringType(value, typeName);
         String lid = memberAttribute(ident, "LID");
         if (!lid.isEmpty()) {
             long id = lid.startsWith("0x") || lid.startsWith("0X") ? Long.parseLong(lid.substring(2), 16) : Long.parseLong(lid);
@@ -500,6 +523,7 @@ public class SessionManager extends RealtimeSerializable implements Serializable
     }
 
     private static DBValue.DBValueType arrayElementType(String name) {
+        if ("HW_SUBMODULE".equalsIgnoreCase(name.trim())) return DBValue.DBValueType.WORD;
         try {
             return DBValue.DBValueType.valueOf(name.trim().toUpperCase(Locale.ROOT));
         } catch (IllegalArgumentException ignored) {

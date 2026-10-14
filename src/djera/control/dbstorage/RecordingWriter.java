@@ -285,7 +285,7 @@ public final class RecordingWriter implements AutoCloseable {
                     if ("false".equalsIgnoreCase(sample.value)) return BigDecimal.ZERO;
                     return null;
                 case BYTE: case WORD: case DWORD: case INT: case DINT: case USINT:
-                case UINT: case UDINT: case ULINT: case TIME: case TIMESTAMP: case TIMESPAN: case RID:
+                case UINT: case UDINT: case ULINT: case LINT: case TIME: case TIMESTAMP: case TIMESPAN: case RID:
                     BigDecimal integer = new BigDecimal(sample.value);
                     return integer.stripTrailingZeros().scale() <= 0
                         && integer.abs().compareTo(new BigDecimal("100000000000000000000")) < 0 ? integer : null;
@@ -310,7 +310,7 @@ public final class RecordingWriter implements AutoCloseable {
                         }
                         break;
                     case BYTE: case WORD: case DWORD: case INT: case DINT: case USINT:
-                    case UINT: case UDINT: case ULINT: case TIME: case TIMESTAMP: case TIMESPAN: case RID:
+                    case UINT: case UDINT: case ULINT: case LINT: case TIME: case TIMESTAMP: case TIMESPAN: case RID:
                         BigDecimal integer = new BigDecimal(sample.value);
                         if (integer.stripTrailingZeros().scale() <= 0 && integer.abs().compareTo(new BigDecimal("100000000000000000000")) < 0) {
                             sql.setBigDecimal(6, integer); return;

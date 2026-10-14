@@ -289,7 +289,7 @@ public class Session extends RealtimeSerializable implements Serializable, djera
 				DBValue v = flat.get(i);
 				String mLid = DBValue.addressKey(v.relationId, v.lid);
 				DBValue memArea = this.flatList.get(mLid);
-				if (memArea != null) {
+				if (memArea != null && v.readable && decoded.get(i) != null) {
 					memArea.actualValue = decoded.get(i);
 					memArea.lastUpdateTime = timestamp;
 					updateObservingValue(memArea);
@@ -310,15 +310,25 @@ public class Session extends RealtimeSerializable implements Serializable, djera
     }
 
     /**
-     * STANDARD: big-endian declaration order with two-byte BOOL blocks.
-     * OPTIMIZED: little-endian fields at reported bit offsets relative to the
-     * cursor's initial position. Nested offsets must first be resolved to that
-     * same payload origin; this method does not infer enclosing structure bases.
+     * STANDARD: big-endian fields at StdO offsets, falling back to declaration
+     * order with two-byte BOOL blocks when offsets are absent.
+     * OPTIMIZED: little-endian numeric fields at reported offsets; strings retain
+     * byte order. flattenChildren resolves nested offsets to the payload origin.
      */
     public static ArrayList<String> decodePackedValues(Cursor in, List<DBValue> flat, DBType dbType) {
         if (in == null || flat == null) throw new IllegalArgumentException("Cursor and fields are required");
         if (dbType == null) throw new IllegalArgumentException("DBType is required");
-        if (dbType == DBType.OPTIMIZED) return decodeOptimizedValues(in, flat);
+        if (dbType == DBType.OPTIMIZED) return decodeOffsetValues(in, flat, true);
+        boolean hasStandardOffsets = !flat.isEmpty();
+        for (DBValue field : flat) {
+            if (field == null || field.type == null) throw new IllegalArgumentException("Missing packed field type");
+            if (field.type != DBValue.DBValueType.UNKNOWN && (field.stdO == null || field.stdO.trim().isEmpty()))
+                hasStandardOffsets = false;
+        }
+        return hasStandardOffsets ? decodeOffsetValues(in, flat, false) : decodeSequentialValues(in, flat);
+    }
+
+    private static ArrayList<String> decodeSequentialValues(Cursor in, List<DBValue> flat) {
         ArrayList<String> values = new ArrayList<>();
         int boolCount = 0;
         DBValue previousBool = null;
@@ -362,8 +372,26 @@ public class Session extends RealtimeSerializable implements Serializable, djera
                     values.add(Double.toString(Double.longBitsToDouble(doubleBits))); break;
                 case ULINT: case TIMESTAMP:
                     values.add(new BigInteger(1, in.readBytes(8)).toString()); break;
-                case TIMESPAN:
+                case LINT: case TIMESPAN:
                     values.add(new BigInteger(in.readBytes(8)).toString()); break;
+                case UNKNOWN:
+                    values.add(null); break;
+                case STRING: {
+                    int maximumLength = in.peekU8();
+                    int currentLength = in.peekU8N(1);
+                    if (maximumLength > 254 || currentLength > maximumLength
+                            || (field.stringMaxLength != null && maximumLength != field.stringMaxLength)) {
+                        throw new IllegalArgumentException("Invalid STRING header for " + field.name);
+                    }
+                    byte[] bytes = in.readBytes(maximumLength + 2);
+                    StringBuilder text = new StringBuilder(currentLength);
+                    for (int i = 2; i < currentLength + 2; i++) {
+                        int character = bytes[i] & 0xff;
+                        if (character != 0) text.append((char) character);
+                    }
+                    values.add(text.toString());
+                    break;
+                }
                 default:
                     throw new IllegalArgumentException("Unsupported packed type " + field.type + " for " + field.name);
             }
@@ -382,29 +410,44 @@ public class Session extends RealtimeSerializable implements Serializable, djera
         return true;
     }
 
-    private static ArrayList<String> decodeOptimizedValues(Cursor in, java.util.List<DBValue> flat) {
+    private static ArrayList<String> decodeOffsetValues(Cursor in, java.util.List<DBValue> flat, boolean optimized) {
         ArrayList<String> values = new ArrayList<>();
         int consumed = 0;
         for (DBValue field : flat) {
             if (field == null || field.type == null) throw new IllegalArgumentException("Missing packed field type");
-            if (field.reportedOffset == null || field.reportedOffset.trim().isEmpty())
-                throw new IllegalArgumentException("Missing reportedOffset for " + field.name);
+            if (field.type == DBValue.DBValueType.UNKNOWN) {
+                values.add(null);
+                continue;
+            }
+            String offsetText = optimized ? field.reportedOffset : field.stdO;
+            String offsetName = optimized ? "reportedOffset" : "StdO";
+            if (offsetText == null || offsetText.trim().isEmpty())
+                throw new IllegalArgumentException("Missing " + offsetName + " for " + field.name);
             long bitOffset;
-            try { bitOffset = Long.parseLong(field.reportedOffset.trim()); }
-            catch (NumberFormatException e) { throw new IllegalArgumentException("Invalid reportedOffset for " + field.name, e); }
-            int size = field.type == DBValue.DBValueType.BOOL ? 1 : field.type.getSizeInBytes();
+            try { bitOffset = Long.parseLong(offsetText.trim()); }
+            catch (NumberFormatException e) { throw new IllegalArgumentException("Invalid " + offsetName + " for " + field.name, e); }
+            int size = field.type == DBValue.DBValueType.BOOL ? 1
+                    : field.type == DBValue.DBValueType.STRING ? 2 : field.storageSizeInBytes();
             if (size == 0) throw new IllegalArgumentException("Unsupported packed type " + field.type + " for " + field.name);
             if (bitOffset < 0 || bitOffset / 8 > (long) in.remaining() - size)
                 throw new IllegalArgumentException("Reported field exceeds payload: " + field.name);
             int offset = (int) (bitOffset / 8);
+            if (field.type == DBValue.DBValueType.STRING) {
+                size = in.peekU8N(offset) + 2;
+                if (offset > in.remaining() - size)
+                    throw new IllegalArgumentException("Reported STRING exceeds payload: " + field.name);
+            }
             if (field.type == DBValue.DBValueType.BOOL) {
                 values.add(Boolean.toString((in.peekU8N(offset) & (1 << (int) (bitOffset % 8))) != 0));
             } else {
                 if (bitOffset % 8 != 0) throw new IllegalArgumentException("Non-byte-aligned scalar: " + field.name);
-                // Reuse scalar conversion after reversing this field only, not the packet.
-                byte[] bigEndian = new byte[size];
-                for (int i = 0; i < size; i++) bigEndian[size - 1 - i] = (byte) in.peekU8N(offset + i);
-                values.add(decodePackedValues(new Cursor(bigEndian), java.util.Collections.singletonList(field), DBType.STANDARD).get(0));
+                // Only optimized numeric fields need byte reversal.
+                byte[] fieldBytes = new byte[size];
+                for (int i = 0; i < size; i++) {
+                    int index = optimized && field.type != DBValue.DBValueType.STRING ? size - 1 - i : i;
+                    fieldBytes[index] = (byte) in.peekU8N(offset + i);
+                }
+                values.add(decodeSequentialValues(new Cursor(fieldBytes), java.util.Collections.singletonList(field)).get(0));
             }
             consumed = Math.max(consumed, offset + size);
         }

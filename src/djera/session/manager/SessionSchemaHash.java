@@ -17,7 +17,7 @@ final class SessionSchemaHash {
             ByteArrayOutputStream bytes = new ByteArrayOutputStream();
             DataOutputStream out = new DataOutputStream(bytes);
             text(out, "iba-observing-v2");
-            members(out, values, true);
+            members(out, values, true, false);
             out.flush();
             byte[] digest = MessageDigest.getInstance("SHA-256").digest(bytes.toByteArray());
             StringBuilder hash = new StringBuilder(64);
@@ -38,7 +38,7 @@ final class SessionSchemaHash {
                 public void write(int value) { }
                 public void write(byte[] bytes, int offset, int length) { }
             }, digest));
-            text(out, "iba-schema-v2");
+            text(out, "iba-schema-v3");
             out.writeInt(blocks == null ? -1 : blocks.size());
             if (blocks != null) for (DataBlock block : blocks) {
                 out.writeBoolean(block != null);
@@ -46,7 +46,7 @@ final class SessionSchemaHash {
                 out.writeInt(block.dbNumber);
                 text(out, block.name);
                 out.writeLong(block.relationId);
-                members(out, block.values, true);
+                members(out, block.values, true, true);
             }
             out.flush();
             StringBuilder hash = new StringBuilder(64);
@@ -60,7 +60,7 @@ final class SessionSchemaHash {
         }
     }
 
-    private static void members(DataOutputStream out, List<DBValue> values, boolean countChildren) throws IOException {
+    private static void members(DataOutputStream out, List<DBValue> values, boolean countChildren, boolean includeStringCapacity) throws IOException {
         out.writeInt(values == null ? -1 : values.size());
         if (values == null) return;
         for (DBValue value : values) {
@@ -69,6 +69,8 @@ final class SessionSchemaHash {
             text(out, value.name);
             text(out, value.structName);
             text(out, value.type == null ? null : value.type.name());
+            if (includeStringCapacity && value.type == DBValue.DBValueType.STRING)
+                out.writeInt(value.stringMaxLength == null ? -1 : value.stringMaxLength);
             text(out, value.rid);
             text(out, value.offset);
             text(out, value.stdO);
@@ -77,7 +79,7 @@ final class SessionSchemaHash {
             out.writeBoolean(value.readable);
             out.writeInt(value.lid == null ? -1 : value.lid.length);
             if (value.lid != null) for (long lid : value.lid) out.writeLong(lid);
-            if (countChildren) members(out, value.children, countChildren);
+            if (countChildren) members(out, value.children, countChildren, includeStringCapacity);
         }
     }
 

@@ -25,7 +25,8 @@ public class DBValue extends RealtimeSerializable {
         USINT, 
         UINT, 
         UDINT, 
-        ULINT, 
+        ULINT,
+        LINT, 
         TIMESTAMP, 
         TIMESPAN, 
         RID, 
@@ -41,7 +42,7 @@ public class DBValue extends RealtimeSerializable {
                 case BYTE: case CHAR: case USINT: return 1;
                 case WORD: case INT: case UINT: return 2;
                 case DWORD: case DINT: case REAL: case TIME: case UDINT: case RID: return 4;
-                case LREAL: case ULINT: case TIMESTAMP: case TIMESPAN: return 8;
+                case LREAL: case ULINT: case LINT: case TIMESTAMP: case TIMESPAN: return 8;
                 default: return 0;
             }
         }
@@ -58,6 +59,11 @@ public class DBValue extends RealtimeSerializable {
             }
             
             if (value == 0x200001L) return BOOL; // Also accept the supplied BOOL RID.
+            if (value == 0x02000031) return ULINT;
+            if (value == 0x02000032L) return LINT;
+            if (value == 0x02000035L) return UINT;
+            if (value == 0x02000097L) return WORD; // HW_SUBMODULE is a WORD-based hardware identifier.
+            if (value == 0x02000013L) return STRING;
             if (value < 0x02000001L || value > 0x0200000BL) return UNKNOWN;
             switch ((int) value) {
                 case 0x02000001: return BOOL;
@@ -82,6 +88,7 @@ public class DBValue extends RealtimeSerializable {
                 case 0x04: return UDINT;
                 case 0x05: return ULINT;
                 case 0x08: return DINT;
+                case 0x09: return LINT;
                 case 0x0b: return WORD;
                 case 0x0c: return DWORD;
                 case 0x0e: return REAL;
@@ -127,13 +134,16 @@ public class DBValue extends RealtimeSerializable {
 	public String stdO = "";
     /** Raw XML Offsets/o offset in bits, relative to its containing layout; empty when absent. */
     public String reportedOffset = "";
+    /** Declared STRING character capacity, excluding its two-byte header; null if unavailable. */
+    public Integer stringMaxLength;
 	public DBValueType type;
 	public ArrayList<DBValue> children = new ArrayList<>();
 
     /**
      * Returns non-STRUCT/non-ARRAY descendants in depth-first order, excluding root.
      * Entries are copies with empty children and independent LID arrays; the source
-     * tree remains intact. Readability is preserved. Nulls are ignored and each
+     * tree remains intact. Temp/Return/Constant sections are excluded, and offsets
+     * are resolved relative to the requested root. Nulls are ignored and each
      * object is visited once, so shared children and cycles cannot loop forever.
      */
     public static ArrayList<DBValue> flattenChildren(DBValue root) {
@@ -142,16 +152,18 @@ public class DBValue extends RealtimeSerializable {
         java.util.Set<DBValue> visited = java.util.Collections.newSetFromMap(
                 new java.util.IdentityHashMap<DBValue, Boolean>());
         visited.add(root);
-        java.util.Deque<java.util.Iterator<DBValue>> stack = new java.util.ArrayDeque<>();
-        if (root.children != null) stack.push(root.children.iterator());
+        java.util.Deque<PackedLayout> stack = new java.util.ArrayDeque<>();
+        if (root.children != null) stack.push(new PackedLayout(root.children, 0, 0));
         while (!stack.isEmpty()) {
-            java.util.Iterator<DBValue> iterator = stack.peek();
-            if (!iterator.hasNext()) {
+            PackedLayout layout = stack.peek();
+            if (!layout.members.hasNext()) {
                 stack.pop();
                 continue;
             }
-            DBValue child = iterator.next();
-            if (child == null || !visited.add(child)) continue;
+            DBValue child = layout.members.next();
+            if (child == null || !visited.add(child) || child.isNonInstanceSection()) continue;
+            long standard = resolvedOffset(child.stdO, layout.standardBase);
+            long reported = resolvedOffset(child.reportedOffset, layout.reportedBase);
             if (child.type != DBValueType.STRUCT && child.type != DBValueType.ARRAY) {
                 DBValue flat = new DBValue();
                 flat.offset = child.offset;
@@ -163,15 +175,21 @@ public class DBValue extends RealtimeSerializable {
                 flat.rid = child.rid;
                 flat.actualValue = child.actualValue;
                 flat.memAddress = child.memAddress;
-                flat.stdO = child.stdO;
-                flat.reportedOffset = child.reportedOffset;
+                flat.stdO = standard < 0 ? "" : Long.toString(standard);
+                flat.reportedOffset = reported < 0 ? "" : Long.toString(reported);
+                flat.stringMaxLength = child.stringMaxLength;
                 flat.type = child.type;
                 flat.relationId = child.relationId;
                 flat.controllerArea = child.controllerArea;
                 flat.lastUpdateTime = child.lastUpdateTime;
                 result.add(flat);
             }
-            if (child.children != null) stack.push(child.children.iterator());
+            if (child.children != null && !child.children.isEmpty()) {
+                // Interface sections share their enclosing block's layout.
+                stack.push(new PackedLayout(child.children,
+                        child.isInterfaceSection() ? layout.standardBase : standard,
+                        child.isInterfaceSection() ? layout.reportedBase : reported));
+            }
         }
         return result;
     }
@@ -179,6 +197,46 @@ public class DBValue extends RealtimeSerializable {
 	public long relationId = 0;
 	public boolean controllerArea = false;
 	public long lastUpdateTime = 0;
+
+    private static final class PackedLayout {
+        final java.util.Iterator<DBValue> members;
+        final long standardBase;
+        final long reportedBase;
+
+        PackedLayout(java.util.List<DBValue> members, long standardBase, long reportedBase) {
+            this.members = members.iterator();
+            this.standardBase = standardBase;
+            this.reportedBase = reportedBase;
+        }
+    }
+
+    private boolean isInterfaceSection() {
+        return type == DBValueType.STRUCT && (rid == null || rid.isEmpty())
+                && (lid == null || lid.length == 0)
+                && ("Input".equals(name) || "Output".equals(name) || "InOut".equals(name)
+                    || "Static".equals(name) || "Temp".equals(name) || "Return".equals(name)
+                    || "Constant".equals(name));
+    }
+
+    private boolean isNonInstanceSection() {
+        return isInterfaceSection()
+                && ("Temp".equals(name) || "Return".equals(name) || "Constant".equals(name));
+    }
+
+    private static long resolvedOffset(String offset, long base) {
+        if (base < 0 || offset == null || offset.trim().isEmpty()) return -1;
+        long bits = Long.parseLong(offset.trim());
+        if (bits < 0) throw new IllegalArgumentException("Negative member offset: " + offset);
+        return Math.addExact(base, bits);
+    }
+
+    public int storageSizeInBytes() {
+        if (type != DBValueType.STRING) return type.getSizeInBytes();
+        if (stringMaxLength == null) return 0;
+        if (stringMaxLength < 0 || stringMaxLength > 254)
+            throw new IllegalArgumentException("Invalid STRING capacity for " + name);
+        return stringMaxLength + 2;
+    }
 
     public static String addressKey(long relationId, long[] lid) {
         StringBuilder key = new StringBuilder(String.format(java.util.Locale.ROOT, "%08X", relationId & 0xffffffffL));
@@ -191,16 +249,18 @@ public class DBValue extends RealtimeSerializable {
     }
 
     /**
-     * Assigns byte.bit offsets in declaration order, starting at 0.0.
+     * Uses declared StdO offsets when available, otherwise declaration order.
      * Each consecutive BOOL run reserves a multiple of two bytes.
+     * Temp/Return/Constant declarations do not occupy instance DB storage.
      * Struct children use absolute DB offsets and advance the parent's pointer.
      * Returns the total reserved DB size in bytes, including trailing BOOL padding.
-     * Variable-size and unknown types temporarily consume zero bytes.
+     * STRING reserves its declared capacity plus two header bytes.
+     * Other variable-size and unknown types temporarily consume zero bytes.
      * @param dbNumber 
      */
     public static int assignOffsets(java.util.List<DBValue> values, int dbNumber) {
         validateMembers(values);
-        return assignOffsets(values, dbNumber, 0);
+        return assignOffsets(values, dbNumber, 0, 0);
     }
 
     private static void validateMembers(java.util.List<DBValue> values) {
@@ -213,10 +273,27 @@ public class DBValue extends RealtimeSerializable {
         }
     }
 
-    private static int assignOffsets(java.util.List<DBValue> values, int dbNumber, int byteOffset) {
+    private static int assignOffsets(java.util.List<DBValue> values, int dbNumber, int byteOffset, int layoutBase) {
         int boolCount = 0;
         for (DBValue value : values) {
-        	int sizeInBytes = value.type.getSizeInBytes();
+            if (value.isNonInstanceSection()) continue;
+            int sizeInBytes = value.storageSizeInBytes();
+            long declared = value.isInterfaceSection() ? -1 : resolvedOffset(value.stdO, (long) layoutBase * 8);
+            if (declared >= 0) {
+                byteOffset += ((boolCount + 15) / 16) * 2;
+                boolCount = 0;
+                int start = Math.toIntExact(declared / 8);
+                if (value.type == DBValueType.BOOL) {
+                    value.offset = "DB" + dbNumber + ".DBX" + start + "." + (declared % 8);
+                    byteOffset = Math.max(byteOffset, (start / 2 + 1) * 2);
+                } else {
+                    value.offset = "DB" + dbNumber + ".DB" + getSizePrefix(sizeInBytes) + start;
+                    int end = value.type == DBValueType.STRUCT || value.type == DBValueType.ARRAY
+                            ? assignOffsets(value.children, dbNumber, start, start) : start + sizeInBytes;
+                    byteOffset = Math.max(byteOffset, end);
+                }
+                continue;
+            }
             if (value.type == DBValueType.BOOL) {
                 value.offset = "DB" + String.valueOf(dbNumber) + ".DBX" + (byteOffset + boolCount / 8) + "." + (boolCount % 8);
                 boolCount++;
@@ -225,7 +302,8 @@ public class DBValue extends RealtimeSerializable {
                 boolCount = 0;
                 value.offset = "DB" + String.valueOf(dbNumber) + ".DB" + getSizePrefix(sizeInBytes) + byteOffset;
                 if (value.type == DBValueType.STRUCT || value.type == DBValueType.ARRAY) {
-                    byteOffset = assignOffsets(value.children, dbNumber, byteOffset);
+                    byteOffset = assignOffsets(value.children, dbNumber, byteOffset,
+                            value.isInterfaceSection() ? layoutBase : byteOffset);
                 } else {
                     byteOffset += sizeInBytes;
                 }
