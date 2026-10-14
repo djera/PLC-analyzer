@@ -1415,17 +1415,22 @@ public final class S7CommPlusPacket extends RealtimeSerializable {
             
             // USint:
             case 0x06:
-            	long sintValue = 0;
-				try {
-					sintValue = in.readVlq();
-				} catch (Exception e) {
-					e.printStackTrace();
-				}
-            	return new UDIntValue(flags, sintValue, idNumber);
+             	if (isArray) {
+            		int numberOfElements = in.readU8();
+            		return new UIntArr(flags, bytesToUnsignedShorts(in.readBytes(numberOfElements)));
+            	} else return new UIntValue(flags, in.readU8(), idNumber);
+             	
             // DInt:
             case 0x08:
             	return new UIntValue(flags, in.readVlq(), idNumber);
-            	
+            
+		    // Byte:
+		    case 0x0a:
+		     	if (isArray) {
+		    		int numberOfElements = in.readU8();
+		    		return new UIntArr(flags, bytesToUnsignedShorts(in.readBytes(numberOfElements)));
+		    	} else return new UIntValue(flags, in.readU8(), idNumber);
+                 	
             // Word:
             case 0x0b:
             	return new UIntValue(flags, in.readU16(), idNumber);
