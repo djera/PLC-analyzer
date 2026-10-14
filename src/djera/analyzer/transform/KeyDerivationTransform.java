@@ -1,5 +1,7 @@
 package djera.analyzer.transform;
 
+import java.util.Arrays;
+
 import djera.analyzer.monolith.Monolith10;
 import djera.analyzer.monolith.Monolith9;
 import djera.analyzer.monolith.MonolithBufferSizes;
@@ -29,7 +31,7 @@ public final class KeyDerivationTransform {
             Monolith9.execute(result, buffer2);
             System.arraycopy(result, 0, destination, i * 8, 8);
             if (i == 2) {
-                java.util.Arrays.fill(buffer1, 0, 12, (byte) 0);
+                Arrays.fill(buffer1, 0, 12, (byte) 0);
                 Monolith10.execute(buffer2, buffer1);
             }
         }

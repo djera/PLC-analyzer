@@ -1,6 +1,14 @@
 package djera.analyzer.models;
 
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Deque;
+import java.util.IdentityHashMap;
+import java.util.Iterator;
+import java.util.List;
+import java.util.Locale;
+import java.util.Set;
 
 import djera.analyzer.models.S7CommPlusPacket.AccessSubArea;
 import djera.control.serialization.RealtimeSerializable;
@@ -149,10 +157,10 @@ public class DBValue extends RealtimeSerializable {
     public static ArrayList<DBValue> flattenChildren(DBValue root) {
         ArrayList<DBValue> result = new ArrayList<>();
         if (root == null) return result;
-        java.util.Set<DBValue> visited = java.util.Collections.newSetFromMap(
-                new java.util.IdentityHashMap<DBValue, Boolean>());
+        Set<DBValue> visited = Collections.newSetFromMap(
+                new IdentityHashMap<DBValue, Boolean>());
         visited.add(root);
-        java.util.Deque<PackedLayout> stack = new java.util.ArrayDeque<>();
+        Deque<PackedLayout> stack = new ArrayDeque<>();
         if (root.children != null) stack.push(new PackedLayout(root.children, 0, 0));
         while (!stack.isEmpty()) {
             PackedLayout layout = stack.peek();
@@ -199,11 +207,11 @@ public class DBValue extends RealtimeSerializable {
 	public long lastUpdateTime = 0;
 
     private static final class PackedLayout {
-        final java.util.Iterator<DBValue> members;
+        final Iterator<DBValue> members;
         final long standardBase;
         final long reportedBase;
 
-        PackedLayout(java.util.List<DBValue> members, long standardBase, long reportedBase) {
+        PackedLayout(List<DBValue> members, long standardBase, long reportedBase) {
             this.members = members.iterator();
             this.standardBase = standardBase;
             this.reportedBase = reportedBase;
@@ -239,10 +247,10 @@ public class DBValue extends RealtimeSerializable {
     }
 
     public static String addressKey(long relationId, long[] lid) {
-        StringBuilder key = new StringBuilder(String.format(java.util.Locale.ROOT, "%08X", relationId & 0xffffffffL));
+        StringBuilder key = new StringBuilder(String.format(Locale.ROOT, "%08X", relationId & 0xffffffffL));
         if (lid != null) {
             for (long id : lid) {
-                key.append('-').append(String.format(java.util.Locale.ROOT, "%04X", id & 0xffffL));
+                key.append('-').append(String.format(Locale.ROOT, "%04X", id & 0xffffL));
             }
         }
         return key.toString();
@@ -258,12 +266,12 @@ public class DBValue extends RealtimeSerializable {
      * Other variable-size and unknown types temporarily consume zero bytes.
      * @param dbNumber 
      */
-    public static int assignOffsets(java.util.List<DBValue> values, int dbNumber) {
+    public static int assignOffsets(List<DBValue> values, int dbNumber) {
         validateMembers(values);
         return assignOffsets(values, dbNumber, 0, 0);
     }
 
-    private static void validateMembers(java.util.List<DBValue> values) {
+    private static void validateMembers(List<DBValue> values) {
         // Validate before changing any offsets.
         for (DBValue value : values) {
             if (value == null || value.type == null) {
@@ -273,7 +281,7 @@ public class DBValue extends RealtimeSerializable {
         }
     }
 
-    private static int assignOffsets(java.util.List<DBValue> values, int dbNumber, int byteOffset, int layoutBase) {
+    private static int assignOffsets(List<DBValue> values, int dbNumber, int byteOffset, int layoutBase) {
         int boolCount = 0;
         for (DBValue value : values) {
             if (value.isNonInstanceSection()) continue;

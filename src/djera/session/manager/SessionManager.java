@@ -5,12 +5,17 @@ import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
+import java.util.Collections;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
+import java.util.UUID;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -42,15 +47,15 @@ public class SessionManager extends RealtimeSerializable implements Serializable
 	public transient Line line;
 	public long tick = 0;
 	/** Identifies this manager instance, including before any PLC sessions exist. */
-	public final String instanceUUID = java.util.UUID.randomUUID().toString();
+	public final String instanceUUID = UUID.randomUUID().toString();
 
 	/** XOR the UUID digest and session hashes, then fold into a signed 32-bit integer. */
 	public synchronized int getCurrentSchema() {
 		return calculateCurrentSchema(snapshotSchemaHashes().values());
 	}
 
-	private java.util.Map<String, String> snapshotSchemaHashes() {
-		Map<String, String> hashes = new java.util.TreeMap<>();
+	private Map<String, String> snapshotSchemaHashes() {
+		Map<String, String> hashes = new TreeMap<>();
 		for (Map.Entry<String, Session> entry : sessions.entrySet()) {
 			hashes.put(entry.getKey(), entry.getValue().schemaHash);
 		}
@@ -58,12 +63,12 @@ public class SessionManager extends RealtimeSerializable implements Serializable
 	}
 
 	/** Capture the same hash values for both the aggregate and per-session state. */
-	public synchronized java.util.Map<String, Object> getCurrentState() {
+	public synchronized Map<String, Object> getCurrentState() {
 		Map<String, String> hashes = snapshotSchemaHashes();
 		Map<String, Object> state = new LinkedHashMap<>();
 		state.put("sessionManagerhash", calculateCurrentSchema(hashes.values()));
-    Map<String, Object> sessionStates = new java.util.TreeMap<>();
-    Map<String, Object> observing = new java.util.TreeMap<>();
+    Map<String, Object> sessionStates = new TreeMap<>();
+    Map<String, Object> observing = new TreeMap<>();
     for (Map.Entry<String, Session> entry : sessions.entrySet()) {
         Session session = entry.getValue();
         Map<String, Object> sessionState = new LinkedHashMap<>();
@@ -186,15 +191,15 @@ public class SessionManager extends RealtimeSerializable implements Serializable
         if (line != null && line.recordingWriter != null) line.recordingWriter.track(session.ip, session.recordingSession);
     }
 
-    public java.util.List<java.util.Map<String, Object>> getSignalList(java.util.UUID recordingId) throws java.sql.SQLException {
+    public List<Map<String, Object>> getSignalList(UUID recordingId) throws java.sql.SQLException {
         if (line == null || line.recordingWriter == null)
             throw new java.sql.SQLException("Recording storage is not configured");
         return line.recordingWriter.getSignalList(recordingId);
     }
 
-    public java.util.List<java.util.Map<String, Object>> getRecordedSessions(String ip) {
+    public List<Map<String, Object>> getRecordedSessions(String ip) {
         return line == null || line.recordingWriter == null
-            ? java.util.Collections.emptyList() : line.recordingWriter.getRecordedSessions(ip);
+            ? Collections.emptyList() : line.recordingWriter.getRecordedSessions(ip);
     }
 
 	public synchronized void closeAll() {
@@ -292,7 +297,7 @@ public class SessionManager extends RealtimeSerializable implements Serializable
 				}
 			}
 			// StdO is ByteNumber * 8 + BitNumber; unknown offsets sort last.
-			ret.sort(java.util.Comparator.comparingLong(value ->
+			ret.sort(Comparator.comparingLong(value ->
 					value.stdO.isEmpty() ? Long.MAX_VALUE : Long.parseLong(value.stdO)));
 			return ret;
 		}
@@ -362,7 +367,7 @@ public class SessionManager extends RealtimeSerializable implements Serializable
         }
     }
 
-    private static void applyReportedOffsets(java.util.List<DBValue> values, JsonNode layout) {
+    private static void applyReportedOffsets(List<DBValue> values, JsonNode layout) {
         JsonNode offsets = layout.path("Offsets").path("o");
         for (int i = 0; i < values.size(); i++) {
             JsonNode offset = offsets.isArray() ? offsets.path(i)

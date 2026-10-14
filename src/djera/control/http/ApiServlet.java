@@ -2,6 +2,7 @@ package djera.control.http;
 
 import java.io.IOException;
 import java.util.Collections;
+import java.util.UUID;
 import java.util.function.Supplier;
 import javax.servlet.http.HttpServlet;
 import javax.servlet.http.HttpServletRequest;
@@ -36,9 +37,9 @@ public final class ApiServlet extends HttpServlet {
         }
         if ("/getSignalList".equals(request.getPathInfo())) {
             String id = request.getParameter("recordingId");
-            java.util.UUID recordingId;
+            UUID recordingId;
             try {
-                recordingId = java.util.UUID.fromString(id == null ? "" : id.trim());
+                recordingId = UUID.fromString(id == null ? "" : id.trim());
                 if (!recordingId.toString().equalsIgnoreCase(id.trim())) throw new IllegalArgumentException();
             } catch (IllegalArgumentException e) {
                 error(response, HttpServletResponse.SC_BAD_REQUEST, "recordingId must be a UUID");

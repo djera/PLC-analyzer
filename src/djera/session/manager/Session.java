@@ -5,9 +5,12 @@ import java.io.ObjectInputStream;
 import java.io.Serializable;
 import java.math.BigInteger;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Date;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 
@@ -217,7 +220,7 @@ public class Session extends RealtimeSerializable implements Serializable, djera
 
 	@Override
 	public Object createWebStatusSnapshot() {
-		java.util.Map<String, Object> captured = new java.util.LinkedHashMap<>();
+		Map<String, Object> captured = new LinkedHashMap<>();
 		// Capture metadata and published list references only; copy trees outside the lock.
 		synchronized (this) {
 			captured.put("name", name);
@@ -305,7 +308,7 @@ public class Session extends RealtimeSerializable implements Serializable, djera
     public enum DBType { STANDARD, OPTIMIZED }
 
     /** Existing callers retain standard decoding until they explicitly select a layout. */
-    public static ArrayList<String> decodePackedValues(Cursor in, java.util.List<DBValue> flat) {
+    public static ArrayList<String> decodePackedValues(Cursor in, List<DBValue> flat) {
         return decodePackedValues(in, flat, DBType.STANDARD);
     }
 
@@ -410,7 +413,7 @@ public class Session extends RealtimeSerializable implements Serializable, djera
         return true;
     }
 
-    private static ArrayList<String> decodeOffsetValues(Cursor in, java.util.List<DBValue> flat, boolean optimized) {
+    private static ArrayList<String> decodeOffsetValues(Cursor in, List<DBValue> flat, boolean optimized) {
         ArrayList<String> values = new ArrayList<>();
         int consumed = 0;
         for (DBValue field : flat) {
@@ -447,7 +450,7 @@ public class Session extends RealtimeSerializable implements Serializable, djera
                     int index = optimized && field.type != DBValue.DBValueType.STRING ? size - 1 - i : i;
                     fieldBytes[index] = (byte) in.peekU8N(offset + i);
                 }
-                values.add(decodeSequentialValues(new Cursor(fieldBytes), java.util.Collections.singletonList(field)).get(0));
+                values.add(decodeSequentialValues(new Cursor(fieldBytes), Collections.singletonList(field)).get(0));
             }
             consumed = Math.max(consumed, offset + size);
         }

@@ -13,6 +13,7 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -92,7 +93,7 @@ public final class PathExcludingJson {
     }
 
     private void write(Object value, List<Node> nodes, JsonWriter writer) throws IOException, IllegalAccessException {
-        if (value instanceof java.util.UUID) {
+        if (value instanceof UUID) {
             writer.value(value.toString());
             return;
         }

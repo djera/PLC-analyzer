@@ -14,6 +14,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.LinkedList;
+import java.util.Objects;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import djera.analyzer.Telegram.Type;
@@ -109,7 +110,7 @@ public class PLCS7PlusConn implements Runnable {
 	public SetMultiVariablesData currentVarSetObject;
 	
 	public PLCS7PlusConn(Session owner, String name, String ip, short refreshTime) {
-		this.owner = java.util.Objects.requireNonNull(owner, "owner");
+		this.owner = Objects.requireNonNull(owner, "owner");
 		this.PLCName = name;
 		this.PLCIp = ip;
 		this.readDelay = refreshTime;

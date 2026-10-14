@@ -3,7 +3,13 @@ package djera.session.manager;
 import java.io.IOException;
 import java.io.ObjectInputStream;
 import java.io.Serializable;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.Iterator;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 import com.fasterxml.jackson.annotation.JsonIgnore;
@@ -15,14 +21,14 @@ import djera.analyzer.models.S7CommPlusPacket.ItemAddress;
 public final class RecordingSession implements Serializable {
     private static final long serialVersionUID = 1L;
     private static final int MAX_BUFFERED_SAMPLES = 100_000;
-    private transient java.util.ArrayDeque<Sample> sampleBuffer = new java.util.ArrayDeque<>();
+    private transient ArrayDeque<Sample> sampleBuffer = new ArrayDeque<>();
 
     private transient UUID producerId = UUID.randomUUID();
     private transient long sampleSequence;
-    private transient java.util.Map<String, String> signalDefinitions = new java.util.HashMap<>();
-    private transient java.util.ArrayDeque<Boundary> boundaries = new java.util.ArrayDeque<>();
+    private transient Map<String, String> signalDefinitions = new HashMap<>();
+    private transient ArrayDeque<Boundary> boundaries = new ArrayDeque<>();
     private transient Runnable batchReady;
-    private transient java.util.Map<String, SignalDefinition> pendingSignals = new java.util.LinkedHashMap<>();
+    private transient Map<String, SignalDefinition> pendingSignals = new LinkedHashMap<>();
 
     public static final class SignalDefinition {
         public final UUID recordingId;
@@ -56,13 +62,13 @@ public final class RecordingSession implements Serializable {
         return new ArrayList<>(pendingSignals.values());
     }
 
-    public synchronized void acknowledgeSignalDefinitions(java.util.List<SignalDefinition> batch) {
+    public synchronized void acknowledgeSignalDefinitions(List<SignalDefinition> batch) {
         for (SignalDefinition signal : batch)
             pendingSignals.remove(signal.recordingId + "-" + signal.memAddress, signal);
     }
 
     private static String definitionJson(DBValue signal) {
-        java.util.Map<String, Object> metadata = new java.util.LinkedHashMap<>();
+        Map<String, Object> metadata = new LinkedHashMap<>();
         metadata.put("name", signal.name);
         metadata.put("type", signal.type);
         metadata.put("memAddress", signal.memAddress);
@@ -96,8 +102,8 @@ public final class RecordingSession implements Serializable {
 
     public synchronized ArrayList<Boundary> peekBoundaries() { return new ArrayList<>(boundaries); }
 
-    public synchronized void acknowledgeBoundaries(java.util.List<Boundary> batch) {
-        java.util.Iterator<Boundary> pending = boundaries.iterator();
+    public synchronized void acknowledgeBoundaries(List<Boundary> batch) {
+        Iterator<Boundary> pending = boundaries.iterator();
         for (Boundary item : batch) {
             if (!pending.hasNext() || pending.next() != item) throw new IllegalArgumentException("Boundary batch mismatch");
         }
@@ -161,8 +167,8 @@ public final class RecordingSession implements Serializable {
         return batch;
     }
 
-    public synchronized void acknowledgeBufferedSamples(java.util.List<Sample> batch) {
-        java.util.Iterator<Sample> pending = sampleBuffer.iterator();
+    public synchronized void acknowledgeBufferedSamples(List<Sample> batch) {
+        Iterator<Sample> pending = sampleBuffer.iterator();
         for (Sample sample : batch) {
             if (!pending.hasNext() || pending.next() != sample)
                 throw new IllegalArgumentException("Batch does not match the pending buffer head");
@@ -228,10 +234,10 @@ public final class RecordingSession implements Serializable {
 
     private void readObject(ObjectInputStream input) throws IOException, ClassNotFoundException {
         input.defaultReadObject();
-        sampleBuffer = new java.util.ArrayDeque<>();
-        boundaries = new java.util.ArrayDeque<>();
-        pendingSignals = new java.util.LinkedHashMap<>();
-        signalDefinitions = new java.util.HashMap<>();
+        sampleBuffer = new ArrayDeque<>();
+        boundaries = new ArrayDeque<>();
+        pendingSignals = new LinkedHashMap<>();
+        signalDefinitions = new HashMap<>();
         producerId = UUID.randomUUID();
         sampleSequence = 0;
         rebuildReadAddresses();

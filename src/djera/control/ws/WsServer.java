@@ -4,14 +4,17 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.Base64;
-import java.util.zip.GZIPOutputStream;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
 import java.util.function.BiConsumer;
 import java.util.function.IntSupplier;
+import java.util.zip.GZIPOutputStream;
 
 import com.google.gson.Gson;
 import com.google.gson.JsonElement;
@@ -38,8 +41,8 @@ import org.eclipse.jetty.websocket.jsr356.server.deploy.WebSocketServerContainer
 public final class WsServer implements Runnable, AutoCloseable {
     private final Server server;
     private volatile SessionManager sessionManager;
-    private final java.util.concurrent.ScheduledExecutorService stateBroadcaster =
-            java.util.concurrent.Executors.newSingleThreadScheduledExecutor(task -> {
+    private final ScheduledExecutorService stateBroadcaster =
+            Executors.newSingleThreadScheduledExecutor(task -> {
                 Thread thread = new Thread(task, "WebSocket current-state broadcaster");
                 thread.setDaemon(true);
                 return thread;
@@ -106,12 +109,12 @@ public final class WsServer implements Runnable, AutoCloseable {
 
     /** Called on Jetty threads. Configure before starting the server. */
     public void setMessageHandler(BiConsumer<Session, String> handler) {
-        messageHandler = java.util.Objects.requireNonNull(handler, "handler");
+        messageHandler = Objects.requireNonNull(handler, "handler");
     }
 
     public void registerHandler(String identifier, BiConsumer<Session, IncomingMessage> handler) {
         if (identifier == null || identifier.trim().isEmpty()) throw new IllegalArgumentException("identifier is required");
-        handlers.put(identifier, java.util.Objects.requireNonNull(handler, "handler"));
+        handlers.put(identifier, Objects.requireNonNull(handler, "handler"));
     }
 
     public void setSchemaSupplier(IntSupplier schemaSupplier) {
@@ -135,7 +138,7 @@ public final class WsServer implements Runnable, AutoCloseable {
 
     /** Register the existing PLC commands against this Line's session manager. */
     public void setSessionManager(SessionManager manager) {
-        java.util.Objects.requireNonNull(manager, "manager");
+        Objects.requireNonNull(manager, "manager");
         this.sessionManager = manager;
         setSchemaSupplier(manager::getCurrentSchema);
         registerHandler("record-session", (session, message) -> {
@@ -293,7 +296,7 @@ public final class WsServer implements Runnable, AutoCloseable {
                 Map<String, Object> payload = new LinkedHashMap<>();
                 payload.put("ip", ip);
                 payload.put("actualValues", values);
-                java.util.Map<String, Object> message = new LinkedHashMap<>();
+                Map<String, Object> message = new LinkedHashMap<>();
                 message.put("identifier", "actual-values");
                 message.put("data", payload);
                 broadcast(gson.toJson(message));
@@ -307,9 +310,9 @@ public final class WsServer implements Runnable, AutoCloseable {
     public void run() {
         try {
             server.start();
-            stateBroadcaster.scheduleAtFixedRate(this::broadcastCurrentState, 1, 1, java.util.concurrent.TimeUnit.SECONDS);
-            stateBroadcaster.scheduleAtFixedRate(this::broadcastPing, 60, 60, java.util.concurrent.TimeUnit.SECONDS);
-            stateBroadcaster.scheduleAtFixedRate(this::broadcastActualValues, 10, 10, java.util.concurrent.TimeUnit.MILLISECONDS);
+            stateBroadcaster.scheduleAtFixedRate(this::broadcastCurrentState, 1, 1, TimeUnit.SECONDS);
+            stateBroadcaster.scheduleAtFixedRate(this::broadcastPing, 60, 60, TimeUnit.SECONDS);
+            stateBroadcaster.scheduleAtFixedRate(this::broadcastActualValues, 10, 10, TimeUnit.MILLISECONDS);
             System.out.println("WebSocket server listening at " + server.getURI() + "ws");
             server.join();
         } catch (InterruptedException e) {

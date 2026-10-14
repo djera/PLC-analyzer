@@ -1,5 +1,7 @@
 package djera.analyzer.transform;
 
+import java.util.Arrays;
+
 public final class LutGenerator {
     public static final int SOURCE_SIZE = 0x10;
     public static final int DESTINATION_SIZE = 0x1000;
@@ -8,7 +10,7 @@ public final class LutGenerator {
     public static void execute(byte[] destination, byte[] source) {
         TransformSupport.require(destination, DESTINATION_SIZE, "destination");
         TransformSupport.require(source, SOURCE_SIZE, "source");
-        java.util.Arrays.fill(destination, 0, 16, (byte) 0);
+        Arrays.fill(destination, 0, 16, (byte) 0);
         System.arraycopy(source, 0, destination, 16, 16);
         for (int i = 1; i < 128; i *= 2) {
             long low = TransformSupport.getLong(destination, i * 16);

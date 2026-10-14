@@ -1,5 +1,7 @@
 package djera.analyzer.transform;
 
+import java.util.Arrays;
+
 import djera.analyzer.monolith.Monolith10;
 import djera.analyzer.monolith.Monolith9;
 import djera.analyzer.monolith.MonolithBufferSizes;
@@ -28,7 +30,7 @@ public final class Transform13 {
             Monolith9.execute(monolith9Result, monolith10Result);
             System.arraycopy(monolith9Result, 0, destination, 0x18 * (i - 6), i < 8 ? 0x18 : 0x0c);
             if (i == 7) {
-                java.util.Arrays.fill(monolith10Source, 0, MASK.length, (byte) 0);
+                Arrays.fill(monolith10Source, 0, MASK.length, (byte) 0);
                 Monolith10.execute(monolith10Result, monolith10Source);
             }
         }
