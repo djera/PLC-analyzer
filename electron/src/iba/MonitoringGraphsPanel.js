@@ -315,7 +315,7 @@ function SubgroupChart({ graphs, liveTime, limitHistory, timeDomain, onRemove, m
   );
 }
 
-function MonitoringGraphsPanel({ groups, graphs, onRemove, onRefresh, limitHistory, onLimitHistoryChange, windowMs, onWindowChange, recorded = false }) {
+function MonitoringGraphsPanel({ groups, graphs, onRemove, onRefresh, limitHistory, onLimitHistoryChange, windowMs, onWindowChange, recorded = false, recordedTimeDomain, onRecordedRangeChange }) {
   const [markers, setMarkers] = useState([
     { enabled: false, position: 0.33 },
     { enabled: false, position: 0.67 }
@@ -398,7 +398,8 @@ function MonitoringGraphsPanel({ groups, graphs, onRemove, onRefresh, limitHisto
     return Number.isFinite(min) ? [min, max === min ? min + 1 : max] : [0, 1];
   }, [displayGraphs]);
 
-  const timeDomain = zoomDomain ?? fullTimeDomain;
+  const timeDomain = recordedTimeDomain ?? zoomDomain ?? fullTimeDomain;
+  const zoom = (domain) => { setZoomDomain(domain); if (recorded) onRecordedRangeChange?.(domain); };
 
   return (
     <Paper variant="outlined" sx={{ height: '100%', minHeight: 0, minWidth: 0, position: 'relative', bgcolor: '#1a222e', overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
@@ -469,7 +470,7 @@ function MonitoringGraphsPanel({ groups, graphs, onRemove, onRefresh, limitHisto
           )}
           {paused && zoomDomain && (
             <MuiTooltip title="Reset zoom">
-              <IconButton aria-label="Reset graph zoom" onClick={() => setZoomDomain(null)} size="small">
+              <IconButton aria-label="Reset graph zoom" onClick={() => zoom(null)} size="small">
                 <SvgIcon viewBox="0 0 24 24">
                   <circle cx="10" cy="10" r="7" fill="none" stroke="currentColor" strokeWidth="1.8" />
                   <path d="M15 15l6 6M7.5 7.5l5 5M12.5 7.5l-5 5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
@@ -507,7 +508,7 @@ function MonitoringGraphsPanel({ groups, graphs, onRemove, onRefresh, limitHisto
               <SubgroupChart
                 graphs={zoomDomain && !recorded ? section.graphs.map((graph) => ({ ...graph, yDomain: zoomGraphDomain(graph, zoomDomain) })) : section.graphs}
                 paused={paused}
-                onZoom={setZoomDomain}
+                onZoom={zoom}
                 liveTime={displayTime}
                 limitHistory={displayLimitHistory}
                 windowMs={displayWindowMs}
@@ -530,6 +531,8 @@ function MonitoringGraphsPanel({ groups, graphs, onRemove, onRefresh, limitHisto
 
 MonitoringGraphsPanel.propTypes = {
   recorded: PropTypes.bool,
+  recordedTimeDomain: PropTypes.arrayOf(PropTypes.number),
+  onRecordedRangeChange: PropTypes.func,
   groups: PropTypes.array.isRequired,
   graphs: PropTypes.arrayOf(
     PropTypes.shape({

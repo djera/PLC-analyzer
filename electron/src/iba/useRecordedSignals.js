@@ -7,11 +7,13 @@ export default function useRecordedSignals(recordingId, wsEndpoint) {
   useEffect(() => {
     if (!recordingId) return undefined;
     let cancelled = false;
+    const controller = new AbortController();
     setResult({ recordingId: null, signals: [], error: '' });
     const url = getIbaApiUrl('getSignalList', wsEndpoint);
     url.searchParams.set('recordingId', recordingId);
+    url.searchParams.set('metadataOnly', 'true');
     axios
-      .get(url.toString(), { withCredentials: false })
+      .get(url.toString(), { withCredentials: false, signal: controller.signal })
       .then(({ data }) => {
         if (!Array.isArray(data)) throw new Error('Invalid signal list');
         if (!cancelled) setResult({ recordingId, signals: data, error: '' });
@@ -21,6 +23,7 @@ export default function useRecordedSignals(recordingId, wsEndpoint) {
       });
     return () => {
       cancelled = true;
+      controller.abort();
     };
   }, [recordingId, wsEndpoint]);
   return {

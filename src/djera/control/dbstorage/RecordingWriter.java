@@ -23,7 +23,8 @@ public final class RecordingWriter implements AutoCloseable {
         thread.setDaemon(true);
         return thread;
     });
-    private boolean initialized;
+    private volatile boolean initialized;
+    private final RecordingRollups rollups;
     private volatile Map<String, List<Map<String, Object>>> recordedSessions = Collections.emptyMap();
 
     public List<Map<String, Object>> getRecordedSessions(String ip) {
@@ -73,6 +74,61 @@ public final class RecordingWriter implements AutoCloseable {
         return result;
     }
 
+    public List<Map<String, Object>> getSignalMetadata(UUID recordingId) throws SQLException {
+        List<Map<String, Object>> signals = new ArrayList<>();
+        try (Connection connection = database.openConnection();
+             PreparedStatement query = connection.prepareStatement("SELECT recording_uuid, mem_address, definition::text, min_value, max_value FROM recording_signals WHERE recording_uuid=? ORDER BY mem_address")) {
+            query.setObject(1, recordingId);
+            try (ResultSet rows = query.executeQuery()) { while (rows.next()) signals.add(readSignal(rows)); }
+        }
+        return signals;
+    }
+
+    public Map<String, Object> getSignalData(UUID recordingId, String address, long from, long to, int maxPoints) throws SQLException {
+        return new RecordedSignalReader(database).read(recordingId, address, from, to, maxPoints);
+    }
+
+
+    /** Creates a 1 Hz square wave sampled at 100 Hz, then queues durable background summaries. */
+    public UUID createBooleanTestRecording() throws SQLException {
+        UUID recordingId = UUID.randomUUID();
+        UUID producerId = UUID.randomUUID();
+        String address = "test-" + UUID.randomUUID();
+        long count = 1_000_000L;
+        long endNs = System.currentTimeMillis() * 1_000_000L;
+        long startNs = endNs - count * 10_000_000L;
+        try (Connection connection = database.openConnection()) {
+            if (!initialized) throw new SQLException("Recording storage is still initializing");
+            connection.setNetworkTimeout(Runnable::run, 120_000);
+            connection.setAutoCommit(false);
+            try {
+                try (PreparedStatement sql = connection.prepareStatement("INSERT INTO recordings(recording_uuid,session_ip,started_at_ns,stopped_at_ns,recording,sample_count) VALUES(?,'test-100hz',?,?,false,?)")) {
+                    sql.setObject(1, recordingId); sql.setLong(2, startNs); sql.setLong(3, endNs); sql.setLong(4, count);
+                    sql.executeUpdate();
+                }
+                long signalId;
+                try (PreparedStatement sql = connection.prepareStatement("INSERT INTO recording_signals(recording_uuid,mem_address,definition,min_value,max_value) VALUES(?,?,CAST(? AS jsonb),0,1) RETURNING signal_id")) {
+                    sql.setObject(1, recordingId); sql.setString(2, address);
+                    sql.setString(3, "{\"name\":\"Test: 1 Hz BOOL at 100 Hz (1,000,000 samples)\",\"type\":\"BOOL\",\"synthetic\":true}");
+                    try (ResultSet row = sql.executeQuery()) { row.next(); signalId = row.getLong(1); }
+                }
+                try (PreparedStatement sql = connection.prepareStatement("INSERT INTO samples(recording_uuid,signal_id,timestamp_ns,producer_uuid,sample_seq,integer_value) SELECT ?,?,? + n * 10000000::bigint,?,n+1,(n/50)%2 FROM generate_series(0,999999) AS series(n)")) {
+                    sql.setObject(1, recordingId); sql.setLong(2, signalId); sql.setLong(3, startNs); sql.setObject(4, producerId);
+                    sql.executeUpdate();
+                }
+                try (PreparedStatement sql = connection.prepareStatement("INSERT INTO recording_rollup_progress(signal_id) VALUES(?)")) {
+                    sql.setLong(1, signalId); sql.executeUpdate();
+                }
+                connection.commit();
+            } catch (SQLException | RuntimeException e) {
+                try { connection.rollback(); } catch (SQLException rollback) { e.addSuppressed(rollback); }
+                throw e;
+            }
+            refreshHistory(connection);
+        }
+        return recordingId;
+    }
+
     private Map<String, Object> readSignal(ResultSet rows) throws SQLException {
         Map<String, Object> signal = new LinkedHashMap<>();
         signal.put("identifier", rows.getString(1) + "-" + rows.getString(2));
@@ -115,11 +171,13 @@ public final class RecordingWriter implements AutoCloseable {
     public RecordingWriter(PostgresDatabase database, SessionManager manager) {
         this.database = database;
         this.manager = manager;
+        this.rollups = new RecordingRollups(database, () -> initialized);
     }
 
     public void start() {
         for (Session session : manager.snapshotSessions()) track(session.ip, session.recordingSession);
         worker.scheduleWithFixedDelay(this::flush, 1, 1, TimeUnit.SECONDS);
+        rollups.start();
     }
 
     public void track(String ip, RecordingSession recording) {
@@ -144,6 +202,7 @@ public final class RecordingWriter implements AutoCloseable {
                 + "ALTER TABLE samples DROP COLUMN bool_value; END IF; END; $$;");
             sql.executeUpdate("CREATE INDEX IF NOT EXISTS samples_recording_signal_time ON samples(recording_uuid, signal_id, timestamp_ns)");
         }
+        RecordingRollups.initialize(connection);
         initialized = true;
     }
 
@@ -235,7 +294,7 @@ public final class RecordingWriter implements AutoCloseable {
                     }
                 }
             }
-            try (PreparedStatement insert = connection.prepareStatement("WITH inserted AS (INSERT INTO samples (recording_uuid, signal_id, timestamp_ns, producer_uuid, sample_seq, integer_value, real_value, text_value) VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING RETURNING recording_uuid) UPDATE recordings SET sample_count=sample_count+1 WHERE recording_uuid IN (SELECT recording_uuid FROM inserted)")) {
+            try (PreparedStatement insert = connection.prepareStatement("WITH inserted AS (INSERT INTO samples (recording_uuid, signal_id, timestamp_ns, producer_uuid, sample_seq, integer_value, real_value, text_value) VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING RETURNING recording_uuid,signal_id,timestamp_ns), counted AS (UPDATE recordings SET sample_count=sample_count+1 WHERE recording_uuid IN (SELECT recording_uuid FROM inserted) RETURNING recording_uuid) INSERT INTO recording_rollup_dirty(signal_id,bucket_ns) SELECT signal_id,(timestamp_ns/60000000000)*60000000000 FROM inserted ON CONFLICT(signal_id,bucket_ns) DO UPDATE SET revision=recording_rollup_dirty.revision+1")) {
                 for (Sample sample : samples) {
                     insert.setObject(1, sample.recordingId);
                     insert.setLong(2, signalIds.get(sample.recordingId + ":" + sample.memAddress));
@@ -326,6 +385,7 @@ public final class RecordingWriter implements AutoCloseable {
     }
 
     @Override public void close() {
+        rollups.close();
         worker.shutdown();
         try {
             if (!worker.awaitTermination(15, TimeUnit.SECONDS)) {

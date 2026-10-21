@@ -1,6 +1,8 @@
 package djera.control;
 
 import java.util.ConcurrentModificationException;
+import java.util.UUID;
+import java.sql.SQLException;
 
 import djera.control.dbstorage.PostgresDatabase;
 import djera.control.dbstorage.RecordingWriter;
@@ -51,6 +53,11 @@ public class Line implements Runnable {
         sessionStore.start();
         recordingWriter = new RecordingWriter(database, sessionManager);
         recordingWriter.start();
+    }
+
+    public UUID createBooleanTestRecording() throws SQLException {
+        if (recordingWriter == null) throw new SQLException("Recording storage is not configured");
+        return recordingWriter.createBooleanTestRecording();
     }
 
     public void closeSessionPersistence() {

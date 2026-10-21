@@ -433,7 +433,7 @@ function IBA(props) {
                     </Box>
                   ))}
                 <LiveMonitoringGraphs groups={groups} readingStore={readingStore} visible={activeView === 'graph'} />
-                {activeView === 'records' && <RecordedMonitoringGraphs key={selectedRecordingSession?.recordingId} session={selectedRecordingSession} {...recordedSignals} />}
+                {activeView === 'records' && <RecordedMonitoringGraphs key={selectedRecordingSession?.recordingId} session={selectedRecordingSession} wsEndpoint={wsEndpoint} {...recordedSignals} />}
               </Box>
             </Paper>
           </Box>

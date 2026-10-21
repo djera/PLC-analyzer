@@ -1,6 +1,7 @@
 package djera.session.manager;
 
 import java.io.Serializable;
+import java.sql.SQLException;
 import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -174,7 +175,7 @@ public class SessionManager extends RealtimeSerializable implements Serializable
         }
         try {
             line.sessionStore.deleteSession(ip);
-        } catch (java.sql.SQLException e) {
+        } catch (SQLException e) {
             throw new IllegalStateException("Cannot delete stored session " + ip + ": " + e.getMessage(), e);
         }
     }
@@ -192,10 +193,20 @@ public class SessionManager extends RealtimeSerializable implements Serializable
         if (line != null && line.recordingWriter != null) line.recordingWriter.track(session.ip, session.recordingSession);
     }
 
-    public List<Map<String, Object>> getSignalList(UUID recordingId) throws java.sql.SQLException {
+    public List<Map<String, Object>> getSignalList(UUID recordingId) throws SQLException {
         if (line == null || line.recordingWriter == null)
-            throw new java.sql.SQLException("Recording storage is not configured");
+            throw new SQLException("Recording storage is not configured");
         return line.recordingWriter.getSignalList(recordingId);
+    }
+
+    public List<Map<String, Object>> getSignalMetadata(UUID recordingId) throws SQLException {
+        if (line == null || line.recordingWriter == null) throw new SQLException("Recording storage is not configured");
+        return line.recordingWriter.getSignalMetadata(recordingId);
+    }
+
+    public Map<String, Object> getSignalData(UUID recordingId, String address, long from, long to, int maxPoints) throws SQLException {
+        if (line == null || line.recordingWriter == null) throw new SQLException("Recording storage is not configured");
+        return line.recordingWriter.getSignalData(recordingId, address, from, to, maxPoints);
     }
 
     public List<Map<String, Object>> getRecordedSessions(String ip) {
