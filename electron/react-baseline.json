@@ -1,6 +1,6 @@
 {
   "source": "C:\\Users\\Ledinek\\Documents\\Projects\\universal\\frontend\\src\\app\\containers\\IBA",
-  "captured": "2026-09-22T13:33:54.568Z",
+  "captured": "2026-10-20T11:03:19.068Z",
   "files": [
     {
       "path": "assets/comparison-different.svg",
@@ -36,7 +36,7 @@
     },
     {
       "path": "index.js",
-      "sha256": "07c760964a775f65998775d17d75cc26b8de7448986a309ea958392ae1b1a597"
+      "sha256": "d27e9f0eb1972c30171b098898552f4cbca7832ca5f3f5a075aa661600faea5e"
     },
     {
       "path": "Ipv4Input.js",

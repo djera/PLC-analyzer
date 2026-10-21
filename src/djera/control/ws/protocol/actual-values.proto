@@ -1,0 +1,25 @@
+syntax = "proto3";
+
+package iba.protocol;
+option java_package = "djera.control.ws.protocol";
+option java_outer_classname = "ActualValuesProtocol";
+
+// v1 carries absolute timestamps; v2 carries a shared timestamp and signed offsets.
+message ActualValues {
+  string ip = 1;
+  map<string, ActualValue> actual_values = 2;
+  optional uint64 base_timestamp_ms = 3;
+}
+
+message ActualValue {
+  uint64 last_update_time = 1;
+  sint64 update_offset_ms = 8;
+  oneof reading {
+    bool bool_value = 2;
+    sint64 signed_value = 3;
+    uint64 unsigned_value = 4;
+    float real_value = 5;
+    double lreal_value = 6;
+    string string_value = 7;
+  }
+}

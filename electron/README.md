@@ -4,8 +4,8 @@ The existing IBA React view in a standalone Windows x64 application. The enclosi
 
 ## Run
 
-- Installer: release/PLC-analyzer-1.0.5-x64.exe
-- Portable distribution: release/PLC-analyzer-1.0.5-x64.zip
+- Installer: release/PLC-analyzer-1.0.6-x64.exe
+- Portable distribution: release/PLC-analyzer-1.0.6-x64.zip
 - Unpacked application: release/win-unpacked/PLC analyzer.exe
 
 The installer and ZIP include Electron, the Java runtime, and the Java core. Users do not need Node, Java, a browser server, or development tools. Extract the entire ZIP before running; do not distribute its executable by itself.
@@ -45,6 +45,21 @@ prepare-core.ps1 builds a temporary copy of the core and bundles a Java runtime.
 
 Packaging generates an NSIS installer, a portable ZIP, and win-unpacked/. Run the UI test against the packaged executable by setting IBA_TEST_EXE to its absolute path before running npm run test:ui. UI tests use a local simulated PLC and isolated temporary profiles; no real device writes occur.
 
+## Java core obfuscation
+
+`scripts/prepare-core.ps1` now obfuscates the Java core with ProGuard 7.10.0 before copying it to `resources/core/iba-core.jar`. ProGuard is a build-only download, pinned by its official release SHA-256. A full JDK is required. Regular Maven builds remain unobfuscated for development.
+
+The rules in `build/proguard-core.pro` rename application implementation classes/methods. Shrinking and optimization are disabled. Persisted class names, fields, enum constants, reflective JSON properties, callback methods and serialization signatures are preserved, including conservative rules for models without explicit serialVersionUID. Third-party class bytes, service descriptors, resources, and multi-release dependency entries are copied unchanged. Package names remain stable for package-relative resource loading.
+
+To obfuscate an existing unobfuscated core without recompiling it, from `electron`:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/obfuscate-core.ps1 -InputJar resources/core/iba-core.jar -OutputJar resources/core/iba-core.jar -JavaHome $env:JAVA_HOME
+```
+
+Already-obfuscated input is rejected. Each run keeps `mapping.txt`, diagnostics, and `artifact-sha256.txt` under its own `tools/obfuscation-*/` directory. Archive that directory privately alongside the release: mappings are needed to decode stack traces and must not be shipped. The installer only includes the resulting core JAR and configuration, not these build files. Obfuscation raises the effort of reverse engineering; it does not encrypt the implementation.
+
+After changing the obfuscation rules, manually verify restoring an existing saved session, PLC discovery/read/write, recording, and HTTP/WebSocket JSON responses. Repackage the installer to distribute an updated core; existing release EXEs/ZIPs are not changed by core preparation.
 ## Sync future React changes
 
     npm run sync:iba -- C:/path/to/frontend/src/app/containers/IBA

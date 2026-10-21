@@ -28,7 +28,7 @@ $destination = Join-Path $root 'resources/core'
 New-Item -ItemType Directory -Path $destination -Force | Out-Null
 $jar = Get-ChildItem (Join-Path $build 'target') -Filter '*-jar-with-dependencies.jar' | Select-Object -First 1
 if (!$jar) { throw 'Core dependency jar missing' }
-Copy-Item -LiteralPath $jar.FullName -Destination (Join-Path $destination 'iba-core.jar') -Force
+& (Join-Path $PSScriptRoot 'obfuscate-core.ps1') -InputJar $jar.FullName -OutputJar (Join-Path $destination 'iba-core.jar') -JavaHome $env:JAVA_HOME
 Copy-Item (Join-Path $CorePath 'resources/application.properties') $destination -Force
 # Installation provisions local credentials; never distribute the developer's DB settings.
 $templatePath = Join-Path $destination 'application.properties'

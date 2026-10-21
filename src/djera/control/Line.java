@@ -13,6 +13,7 @@ import djera.session.manager.SessionManager;
 public class Line implements Runnable {
 	public static final int TICK_RATE = 500;
 	private static final long DB_CLEANUP_INTERVAL_NANOS = 20_000_000L;
+	private static final long ACTUAL_VALUES_CLEANUP_INTERVAL_NANOS = 2_000_000_000L;
 	private static final double TICKS = 10.0;
 	public Thread lineArchiverThread;
 	public LineArchiver larch = null;
@@ -76,6 +77,7 @@ public class Line implements Runnable {
 		}
 
 		long nextDbCleanupAt = System.nanoTime();
+		long nextActualValuesCleanupAt = System.nanoTime() + ACTUAL_VALUES_CLEANUP_INTERVAL_NANOS;
 		while (true) {
 			
 			long startTime = System.currentTimeMillis();
@@ -87,6 +89,15 @@ public class Line implements Runnable {
 				this.sessionManager.updateSessions(false);
 			} catch (Exception e) {
 				e.printStackTrace();
+			}
+
+			if (System.nanoTime() - nextActualValuesCleanupAt >= 0) {
+				try {
+					this.sessionManager.cleanupActualValues();
+				} catch (Exception e) {
+					e.printStackTrace();
+				}
+				nextActualValuesCleanupAt = System.nanoTime() + ACTUAL_VALUES_CLEANUP_INTERVAL_NANOS;
 			}
 
             if (System.nanoTime() - nextDbCleanupAt >= 0) {

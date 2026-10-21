@@ -184,11 +184,16 @@ public class Session extends RealtimeSerializable implements Serializable, djera
 		long now = new Date().getTime();
 		if (existing != null) {
 			existing.value = value.actualValue;
+			existing.type = value.type;
 			existing.lastUpdateTime = now;
 		} else {
 			ActualValue v = new ActualValue(value);
 			actualValues.put(value.memAddress, v);
 		}
+	}
+
+	public synchronized void removeStaleActualValues(long cutoffTime) {
+		actualValues.entrySet().removeIf(entry -> entry.getValue().lastUpdateTime < cutoffTime);
 	}
 
 	private ActualValue findObservingValue(DBValue target) {

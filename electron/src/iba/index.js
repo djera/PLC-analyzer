@@ -106,7 +106,8 @@ const getSessionObservedObjects = (ip, monitoring, data) => {
   });
 };
 function IBA(props) {
-  const { sendMessage, sendPacket, sessions, groups, setGroups, observingResponses, connected, ws, clientUUID, readingStore, wsEndpoint } = useIbaWebSocket();
+  const { embedded: embeddedInInfotainment = false } = props;
+  const { sendMessage, sendPacket, sessions, groups, setGroups, observingResponses, connected, incomingKBps, ws, clientUUID, readingStore, wsEndpoint } = useIbaWebSocket();
   const [monitoringObjects, setMonitoringObjects] = useState({});
   const [selectedSession, setSelectedSession] = useState(null);
   const [selectedRecordingSession, setSelectedRecordingSession] = useState(null);
@@ -131,6 +132,7 @@ function IBA(props) {
   const splitRef = useRef(null);
   const viewRef = useRef(null);
   useLayoutEffect(() => {
+    if (embeddedInInfotainment) return undefined;
     const view = viewRef.current;
     const fitViewport = () => {
       const top = view.getBoundingClientRect().top + window.scrollY;
@@ -145,7 +147,7 @@ function IBA(props) {
       window.removeEventListener('resize', fitViewport);
       observer.disconnect();
     };
-  }, []);
+  }, [embeddedInInfotainment]);
   const [plcIp, setPlcIp] = useState('');
   const [databaseFilter, setDatabaseFilter] = useState('');
   const revealMonitoringItem = (item) => {
@@ -343,8 +345,10 @@ function IBA(props) {
             gridTemplateColumns: horizontalRatio === null ? 'minmax(5px, 1fr) 16px minmax(5px, min(380px, 35%))' : `minmax(5px, ${horizontalRatio}fr) 16px minmax(5px, ${1 - horizontalRatio}fr)`,
             gap: 0,
             p: 2,
-            height: '100vh',
+            height: embeddedInInfotainment ? '100%' : '100vh',
+            width: '100%',
             boxSizing: 'border-box',
+            minWidth: 0,
             minHeight: 0,
             overflow: 'auto',
             bgcolor: 'background.default',
@@ -363,6 +367,12 @@ function IBA(props) {
                     <Box component="span" aria-hidden="true" sx={{ width: 9, height: 9, borderRadius: '50%', bgcolor: connected ? '#63df87' : '#f06b75', flexShrink: 0 }} />
                     {connected ? 'Connected' : 'Disconnected'}
                   </Box>
+                  <Typography
+                    component="span"
+                    title="Incoming WebSocket payload (1 kB = 1000 bytes)"
+                    sx={{ fontSize: 12, color: 'text.secondary', fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
+                    ↓ {incomingKBps.toFixed(1)} kB/s
+                  </Typography>
                 </Box>
                 <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap', minWidth: 0 }}>
                   {['address-book', 'graph', 'records'].map((view) => (
@@ -495,7 +505,7 @@ function IBA(props) {
                 display: 'grid',
                 whiteSpace: 'nowrap',
                 '& .MuiTypography-root': { whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', minWidth: 0 },
-                gridTemplateRows: 'minmax(0, 1fr) 16px minmax(0, 1fr)'
+                gridTemplateRows: activeView === 'records' ? 'minmax(0, 1fr) 16px minmax(0, 1fr)' : 'fit-content(50%) 16px minmax(0, 1fr)'
               }}>
               {activeView === 'records' ? (
                 <RecordedSessions wsEndpoint={wsEndpoint} selectedRecordingId={selectedRecordingSession?.recordingId} onSelectSession={setSelectedRecordingSession} />

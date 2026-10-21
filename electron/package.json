@@ -1,6 +1,6 @@
 {
   "name": "iba-electron",
-  "version": "1.0.5",
+  "version": "1.0.6",
   "private": true,
   "description": "Standalone PLC analyzer application",
   "author": "IBA",
@@ -29,6 +29,8 @@
     "esbuild": "0.28.2",
     "pako": "2.1.0",
     "prop-types": "15.8.1",
+    "protobufjs": "8.8.1",
+    "protobufjs-cli": "2.7.1",
     "react": "18.2.0",
     "react-dom": "18.2.0",
     "recharts": "2.12.7",

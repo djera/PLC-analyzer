@@ -42,6 +42,7 @@ public class SessionManager extends RealtimeSerializable implements Serializable
 	 * 
 	 */
 	private static final long serialVersionUID = -2898238524390582016L;
+	private static final long ACTUAL_VALUE_MAX_AGE_MILLIS = 2_000L;
 	public static final long IQMAREA = 100;
 	public static int DEFAULT_IBA_THREAD_TICK = 1;
 	public transient Line line;
@@ -229,6 +230,13 @@ public class SessionManager extends RealtimeSerializable implements Serializable
         }
         sessions.putIfAbsent(session.ip, session);
     }
+
+	public void cleanupActualValues() {
+		long cutoffTime = System.currentTimeMillis() - ACTUAL_VALUE_MAX_AGE_MILLIS;
+		for (Session session : snapshotSessions()) {
+			session.removeStaleActualValues(cutoffTime);
+		}
+	}
 
 	public Map<String, Map<String, ActualValue>> getActualValues() {
 		Map<String, Map<String, ActualValue>> result = new LinkedHashMap<>();

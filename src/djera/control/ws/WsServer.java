@@ -2,6 +2,7 @@ package djera.control.ws;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.Base64;
 import java.util.LinkedHashMap;
@@ -248,8 +249,20 @@ public final class WsServer implements Runnable, AutoCloseable {
                 return;
             }
             BiConsumer<Session, IncomingMessage> handler = handlers.get(message.identifier);
-            if (handler != null) handler.accept(session, message);
-            else System.out.println("unknown handler for identifier " + message.identifier);
+            if (handler != null) {
+                handler.accept(session, message);
+                if ("iba-connect".equals(message.identifier)) {
+                    JsonElement encoding = message.data != null && message.data.isJsonObject()
+                            ? message.data.getAsJsonObject().get("actualValuesEncoding") : null;
+                    boolean protobuf = encoding != null && encoding.isJsonPrimitive()
+                            && encoding.getAsJsonPrimitive().isString()
+                            && (ActualValuesEncoder.ENCODING.equals(encoding.getAsString())
+                                || ActualValuesEncoder.LEGACY_ENCODING.equals(encoding.getAsString()));
+                    session.getUserProperties().put("actualValuesProtobuf", protobuf);
+                    session.getUserProperties().put("actualValuesCompact", protobuf
+                            && ActualValuesEncoder.ENCODING.equals(encoding.getAsString()));
+                }
+            } else System.out.println("unknown handler for identifier " + message.identifier);
         } catch (RuntimeException e) {
             System.err.println("WebSocket message handling failed: " + e.getMessage());
         }
@@ -260,6 +273,12 @@ public final class WsServer implements Runnable, AutoCloseable {
 
     public void send(Session client, String message) {
         if (client.isOpen()) client.getAsyncRemote().sendText(message, result -> {
+            if (!result.isOK()) System.err.println("WebSocket send failed: " + result.getException());
+        });
+    }
+
+    private void sendActualValues(Session client, byte[] message) {
+        if (client.isOpen()) client.getAsyncRemote().sendBinary(ByteBuffer.wrap(message), result -> {
             if (!result.isOK()) System.err.println("WebSocket send failed: " + result.getException());
         });
     }
@@ -293,13 +312,36 @@ public final class WsServer implements Runnable, AutoCloseable {
             SessionManager manager = sessionManager;
             if (manager == null || clients.isEmpty()) return;
             manager.getActualValues().forEach((ip, values) -> {
-                Map<String, Object> payload = new LinkedHashMap<>();
-                payload.put("ip", ip);
-                payload.put("actualValues", values);
-                Map<String, Object> message = new LinkedHashMap<>();
-                message.put("identifier", "actual-values");
-                message.put("data", payload);
-                broadcast(gson.toJson(message));
+                String json = null;
+                byte[] protobuf = null;
+                byte[] legacyProtobuf = null;
+                for (Session client : clients) {
+                    try {
+                        if (!client.isOpen()) continue;
+                        if (Boolean.TRUE.equals(client.getUserProperties().get("actualValuesProtobuf"))) {
+                            if (Boolean.TRUE.equals(client.getUserProperties().get("actualValuesCompact"))) {
+                                if (protobuf == null) protobuf = ActualValuesEncoder.encode(ip, values, true);
+                                sendActualValues(client, protobuf);
+                            } else {
+                                if (legacyProtobuf == null) legacyProtobuf = ActualValuesEncoder.encode(ip, values, false);
+                                sendActualValues(client, legacyProtobuf);
+                            }
+                        } else {
+                            if (json == null) {
+                                Map<String, Object> payload = new LinkedHashMap<>();
+                                payload.put("ip", ip);
+                                payload.put("actualValues", values);
+                                Map<String, Object> message = new LinkedHashMap<>();
+                                message.put("identifier", "actual-values");
+                                message.put("data", payload);
+                                json = gson.toJson(message);
+                            }
+                            send(client, json);
+                        }
+                    } catch (RuntimeException e) {
+                        System.err.println("actual-values send failed: " + e.getMessage());
+                    }
+                }
             });
         } catch (RuntimeException e) {
             System.err.println("actual-values broadcast failed: " + e.getMessage());

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { v4 as uuidv4 } from 'uuid';
 import pako from 'pako';
 import { createReadingStore } from './readingStore';
+import { ACTUAL_VALUES_ENCODING, decodeActualValues } from './actualValuesProtocol';
 import { startGraphDiagnostics } from './graphDiagnostics';
 import normalizeSubgroups from './normalizeSubgroups';
 import { cacheSnapshot, serializeCacheSnapshot, readSessionCache, writeSessionCache } from './sessionCache';
@@ -72,6 +73,7 @@ export default function useIbaWebSocket() {
   const [observingResponses, setObservingResponses] = useState({});
   const [ws, setWs] = useState({ 'current-iba-state': null });
   const [connected, setConnected] = useState(false);
+  const [incomingKBps, setIncomingKBps] = useState(0);
   const socketRef = useRef(null);
   const sendPacket = useCallback((message) => {
     const socket = socketRef.current;
@@ -98,9 +100,16 @@ export default function useIbaWebSocket() {
     let disposed = false;
     let watchdog;
     let retry;
+    let throughputTimer;
+    let receivedBytes = 0;
+    let throughputStartedAt = 0;
+    const textEncoder = new TextEncoder();
     let detach = () => {};
     const disconnect = () => {
       clearTimeout(watchdog);
+      clearInterval(throughputTimer);
+      receivedBytes = 0;
+      setIncomingKBps(0);
       detach();
       const socket = socketRef.current;
       socketRef.current = null;
@@ -122,6 +131,7 @@ export default function useIbaWebSocket() {
       let socket;
       try {
         socket = new WebSocket(url);
+        socket.binaryType = 'arraybuffer';
         socketRef.current = socket;
       } catch (error) {
         console.error('Unable to create IBA WebSocket', error);
@@ -129,23 +139,38 @@ export default function useIbaWebSocket() {
         return;
       }
 
+      let protobufDisabled = false;
       const handleOpen = () => {
+        receivedBytes = 0;
+        throughputStartedAt = performance.now();
+        throughputTimer = setInterval(() => {
+          const now = performance.now();
+          const elapsedSeconds = (now - throughputStartedAt) / 1000;
+          if (elapsedSeconds > 0) setIncomingKBps(receivedBytes / 1000 / elapsedSeconds);
+          receivedBytes = 0;
+          throughputStartedAt = now;
+        }, 1000);
         setConnected(true);
         resetWatchdog();
-        sendMessage({ currentSchema }, 'iba-connect');
+        sendMessage({ currentSchema, actualValuesEncoding: ACTUAL_VALUES_ENCODING }, 'iba-connect');
       };
 
       socket.addEventListener('open', handleOpen);
       const handleMessage = (event) => {
+        receivedBytes += typeof event.data === 'string' ? textEncoder.encode(event.data).byteLength : event.data.byteLength;
         if (event.data === 'ping') {
           if (socket.readyState === WebSocket.OPEN) socket.send('pong');
           return;
         }
         let message;
         try {
-          message = JSON.parse(event.data);
+          message = typeof event.data === 'string' ? JSON.parse(event.data) : decodeActualValues(event.data);
         } catch (error) {
-          console.warn('Invalid IBA WebSocket JSON', error);
+          console.warn('Invalid IBA WebSocket message', error);
+          if (event.data instanceof ArrayBuffer && !protobufDisabled) {
+            protobufDisabled = true;
+            sendMessage({ currentSchema, actualValuesEncoding: 'json' }, 'iba-connect');
+          }
           return;
         }
         if (message?.identifier === 'ping') {
@@ -238,5 +263,5 @@ export default function useIbaWebSocket() {
       disconnect();
     };
   }, [clientUUID, currentSchema, sendMessage, readingStore, updateSessions, cacheReady, endpoint]);
-  return { sendMessage, sendPacket, sessions, groups, setGroups, observingResponses, ws, connected, clientUUID, readingStore, wsEndpoint: endpoint.toString() };
+  return { sendMessage, sendPacket, sessions, groups, setGroups, observingResponses, ws, connected, incomingKBps, clientUUID, readingStore, wsEndpoint: endpoint.toString() };
 }
