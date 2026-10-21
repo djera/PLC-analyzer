@@ -37,6 +37,7 @@ const COLORS = [
   '#C7A3D2'
 ];
 const formatTime = (time) => new Date(time).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false });
+const rangeTimeFormatter = new Intl.DateTimeFormat('en-GB', { year: 'numeric', month: 'short', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', fractionalSecondDigits: 3, hour12: false, timeZoneName: 'short' });
 const formatSampleTime = (time) => `${formatTime(time)}.${String(new Date(time).getMilliseconds()).padStart(3, '0')}`;
 const formatValue = (value) => (typeof value === 'number' ? Number(value.toFixed(3)).toString() : String(value ?? '—'));
 const downloadSampleData = () => {
@@ -400,6 +401,7 @@ function MonitoringGraphsPanel({ groups, graphs, onRemove, onRefresh, limitHisto
 
   const timeDomain = recordedTimeDomain ?? zoomDomain ?? fullTimeDomain;
   const zoom = (domain) => { setZoomDomain(domain); if (recorded) onRecordedRangeChange?.(domain); };
+  const visibleRange = displayLimitHistory ? [displayTime - displayWindowMs, displayTime] : timeDomain;
 
   return (
     <Paper variant="outlined" sx={{ height: '100%', minHeight: 0, minWidth: 0, position: 'relative', bgcolor: '#1a222e', overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
@@ -500,6 +502,12 @@ function MonitoringGraphsPanel({ groups, graphs, onRemove, onRefresh, limitHisto
           )}
         </Box>
       </Box>
+      {(recordedTimeDomain || displayGraphs.length > 0) && (
+        <Box aria-label="Visible graph time range" sx={{ display: 'flex', flexWrap: 'wrap', gap: '2px 16px', px: 1.5, py: 0.5, borderTop: '1px solid #344154', color: 'text.secondary', fontSize: 11, fontVariantNumeric: 'tabular-nums' }}>
+          <span>From: {rangeTimeFormatter.format(visibleRange[0])}</span>
+          <span>To: {rangeTimeFormatter.format(visibleRange[1])}</span>
+        </Box>
+      )}
       <Box sx={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column', overflowY: 'auto' }}>
         {sections.length ? (
           sections.map((section) => (
