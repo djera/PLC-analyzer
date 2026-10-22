@@ -265,7 +265,7 @@ public class Session extends RealtimeSerializable implements Serializable, djera
 		ItemAddress[] addresses = recording.getCurrentVarReadObject();
 		for (int i=0; i<addresses.length; i++) {
 			ItemAddress item = addresses[i]; 
-			if (values.rootObject.attributes.size() > i && item.lids.length > 0) {
+			if (values.rootObject != null && values.rootObject.attributes.size() > i && item.lids.length > 0) {
 				String mLid = DBValue.addressKey(item.accessArea, item.lids);
 				Attribute a = values.rootObject.attributes.get(i);
 				String value = a.getString();

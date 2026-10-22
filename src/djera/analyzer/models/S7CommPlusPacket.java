@@ -1672,8 +1672,23 @@ public final class S7CommPlusPacket extends RealtimeSerializable {
                 BoolValue bool = new BoolValue(flags, boolValue == 1);
                 bool.idNumber = idNumber;
                 return bool;
-            // USInt / Char: unsigned byte
+            // USInt / Char: unsigned byte; arrays contain a PLC STRING.
             case 0x02:
+                if (isArray) {
+                	int arraySize = in.readU8();
+                    int maximumLength = in.readU8();
+                    int currentLength = in.readU8();
+                    if (maximumLength > 254 || currentLength > maximumLength) {
+                        throw new IllegalArgumentException("Invalid STRING header for multivar item " + idNumber);
+                    }
+                    byte[] bytes = in.readBytes(maximumLength);
+                    StringBuilder text = new StringBuilder(currentLength);
+                    for (int i = 0; i < currentLength; i++) {
+                        int character = bytes[i] & 0xff;
+                        if (character != 0) text.append((char) character);
+                    }
+                    return new StringValue(flags, text.toString(), idNumber);
+                }
                 USIntValue usint = new USIntValue(flags, in.readU8());
                 usint.idNumber = idNumber;
                 return usint;
