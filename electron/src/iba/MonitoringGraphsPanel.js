@@ -515,11 +515,11 @@ function MonitoringGraphsPanel({ groups, graphs, onRemove, onRefresh, limitHisto
             </MuiTooltip>
           )}
           {!recorded && (
-            <MuiTooltip title={limitHistory ? `Last ${windowMs / 1000} seconds — turn off to keep history` : `Keeping history — turn on to keep only the last ${windowMs / 1000} seconds`}>
+            <MuiTooltip title={limitHistory ? `Following the last ${windowMs / 1000} seconds` : `Showing buffered samples — maximum ${windowMs / 1000} seconds`}>
               <Switch
                 checked={limitHistory}
                 onChange={(event) => onLimitHistoryChange(event.target.checked)}
-                inputProps={{ 'aria-label': `Keep only the last ${windowMs / 1000} seconds` }}
+                inputProps={{ 'aria-label': 'Follow live time window' }}
                 sx={IPHONE_SWITCH_SX}
               />
             </MuiTooltip>

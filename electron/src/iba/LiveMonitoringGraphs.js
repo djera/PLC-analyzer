@@ -19,6 +19,7 @@ const getGraphId = (source) => {
 };
 
 const DEFAULT_GRAPH_WINDOW_MS = 10 * 1000;
+const MAX_GRAPH_HISTORY_MS = 60 * 1000;
 const createGraphPoint = (value, time) => (Number.isFinite(time) ? { time, value: toGraphValue(value) } : null);
 const appendGraphPoint = (history, point) => {
   if (!point) return history;
@@ -29,12 +30,11 @@ const appendGraphPoint = (history, point) => {
 };
 
 const trimGraphHistory = (graphs, now, windowMs = DEFAULT_GRAPH_WINDOW_MS) => {
-  const cutoff = now - windowMs;
+  const cutoff = now - Math.min(windowMs, MAX_GRAPH_HISTORY_MS);
   let changed = false;
   const trimmed = graphs.map((graph) => {
     const firstVisible = graph.history.findIndex((point) => point.time >= cutoff);
-    // Keep one point before the viewport for continuous lines at the left edge.
-    const keepFrom = firstVisible < 0 ? Math.max(0, graph.history.length - 1) : Math.max(0, firstVisible - 1);
+    const keepFrom = firstVisible < 0 ? graph.history.length : firstVisible;
     if (keepFrom === 0) return graph;
     changed = true;
     return { ...graph, history: graph.history.slice(keepFrom) };
@@ -71,6 +71,11 @@ const createObjectGraph = (groupId, item, readingStore) => {
 
 function LiveMonitoringGraphs({ groups, readingStore, visible }) {
   const [graphs, setGraphs] = useState([]);
+  const [limitGraphHistory, setLimitGraphHistory] = useState(true);
+  const [graphWindowMs, setGraphWindowMs] = useState(DEFAULT_GRAPH_WINDOW_MS);
+  const historyWindowMs = Math.min(graphWindowMs, MAX_GRAPH_HISTORY_MS);
+  const historyWindowRef = useRef(historyWindowMs);
+  historyWindowRef.current = historyWindowMs;
   const graphAddressesRef = useRef(new Set());
   graphAddressesRef.current = new Set(graphs.map((graph) => readingStore.key(graph.keyPath[0], graph.memAddress)));
   useEffect(() => {
@@ -80,9 +85,11 @@ function LiveMonitoringGraphs({ groups, readingStore, visible }) {
         if (!graphAddressesRef.current.has(key)) return;
         const [ip, address] = JSON.parse(key);
         const reading = readingStore.get(ip, address);
-        if (!reading) return;
-        if (!pending.has(key)) pending.set(key, []);
-        pending.get(key).push(reading);
+        const cutoff = Date.now() - historyWindowMs;
+        if (!reading || reading.lastUpdateTime < cutoff) return;
+        const samples = (pending.get(key) || []).filter((sample) => sample.lastUpdateTime >= cutoff);
+        samples.push(reading);
+        pending.set(key, samples);
       });
     });
     const timer = setInterval(() => {
@@ -92,24 +99,26 @@ function LiveMonitoringGraphs({ groups, readingStore, visible }) {
       const batchTime = performance.now();
       batch.forEach((samples) => samples.forEach((reading) => recordGraphTiming('receiptToBatch', batchTime - reading.receivedAt)));
       setGraphs((current) => {
+        const now = Date.now();
+        const cutoff = now - historyWindowMs;
         let updated = false;
         const next = current.map((graph) => {
           const samples = batch.get(readingStore.key(graph.keyPath[0], graph.memAddress));
           if (!samples?.length) return graph;
           updated = true;
-          const points = new Map(graph.history.map((point) => [point.time, point]));
+          const points = new Map(graph.history.filter((point) => point.time >= cutoff).map((point) => [point.time, point]));
           let yDomain = graph.yDomain;
           samples.forEach((reading) => {
             const value = toGraphValue(reading.actualValue);
             const point = createGraphPoint(value, reading.lastUpdateTime);
-            if (point) points.set(point.time, point);
+            if (point && point.time >= cutoff) points.set(point.time, point);
             yDomain = expandGraphDomain(yDomain, value);
           });
           const latestValue = toGraphValue(samples[samples.length - 1].actualValue);
           const history = [...points.values()].sort((a, b) => a.time - b.time);
           return { ...graph, sourceValue: latestValue, latestValue, graphable: latestValue !== null, yDomain, history };
         });
-        return updated ? next : current;
+        return trimGraphHistory(updated ? next : current, now, historyWindowMs);
       });
     }, GRAPH_REFRESH_MS);
     return () => {
@@ -117,23 +126,18 @@ function LiveMonitoringGraphs({ groups, readingStore, visible }) {
       clearInterval(timer);
       pending.clear();
     };
-  }, [readingStore]);
-  const [limitGraphHistory, setLimitGraphHistory] = useState(true);
-  const [graphWindowMs, setGraphWindowMs] = useState(DEFAULT_GRAPH_WINDOW_MS);
+  }, [readingStore, historyWindowMs]);
 
   useEffect(() => {
-    if (limitGraphHistory) setGraphs((current) => trimGraphHistory(current, Date.now(), graphWindowMs));
-  }, [graphs, limitGraphHistory, graphWindowMs]);
-
-  useEffect(() => {
-    if (!limitGraphHistory) return undefined;
-    // Storage cleanup runs independently of the graph's drawing clock.
-    const timer = setInterval(() => setGraphs((current) => trimGraphHistory(current, Date.now(), graphWindowMs)), 250);
+    const trim = () => setGraphs((current) => trimGraphHistory(current, Date.now(), historyWindowMs));
+    trim();
+    // Expire samples even when acquisition stops or the viewport does not follow live time.
+    const timer = setInterval(trim, 250);
     return () => clearInterval(timer);
-  }, [limitGraphHistory, graphWindowMs]);
+  }, [historyWindowMs]);
 
   useEffect(() => {
-    setGraphs((current) =>
+    setGraphs((current) => trimGraphHistory(
       groups
         .filter((group) => group.expanded)
         .flatMap((group) =>
@@ -156,21 +160,23 @@ function LiveMonitoringGraphs({ groups, readingStore, visible }) {
                 history: appendGraphPoint(graph.history, point)
               };
             })
-        )
-    );
+        ),
+      Date.now(), historyWindowRef.current
+    ));
   }, [groups, readingStore]);
 
   const refreshGroupGraphs = useCallback(() => {
-    setGraphs((current) =>
+    setGraphs((current) => trimGraphHistory(
       groups
         .filter((group) => group.expanded)
         .flatMap((group) =>
           group.objects
             .filter((item) => item.subgroupId)
             .map((item) => current.find((graph) => graph.groupId === group.id && graph.objectPathKey === item.pathKey) || createObjectGraph(group.id, item, readingStore))
-        )
-    );
-  }, [groups, readingStore]);
+        ),
+      Date.now(), historyWindowMs
+    ));
+  }, [groups, readingStore, historyWindowMs]);
 
   if (!visible) return null;
   return (

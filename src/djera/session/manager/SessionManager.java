@@ -640,11 +640,14 @@ public class SessionManager extends RealtimeSerializable implements Serializable
 
 	public void refreshSession(AnalyzerFrontendRequest ifr) {
 		Session s = this.sessions.get(ifr.ip);
-		if (s != null && s.connection != null) {
-			s.connection.connectionState = ConnectionState.NO_CONNECTION;
-			s.connection.actionState = Action.READ_ADDRESS_BOOK;
-			s.connection.rootObject = null;
+		if (s == null) return;
+		if (s.connection == null) {
+			s.start();
+			return;
 		}
+		s.connection.connectionState = ConnectionState.NO_CONNECTION;
+		s.connection.actionState = Action.READ_ADDRESS_BOOK;
+		s.connection.rootObject = null;
 	}
 
 	public void uploadObservingValues(String ip, ArrayList<DBValue> values) {

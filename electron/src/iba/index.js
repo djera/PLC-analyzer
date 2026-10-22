@@ -437,7 +437,7 @@ function IBA(props) {
                   schemaHash={monitoringObjects[selectedSession]?.schemaHash} responses={programResponses} connected={connected}
                   plcConnected={monitoringObjects[selectedSession]?.connected === true}
                   sendPacket={sendPacket} clientUUID={clientUUID} readingStore={readingStore} filter={databaseFilter} />}
-                <LiveMonitoringGraphs groups={groups} readingStore={readingStore} visible={activeView === 'graph'} />
+                {activeView === 'graph' && <LiveMonitoringGraphs groups={groups} readingStore={readingStore} visible />}
                 {activeView === 'records' && <RecordedMonitoringGraphs key={selectedRecordingSession?.recordingId} session={selectedRecordingSession} wsEndpoint={wsEndpoint} {...recordedSignals} />}
               </Box>
             </Paper>
