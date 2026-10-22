@@ -207,6 +207,7 @@ public class Session extends RealtimeSerializable implements Serializable, djera
 			ActualValue v = actualValues.get(target.memAddress);
 			return v;
 		} catch (Exception e) {
+			lastException = e.toString();
 			e.printStackTrace();
 		}
 		return null;
@@ -315,6 +316,7 @@ public class Session extends RealtimeSerializable implements Serializable, djera
 				}
 			}	
 		} catch (Exception e) {
+			lastException = e.toString();
 			System.out.println("Exception at update packed variables");
 			e.printStackTrace();
 		}

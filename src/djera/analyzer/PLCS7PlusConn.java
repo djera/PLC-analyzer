@@ -746,21 +746,21 @@ public class PLCS7PlusConn implements Runnable {
 				break;
 			case S7PLUS_V1:
 				if (!this.encryptionEstablished) {
-					S7CommPlusPacket p = S7CommPlusPacket.parseTcpPayload(telegram.data);
+					S7CommPlusPacket p = S7CommPlusPacket.parseTcpPayload(telegram.data, e -> owner.lastException = e.toString());
 					this.authData = p.extractSessionKey();				
 					this.connectionState = ConnectionState.V1_ESTABLISHED;
 					this.sequenceNumber++;
 					break;	
 				}
 			case S7PLUS_V2:
-				S7CommPlusPacket setMultiV = S7CommPlusPacket.parseTcpPayload(telegram.data);
+				S7CommPlusPacket setMultiV = S7CommPlusPacket.parseTcpPayload(telegram.data, e -> owner.lastException = e.toString());
 				boolean connectionGood = setMultiV.checkResponse(); // to-do later
 				if (connectionGood) this.connectionState = ConnectionState.V2_ESTABLISHED;
 				this.encryptionEstablished = true;
 				this.sequenceNumber++;
 				break;
 			case S7PLUS_V3:
-				S7CommPlusPacket v3P = S7CommPlusPacket.parseTcpPayload(telegram.data);
+				S7CommPlusPacket v3P = S7CommPlusPacket.parseTcpPayload(telegram.data, e -> owner.lastException = e.toString());
 				this.processV3(v3P);
 			default:
 				break;

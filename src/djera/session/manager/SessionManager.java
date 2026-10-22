@@ -125,7 +125,12 @@ public class SessionManager extends RealtimeSerializable implements Serializable
 	
 	public void updateSessions(boolean firstConnect) {
 		for (Session session : snapshotSessions()) {
-			session.refresh(firstConnect);
+			try {
+				session.refresh(firstConnect);
+			} catch (IllegalArgumentException e) {
+				session.lastException = e.toString();
+				throw e;
+			}
 		}
 	}
 
@@ -275,47 +280,52 @@ public class SessionManager extends RealtimeSerializable implements Serializable
 
 	public void cleanupDBList(boolean firstPass) {
 		for (Session s : snapshotSessions()) {
-			ArrayList<S7AddressList> addressBook = s.rootObject != null ? s.rootObject.addressBookList : null;
-			boolean addressBookFinished = s.rootObject != null ? s.rootObject.addressBookFinished : false;
-			boolean addressBookCompiled = s.rootObject != null ? s.rootObject.addressBookCompiled : false;
-//			addressBookCompiled = false;
-			
-			HashMap<String, DBValue> flatList = new HashMap<>();
-			if ((addressBook != null && addressBookFinished && !addressBookCompiled) || firstPass) {
-				ArrayList<DataBlock> entireList = new ArrayList<>();
-				ArrayList<ProgramNode> programNodes = new ArrayList<>();
-				for (S7AddressList item : addressBook) {
-					int dbNumber = item.fetchDBNum();
-					long relationId = item.relationId;
-					
-					if (item.isDataBlock() || relationId < IQMAREA) {
-						ArrayList<JsonNode> jsonObjects = item.getJsonValues();
-						ArrayList<DBValue> dbValues = parseFromJson(jsonObjects, dbNumber, item.relationId, flatList);
-						String name = item.fetchName();
+			try {
+				ArrayList<S7AddressList> addressBook = s.rootObject != null ? s.rootObject.addressBookList : null;
+				boolean addressBookFinished = s.rootObject != null ? s.rootObject.addressBookFinished : false;
+				boolean addressBookCompiled = s.rootObject != null ? s.rootObject.addressBookCompiled : false;
+	//			addressBookCompiled = false;
+				
+				HashMap<String, DBValue> flatList = new HashMap<>();
+				if ((addressBook != null && addressBookFinished && !addressBookCompiled) || firstPass) {
+					ArrayList<DataBlock> entireList = new ArrayList<>();
+					ArrayList<ProgramNode> programNodes = new ArrayList<>();
+					for (S7AddressList item : addressBook) {
+						int dbNumber = item.fetchDBNum();
+						long relationId = item.relationId;
 						
-						if (dbValues.size() > 0) {
-							DataBlock dataBlock = new DataBlock(dbNumber, name, dbValues, item.relationId);
-							entireList.add(dataBlock);
-                            indexBlockRoot(dataBlock, flatList);
+						if (item.isDataBlock() || relationId < IQMAREA) {
+							ArrayList<JsonNode> jsonObjects = item.getJsonValues();
+							ArrayList<DBValue> dbValues = parseFromJson(jsonObjects, dbNumber, item.relationId, flatList);
+							String name = item.fetchName();
+							
+							if (dbValues.size() > 0) {
+								DataBlock dataBlock = new DataBlock(dbNumber, name, dbValues, item.relationId);
+								entireList.add(dataBlock);
+	                            indexBlockRoot(dataBlock, flatList);
+							}
 						}
-					}
-					
-					if (item.isProgramBlock()) {
-						ArrayList<JsonNode> jsonObjects = item.getJsonValues();
-						for (JsonNode xml : jsonObjects) {
-//							System.out.println(xml.toPrettyString());
-//							System.out.println("----");
+						
+						if (item.isProgramBlock()) {
+							ArrayList<JsonNode> jsonObjects = item.getJsonValues();
+							for (JsonNode xml : jsonObjects) {
+	//							System.out.println(xml.toPrettyString());
+	//							System.out.println("----");
+							}
+							programNodes.add(ProgramNodeParser.parse(item.getJsonValues(), item.fetchName(), dbNumber, relationId));
 						}
-						programNodes.add(ProgramNodeParser.parse(item.getJsonValues(), item.fetchName(), dbNumber, relationId));
+						
 					}
-					
-				}
-				for (ProgramNode program : programNodes) ProgramNodeParser.bindAddresses(program, flatList.values());
-				s.updateProgramNodes(programNodes);
-				s.updateDbList(entireList);
-				s.updateHashMap(flatList);
-				s.rootObject.addressBookCompiled = true;
-			}	
+					for (ProgramNode program : programNodes) ProgramNodeParser.bindAddresses(program, flatList.values());
+					s.updateProgramNodes(programNodes);
+					s.updateDbList(entireList);
+					s.updateHashMap(flatList);
+					s.rootObject.addressBookCompiled = true;
+				}	
+			} catch (IllegalArgumentException e) {
+				s.lastException = e.toString();
+				throw e;
+			}
 		}
 	}
 

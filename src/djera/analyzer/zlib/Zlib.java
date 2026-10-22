@@ -5,6 +5,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Consumer;
 import java.util.zip.DataFormatException;
 import java.util.zip.Inflater;
 
@@ -36,17 +37,21 @@ public class Zlib {
     }
     
     public static JsonNode tryDecodeCompressedXml(byte[] blob) {
+        return tryDecodeCompressedXml(blob, null);
+    }
+
+    public static JsonNode tryDecodeCompressedXml(byte[] blob, Consumer<IllegalArgumentException> onInvalidArgument) {
         for (int offset = 0; offset <= blob.length - 2; offset++) {
             if (!isZlibHeader(blob, offset)) {
                 continue;
             }
 
-            byte[] xml = tryInflate(blob, offset);
+            byte[] xml = tryInflate(blob, offset, onInvalidArgument);
             if (xml == null) {
                 continue;
             }
 
-            JsonNode jsonValue = tryParseXml(xml);
+            JsonNode jsonValue = tryParseXml(xml, onInvalidArgument);
             if (jsonValue != null) {
                 return jsonValue;
             }
@@ -54,7 +59,7 @@ public class Zlib {
         return null;
     }
     
-    private static byte[] tryInflate(byte[] data, int offset) {
+    private static byte[] tryInflate(byte[] data, int offset, Consumer<IllegalArgumentException> onInvalidArgument) {
         Inflater inflater = new Inflater();
         ByteArrayOutputStream output = new ByteArrayOutputStream();
         byte[] buffer = new byte[4096];
@@ -87,13 +92,16 @@ public class Zlib {
 
             return output.toByteArray();
         } catch (DataFormatException | IllegalArgumentException exception) {
+            if (exception instanceof IllegalArgumentException && onInvalidArgument != null) {
+                onInvalidArgument.accept((IllegalArgumentException) exception);
+            }
             return null;
         } finally {
             inflater.end();
         }
     }
     
-    private static JsonNode tryParseXml(byte[] xml) {
+    private static JsonNode tryParseXml(byte[] xml, Consumer<IllegalArgumentException> onInvalidArgument) {
         try {
             DocumentBuilderFactory factory = DocumentBuilderFactory.newInstance();
             factory.setNamespaceAware(true);
@@ -114,6 +122,9 @@ public class Zlib {
             document.put(root.getNodeName(), xmlElementToValue(root));
             return new ObjectMapper().valueToTree(document);
         } catch (Exception exception) {
+            if (exception instanceof IllegalArgumentException && onInvalidArgument != null) {
+                onInvalidArgument.accept((IllegalArgumentException) exception);
+            }
             return null;
         }
     }

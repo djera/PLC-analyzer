@@ -13,6 +13,7 @@ import java.util.Date;
 import java.util.HashMap;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Consumer;
 
 import com.fasterxml.jackson.annotation.JsonAutoDetect;
 import com.fasterxml.jackson.annotation.PropertyAccessor;
@@ -1165,10 +1166,22 @@ public final class S7CommPlusPacket extends RealtimeSerializable {
     public static final class Cursor {
 
         private final byte[] data;
+        private final Consumer<IllegalArgumentException> onInvalidArgument;
         private int pos;
 
         public Cursor(byte[] data) {
+            this(data, null);
+        }
+
+        private Cursor(byte[] data, Consumer<IllegalArgumentException> onInvalidArgument) {
             this.data = data;
+            this.onInvalidArgument = onInvalidArgument;
+        }
+
+        private void reportException(Exception error) {
+            if (error instanceof IllegalArgumentException && onInvalidArgument != null) {
+                onInvalidArgument.accept((IllegalArgumentException) error);
+            }
         }
 
         public int position() {
@@ -1233,7 +1246,11 @@ public final class S7CommPlusPacket extends RealtimeSerializable {
     }
     
     public static S7CommPlusPacket parseTcpPayload(byte[] payload) {
-        Cursor in = new Cursor(payload);
+        return parseTcpPayload(payload, null);
+    }
+
+    public static S7CommPlusPacket parseTcpPayload(byte[] payload, Consumer<IllegalArgumentException> onInvalidArgument) {
+        Cursor in = new Cursor(payload, onInvalidArgument);
 
         // ---------------- TPKT ----------------
 
@@ -1307,6 +1324,7 @@ public final class S7CommPlusPacket extends RealtimeSerializable {
         	}
         	
         } catch (Exception e) {
+            in.reportException(e);
         	// pass, sometimes no object inside, just response
         	if (version == VERSION_3 && function != Function.GET_VAR_SUBSTREAMED) {
         		e.printStackTrace();
@@ -1326,6 +1344,7 @@ public final class S7CommPlusPacket extends RealtimeSerializable {
 			}              
           	trailingData = in.readBytes(bodyEnd);        	
         } catch (Exception e) {
+            in.reportException(e);
         	e.printStackTrace();
         }
 
@@ -1426,6 +1445,7 @@ public final class S7CommPlusPacket extends RealtimeSerializable {
 					BigInteger bigInt = readVarUInt64(in);
 //					varint64_val = bigInt.longValue();
 				} catch (Exception e) {
+					in.reportException(e);
 					e.printStackTrace();
 				}
             	return new UDIntValue(flags, varint64_val, idNumber);
@@ -1492,7 +1512,7 @@ public final class S7CommPlusPacket extends RealtimeSerializable {
                     		blob = in.readBytes(size);  
                     		exitLoop = in.peekU8() == 0; // SPARSE ARR TERMINATION
                     		
-                    		JsonNode jsonValue = Zlib.tryDecodeCompressedXml(blob);
+                    		JsonNode jsonValue = Zlib.tryDecodeCompressedXml(blob, in.onInvalidArgument);
                             if (jsonValue != null) {
                             	values.add(jsonValue);
                             	String prettyJson = jsonValue.toPrettyString();
@@ -1510,7 +1530,7 @@ public final class S7CommPlusPacket extends RealtimeSerializable {
                         int size = checkedInt(in.readVlq(), "blob size");
                         blob = in.readBytes(size);
                         
-                        JsonNode jsonValue = Zlib.tryDecodeCompressedXml(blob);
+                        JsonNode jsonValue = Zlib.tryDecodeCompressedXml(blob, in.onInvalidArgument);
                         if (jsonValue != null) {
                         	values.add(jsonValue);
 //                        	String prettyJson = jsonValue.toPrettyString();

@@ -169,6 +169,7 @@ public final class WsServer implements Runnable, AutoCloseable {
                 request.parsedValue = request.parseValue();
                 manager.handleIbaUpdateValue(request);
             } catch (Exception e) {
+                recordSessionException(message, e);
                 System.err.println("iba-update-value failed: " + e.getMessage());
             }
         });
@@ -244,8 +245,9 @@ public final class WsServer implements Runnable, AutoCloseable {
     }
 
     private void dispatchMessage(Session session, String text) {
+        IncomingMessage message = null;
         try {
-            IncomingMessage message = gson.fromJson(text, IncomingMessage.class);
+            message = gson.fromJson(text, IncomingMessage.class);
             if (message == null || message.identifier == null || message.identifier.trim().isEmpty()
                     || (!"pong".equals(message.identifier)
                         && (message.clientUUID == null || message.clientUUID.trim().isEmpty()))) {
@@ -268,8 +270,26 @@ public final class WsServer implements Runnable, AutoCloseable {
                 }
             } else System.out.println("unknown handler for identifier " + message.identifier);
         } catch (RuntimeException e) {
+            recordSessionException(message, e);
             System.err.println("WebSocket message handling failed: " + e.getMessage());
         }
+    }
+
+    private void recordSessionException(IncomingMessage message, Exception error) {
+        SessionManager manager = sessionManager;
+        if (!(error instanceof IllegalArgumentException) || message == null || manager == null) return;
+        String ip = message.ip;
+        if (!"request-data".equals(message.identifier)) {
+            try {
+                AnalyzerFrontendRequest request = deserializeData(message, AnalyzerFrontendRequest.class);
+                ip = request == null ? null : request.ip;
+            } catch (RuntimeException ignored) {
+                return;
+            }
+        }
+        if (ip == null || ip.trim().isEmpty()) return;
+        djera.session.manager.Session plcSession = manager.getSession(ip.trim());
+        if (plcSession != null) plcSession.lastException = error.toString();
     }
 
     public int getClientCount() { return clients.size(); }
