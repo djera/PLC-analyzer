@@ -1,0 +1,299 @@
+package djera.analyzer.helpers;
+
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.Deque;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+import com.fasterxml.jackson.databind.JsonNode;
+
+import djera.analyzer.models.DBValue;
+import djera.analyzer.models.ProgramNode;
+import djera.analyzer.models.ProgramNode.Connection;
+import djera.analyzer.models.ProgramNode.Element;
+import djera.analyzer.models.ProgramNode.ElementKind;
+import djera.analyzer.models.ProgramNode.Network;
+import djera.analyzer.models.ProgramNode.Operand;
+import djera.analyzer.models.ProgramNode.Pin;
+import djera.analyzer.models.ProgramNode.PinKind;
+import djera.analyzer.models.ProgramNode.Rung;
+import djera.analyzer.models.ProgramNode.Symbol;
+import djera.analyzer.models.ProgramNode.Wire;
+
+public final class ProgramNodeParser {
+    private static final Pattern XML_ESCAPE = Pattern.compile("_x([0-9a-fA-F]{4})_");
+
+    private ProgramNodeParser() { }
+
+    public static ProgramNode parse(List<JsonNode> documents, String name, int blockNumber, long relationId) {
+        ProgramNode program = new ProgramNode();
+        program.name = name;
+        program.blockNumber = blockNumber;
+        program.relationId = relationId;
+        Map<String, LinkedHashMap<String, String>> titles = new LinkedHashMap<>();
+        for (JsonNode document : documents) {
+            for (JsonNode ident : entries(document.path("IdentContainer").path("Ident"))) {
+                Symbol symbol = parseSymbol(ident);
+                program.symbols.put(symbol.refId, symbol);
+            }
+            for (JsonNode comment : entries(document.path("Comment"))) {
+                LinkedHashMap<String, String> translations = titles.computeIfAbsent(
+                        attribute(comment, "RefID"), key -> new LinkedHashMap<>());
+                for (JsonNode entry : entries(comment.path("DictEntry")))
+                    translations.put(attribute(entry, "Language"), text(entry));
+            }
+        }
+        for (JsonNode document : documents) {
+            for (JsonNode source : entries(document.path("Network"))) {
+                Network network = parseNetwork(source, program.symbols);
+                Map<String, String> translations = titles.get(network.refId);
+                if (translations != null) {
+                    network.titles.putAll(translations);
+                    network.title = translations.getOrDefault("en-US",
+                            translations.isEmpty() ? "" : translations.values().iterator().next());
+                }
+                program.networks.add(network);
+            }
+        }
+        program.networks.sort(Comparator.comparingInt(network -> network.position));
+        return program;
+    }
+
+    private static Symbol parseSymbol(JsonNode source) {
+        Symbol symbol = new Symbol();
+        symbol.refId = attribute(source, "RefId");
+        symbol.name = decodeName(attribute(source, "Name"));
+        symbol.scope = attribute(source, "Scope");
+        JsonNode access = source.path("Access");
+        if (access.has("SimpleAccess")) symbol.accessKind = "SimpleAccess";
+        else if (access.has("GlobalAccess")) symbol.accessKind = "GlobalAccess";
+        else if (access.has("DepDBBlock")) symbol.accessKind = "DepDBBlock";
+        else symbol.accessKind = "Unknown";
+        JsonNode details = access.path(symbol.accessKind);
+        symbol.type = attribute(details, "Type");
+        symbol.typeRid = attribute(details, "RId");
+        symbol.area = attribute(details, "Range");
+        if (details.has("@DbNumber")) symbol.dbNumber = details.path("@DbNumber").asInt();
+        else if (details.has("@BlockNumber")) symbol.dbNumber = details.path("@BlockNumber").asInt();
+        long bitOffset = details.path("@AbsOffset").asLong(-1);
+        if (bitOffset >= 0) {
+            symbol.bitOffset = bitOffset;
+            symbol.byteOffset = bitOffset / 8;
+            symbol.bitNumber = (int) (bitOffset % 8);
+            if ("Bool".equalsIgnoreCase(symbol.type)) {
+                String offset = symbol.byteOffset + "." + symbol.bitNumber;
+                if ("SimpleAccess".equals(symbol.accessKind)) {
+                    String prefix = "Memory".equals(symbol.area) ? "M"
+                            : "Input".equals(symbol.area) ? "I" : "Output".equals(symbol.area) ? "Q" : "";
+                    if (!prefix.isEmpty()) symbol.address = "%" + prefix + offset;
+                } else if ("GlobalAccess".equals(symbol.accessKind) && symbol.dbNumber != null) {
+                    symbol.address = "%DB" + symbol.dbNumber + ".DBX" + offset;
+                }
+            }
+        }
+        return symbol;
+    }
+
+    private static Network parseNetwork(JsonNode source, Map<String, Symbol> symbols) {
+        Network network = new Network();
+        network.refId = attribute(source, "RefID");
+        network.position = source.path("@NetPos").asInt(Integer.MAX_VALUE);
+        network.language = attribute(source, "Lang");
+        JsonNode diagram = source.path("FlgNet");
+        if (!"LAD_CLASSIC".equals(network.language) || !diagram.isObject())
+            network.issues.add("Unsupported diagram language: " + network.language);
+
+        Element rail = new Element();
+        rail.id = ProgramNode.POWER_RAIL_ID;
+        rail.gate = "Powerrail";
+        rail.kind = ElementKind.POWER_RAIL;
+        network.elements.put(rail.id, rail);
+        for (JsonNode part : entries(diagram.path("Parts").path("Part"))) {
+            Element element = new Element();
+            element.id = attribute(part, "UId");
+            element.gate = attribute(part, "Gate");
+            switch (element.gate) {
+                case "Contact": element.kind = ElementKind.CONTACT; break;
+                case "Coil": element.kind = ElementKind.COIL; break;
+                case "O": element.kind = ElementKind.OR; break;
+                default:
+                    element.kind = ElementKind.UNKNOWN;
+                    network.issues.add("Unsupported element " + element.id + ": " + element.gate);
+            }
+            for (JsonNode pin : entries(part.path("Negated")))
+                element.negatedPins.add(attribute(pin, "PinName"));
+            for (JsonNode template : entries(part.path("TemplateValue")))
+                element.templateValues.put(attribute(template, "Name"), text(template));
+            network.elements.put(element.id, element);
+        }
+        for (JsonNode reference : entries(diagram.path("Parts").path("ORef"))) {
+            Operand operand = new Operand();
+            operand.id = attribute(reference, "UId");
+            operand.symbolRefId = attribute(reference, "RefId");
+            network.operands.put(operand.id, operand);
+            if (!symbols.containsKey(operand.symbolRefId))
+                network.issues.add("Unresolved symbol reference " + operand.symbolRefId);
+        }
+        for (JsonNode sourceWire : entries(diagram.path("Wires").path("Wire"))) {
+            Wire wire = new Wire();
+            wire.id = attribute(sourceWire, "UId");
+            wire.powerRail = sourceWire.has("Powerrail");
+            addPins(wire, sourceWire.path("PCon"), PinKind.ELEMENT);
+            addPins(wire, sourceWire.path("OCon"), PinKind.OPERAND);
+            addPins(wire, sourceWire.path("OpenCon"), PinKind.OPEN);
+            network.wires.add(wire);
+            connect(network, wire);
+        }
+        groupRungs(network);
+        return network;
+    }
+
+    private static void addPins(Wire wire, JsonNode source, PinKind kind) {
+        for (JsonNode node : entries(source)) {
+            Pin pin = new Pin();
+            pin.kind = kind;
+            pin.nodeId = attribute(node, "UId");
+            pin.name = attribute(node, "PinName");
+            wire.pins.add(pin);
+        }
+    }
+
+    private static boolean flowPin(String pin, String direction) {
+        return pin.equals(direction) || pin.matches(direction + "[0-9]+");
+    }
+
+    private static void connect(Network network, Wire wire) {
+        ArrayList<Pin> inputs = new ArrayList<>();
+        ArrayList<Pin> outputs = new ArrayList<>();
+        for (Pin pin : wire.pins) {
+            if (pin.kind == PinKind.OPERAND) {
+                Operand operand = network.operands.get(pin.nodeId);
+                if (operand == null) {
+                    network.issues.add("Wire " + wire.id + " references missing operand " + pin.nodeId);
+                    continue;
+                }
+                for (Pin target : wire.pins) {
+                    if (target.kind != PinKind.ELEMENT) continue;
+                    Element element = network.elements.get(target.nodeId);
+                    if (element != null) element.operandRefs.put(target.name, operand.symbolRefId);
+                }
+            } else if (pin.kind == PinKind.ELEMENT) {
+                if (!network.elements.containsKey(pin.nodeId)) {
+                    network.issues.add("Wire " + wire.id + " references missing element " + pin.nodeId);
+                } else if (flowPin(pin.name, "in")) inputs.add(pin);
+                else if (flowPin(pin.name, "out")) outputs.add(pin);
+            }
+        }
+        for (Pin input : inputs) {
+            if (wire.powerRail)
+                addConnection(network, new Connection(wire.id, ProgramNode.POWER_RAIL_ID, "out", input.nodeId, input.name));
+            for (Pin output : outputs)
+                addConnection(network, new Connection(wire.id, output.nodeId, output.name, input.nodeId, input.name));
+        }
+        if (!inputs.isEmpty() && outputs.isEmpty() && !wire.powerRail)
+            network.issues.add("Wire " + wire.id + " has an input without a recognized source");
+    }
+
+    private static void addConnection(Network network, Connection connection) {
+        network.elements.get(connection.fromElementId).outgoing.add(connection);
+        network.elements.get(connection.toElementId).incoming.add(connection);
+    }
+
+    private static void groupRungs(Network network) {
+        LinkedHashSet<String> starts = new LinkedHashSet<>();
+        for (Connection connection : network.elements.get(ProgramNode.POWER_RAIL_ID).outgoing)
+            starts.add(connection.toElementId);
+        starts.addAll(network.elements.keySet());
+        Set<String> visited = new HashSet<>();
+        visited.add(ProgramNode.POWER_RAIL_ID);
+        for (String start : starts) {
+            if (visited.contains(start)) continue;
+            Rung rung = new Rung();
+            Set<String> component = new LinkedHashSet<>();
+            Deque<String> pending = new ArrayDeque<>();
+            pending.add(start);
+            while (!pending.isEmpty()) {
+                String id = pending.removeFirst();
+                if (!visited.add(id)) continue;
+                component.add(id);
+                Element element = network.elements.get(id);
+                for (Connection edge : element.incoming) {
+                    if (ProgramNode.POWER_RAIL_ID.equals(edge.fromElementId)) {
+                        if (!rung.entryElementIds.contains(id)) rung.entryElementIds.add(id);
+                    } else pending.addLast(edge.fromElementId);
+                }
+                for (Connection edge : element.outgoing) pending.addLast(edge.toElementId);
+            }
+            for (String id : network.elements.keySet())
+                if (component.contains(id)) rung.elementIds.add(id);
+            for (Wire wire : network.wires) {
+                for (Pin pin : wire.pins) {
+                    if (pin.kind == PinKind.ELEMENT && component.contains(pin.nodeId)) {
+                        rung.wireIds.add(wire.id);
+                        break;
+                    }
+                }
+            }
+            network.rungs.add(rung);
+        }
+    }
+
+    public static void bindAddresses(ProgramNode program, Collection<DBValue> values) {
+        Map<String, String> addresses = new LinkedHashMap<>();
+        Set<String> ambiguous = new HashSet<>();
+        for (DBValue value : values) {
+            if (!value.readable || value.type != DBValue.DBValueType.BOOL || value.memAddress == null) continue;
+            String address = value.offset;
+            if (value.controllerArea) {
+                String prefix = value.relationId == 82 ? "M" : value.relationId == 80 ? "I"
+                        : value.relationId == 81 ? "Q" : "";
+                if (prefix.isEmpty()) continue;
+                address = prefix + address;
+            }
+            if (address == null || address.isEmpty() || value.memAddress.isEmpty()) continue;
+            String previous = addresses.put(address, value.memAddress);
+            if (previous != null && !previous.equals(value.memAddress)) ambiguous.add(address);
+        }
+        for (Symbol symbol : program.symbols.values()) {
+            String address = symbol.address.startsWith("%") ? symbol.address.substring(1) : symbol.address;
+            symbol.memAddress = address.isEmpty() || ambiguous.contains(address) ? null : addresses.get(address);
+        }
+    }
+
+    private static List<JsonNode> entries(JsonNode node) {
+        if (node.isArray()) {
+            ArrayList<JsonNode> values = new ArrayList<>();
+            node.forEach(values::add);
+            return values;
+        }
+        return node.isObject() ? Collections.singletonList(node) : Collections.emptyList();
+    }
+
+    private static String attribute(JsonNode node, String name) {
+        return node.path("@" + name).asText("");
+    }
+
+    private static String text(JsonNode node) {
+        return node.isObject() ? node.path("#text").asText("") : node.asText("");
+    }
+
+    private static String decodeName(String value) {
+        Matcher matcher = XML_ESCAPE.matcher(value);
+        StringBuffer result = new StringBuffer();
+        while (matcher.find())
+            matcher.appendReplacement(result, Matcher.quoteReplacement(
+                    String.valueOf((char) Integer.parseInt(matcher.group(1), 16))));
+        matcher.appendTail(result);
+        return result.toString();
+    }
+}

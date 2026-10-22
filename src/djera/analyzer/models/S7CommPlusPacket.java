@@ -321,6 +321,23 @@ public final class S7CommPlusPacket extends RealtimeSerializable {
 
 		    return false;
 		}
+		
+		public boolean isProgramBlock(boolean test, long l) {
+			if (test) {
+				return l == (this.relationId & 0xFFFFFFFF);
+			} else {
+			    int pair = (int) ((this.relationId >>> 16) & 0xFFFFL);
+//			    int tail = (int) (this.relationId & 0xFF);
+			    int last2Bytes = (int) (this.relationId & 0xFFFF);
+			    
+			    switch (pair) {
+			        case 0x8A13: // FC
+			            return last2Bytes < SYSTEM_BLOCKS;
+			    }
+			}
+
+		    return false;
+		}
 
 		public long getHexId() {
 			for (Attribute a : this.attributes) {
@@ -1902,7 +1919,7 @@ public final class S7CommPlusPacket extends RealtimeSerializable {
 		if (this.rootObject != null) {
 			S7Object plcProgram = this.rootObject.children.get(0);
 			for (S7Object child : plcProgram.children) {
-				if (child.isDataBlock(false, 0x00L)) toRead.add(new S7AddressList(child));
+				if (child.isDataBlock(false, 0x00L) || child.isProgramBlock(false, 0x00L)) toRead.add(new S7AddressList(child));
 			}
 		}
 		toRead.sort(Comparator.comparingLong(S7AddressList::getRelationId).reversed());

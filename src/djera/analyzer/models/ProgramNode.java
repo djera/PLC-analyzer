@@ -1,0 +1,108 @@
+package djera.analyzer.models;
+
+import java.io.Serializable;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+
+public final class ProgramNode implements Serializable {
+    private static final long serialVersionUID = 1L;
+    public static final String POWER_RAIL_ID = "$power";
+
+    public String name;
+    public int blockNumber;
+    public long relationId;
+    public final LinkedHashMap<String, Symbol> symbols = new LinkedHashMap<>();
+    public final ArrayList<Network> networks = new ArrayList<>();
+
+    public enum ElementKind { POWER_RAIL, CONTACT, COIL, OR, UNKNOWN }
+    public enum PinKind { ELEMENT, OPERAND, OPEN }
+
+    public static final class Symbol implements Serializable {
+        private static final long serialVersionUID = 1L;
+        public String refId;
+        public String name;
+        public String scope;
+        public String type;
+        public String typeRid;
+        public String accessKind;
+        public String area;
+        public Integer dbNumber;
+        public Long bitOffset;
+        public Long byteOffset;
+        public Integer bitNumber;
+        public String address = "";
+        public String memAddress;
+    }
+
+    public static final class Network implements Serializable {
+        private static final long serialVersionUID = 1L;
+        public String refId;
+        public int position;
+        public String language;
+        public String title = "";
+        public final LinkedHashMap<String, String> titles = new LinkedHashMap<>();
+        // Element and operand IDs are local to this network.
+        public final LinkedHashMap<String, Element> elements = new LinkedHashMap<>();
+        public final LinkedHashMap<String, Operand> operands = new LinkedHashMap<>();
+        public final ArrayList<Wire> wires = new ArrayList<>();
+        public final ArrayList<Rung> rungs = new ArrayList<>();
+        public final ArrayList<String> issues = new ArrayList<>();
+    }
+
+    public static final class Element implements Serializable {
+        private static final long serialVersionUID = 1L;
+        public String id;
+        public String gate;
+        public ElementKind kind;
+        public final ArrayList<String> negatedPins = new ArrayList<>();
+        public final LinkedHashMap<String, String> templateValues = new LinkedHashMap<>();
+        public final LinkedHashMap<String, String> operandRefs = new LinkedHashMap<>();
+        public final ArrayList<Connection> incoming = new ArrayList<>();
+        public final ArrayList<Connection> outgoing = new ArrayList<>();
+    }
+
+    public static final class Operand implements Serializable {
+        private static final long serialVersionUID = 1L;
+        public String id;
+        public String symbolRefId;
+    }
+
+    public static final class Pin implements Serializable {
+        private static final long serialVersionUID = 1L;
+        public PinKind kind;
+        public String nodeId;
+        public String name;
+    }
+
+    public static final class Wire implements Serializable {
+        private static final long serialVersionUID = 1L;
+        public String id;
+        public boolean powerRail;
+        public final ArrayList<Pin> pins = new ArrayList<>();
+    }
+
+    public static final class Connection implements Serializable {
+        private static final long serialVersionUID = 1L;
+        public String wireId;
+        public String fromElementId;
+        public String fromPin;
+        public String toElementId;
+        public String toPin;
+
+        public Connection(String wireId, String fromElementId, String fromPin,
+                          String toElementId, String toPin) {
+            this.wireId = wireId;
+            this.fromElementId = fromElementId;
+            this.fromPin = fromPin;
+            this.toElementId = toElementId;
+            this.toPin = toPin;
+        }
+    }
+
+    public static final class Rung implements Serializable {
+        private static final long serialVersionUID = 1L;
+        public final ArrayList<String> entryElementIds = new ArrayList<>();
+        public final ArrayList<String> elementIds = new ArrayList<>();
+        public final ArrayList<String> wireIds = new ArrayList<>();
+    }
+}

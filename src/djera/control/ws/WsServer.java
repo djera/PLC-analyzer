@@ -197,22 +197,26 @@ public final class WsServer implements Runnable, AutoCloseable {
                 send(client, gson.toJson(response));
                 return;
             }
-            if (!"session".equals(request.type) && !"observing".equals(request.type)) {
-                throw new IllegalArgumentException("request-data type must be session, observing or recordings");
+            if (!"session".equals(request.type) && !"observing".equals(request.type) && !"programs".equals(request.type)) {
+                throw new IllegalArgumentException("request-data type must be session, observing, programs or recordings");
             }
             djera.session.manager.Session requestedSession = manager.getSession(request.ip);
             if (requestedSession == null) {
                 throw new IllegalArgumentException("Unknown PLC session: " + request.ip);
             }
             requestedSession.refresh(false);
-            JsonElement snapshot = gson.toJsonTree(requestedSession.createWebStatusSnapshot());
+            JsonElement snapshot = "programs".equals(request.type)
+                    ? gson.toJsonTree(requestedSession.programNodes)
+                    : gson.toJsonTree(requestedSession.createWebStatusSnapshot());
             com.google.gson.JsonObject response = new com.google.gson.JsonObject();
             response.addProperty("identifier", "request-data");
             response.addProperty("type", "request-data");
             response.addProperty("dataType", request.type);
             response.addProperty("ip", request.ip);
             response.addProperty("clientUUID", message.clientUUID);
-            if ("session".equals(request.type)) {
+            if ("programs".equals(request.type)) {
+                response.add("data", snapshot);
+            } else if ("session".equals(request.type)) {
                 response.addProperty("encoding", "gzip-base64");
                 response.addProperty("data", gzipBase64(gson.toJson(snapshot)));
             } else {

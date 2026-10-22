@@ -21,6 +21,7 @@ import djera.analyzer.models.ActualValue;
 import djera.analyzer.models.AnalyzerUpdateValueRequest;
 import djera.analyzer.models.DBValue;
 import djera.analyzer.models.DataBlock;
+import djera.analyzer.models.ProgramNode;
 import djera.analyzer.models.S7CommPlusPacket;
 import djera.analyzer.models.S7CommPlusPacket.Attribute;
 import djera.analyzer.models.S7CommPlusPacket.BlobValue;
@@ -45,6 +46,7 @@ public class Session extends RealtimeSerializable implements Serializable, djera
 	public volatile String connectionState = PLCS7PlusConn.ConnectionState.NO_CONNECTION.name();
 	public volatile int lastError;
 	public volatile ArrayList<DataBlock> dbList = new ArrayList<DataBlock>();
+	public transient volatile ArrayList<ProgramNode> programNodes = new ArrayList<>();
     public volatile String schemaHash = SessionSchemaHash.calculate(dbList);
 	public volatile ArrayList<DBValue> observingList = new ArrayList<>();
 	public ConcurrentMap<String, ActualValue> actualValues = new ConcurrentHashMap<>();
@@ -74,6 +76,7 @@ public class Session extends RealtimeSerializable implements Serializable, djera
 		lastError = 0;
 		rootObject = null;
 		flatList = new HashMap<>();
+		programNodes = new ArrayList<>();
 		if (dbList == null) dbList = new ArrayList<>();
 		if (observingList == null) observingList = new ArrayList<>();
 		for (DataBlock block : dbList) indexRestoredValues(block.values);
@@ -222,6 +225,10 @@ public class Session extends RealtimeSerializable implements Serializable, djera
             schemaHash = hash;
         }
     }
+
+	public synchronized void updateProgramNodes(ArrayList<ProgramNode> values) {
+		programNodes = new ArrayList<>(values);
+	}
 
 	@Override
 	public Object createWebStatusSnapshot() {

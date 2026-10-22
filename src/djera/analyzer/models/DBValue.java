@@ -6,8 +6,10 @@ import java.util.Collections;
 import java.util.Deque;
 import java.util.IdentityHashMap;
 import java.util.Iterator;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 
 import djera.analyzer.models.S7CommPlusPacket.AccessSubArea;
@@ -129,6 +131,7 @@ public class DBValue extends RealtimeSerializable {
 	public String offset = "";
 	public String name = "";
 	public String structName = "";
+    public Map<String, String> comments = new LinkedHashMap<>();
 	/** Complete symbolic path from the DB to this member; empty when unavailable. */
 	public long[] lid = new long[0];
     /** True when no complete symbolic path is available; the UI can disable reads. */
@@ -177,6 +180,7 @@ public class DBValue extends RealtimeSerializable {
                 flat.offset = child.offset;
                 flat.name = child.name;
                 flat.structName = child.structName;
+                if (child.comments != null) flat.comments.putAll(child.comments);
                 flat.lid = child.lid == null ? null : child.lid.clone();
                 flat.missingLid = child.missingLid;
                 flat.readable = child.readable;

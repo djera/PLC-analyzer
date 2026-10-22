@@ -32,6 +32,8 @@ import djera.analyzer.models.DBValue;
 import djera.analyzer.models.DataBlock;
 import djera.analyzer.models.PeekItemRequest;
 import djera.analyzer.models.S7AddressList;
+import djera.analyzer.helpers.ProgramNodeParser;
+import djera.analyzer.models.ProgramNode;
 import djera.control.Line;
 import djera.control.models.WSMAnnotation;
 import djera.control.serialization.RealtimeSerializable;
@@ -275,14 +277,17 @@ public class SessionManager extends RealtimeSerializable implements Serializable
 			ArrayList<S7AddressList> addressBook = s.rootObject != null ? s.rootObject.addressBookList : null;
 			boolean addressBookFinished = s.rootObject != null ? s.rootObject.addressBookFinished : false;
 			boolean addressBookCompiled = s.rootObject != null ? s.rootObject.addressBookCompiled : false;
+//			addressBookCompiled = false;
 			
 			HashMap<String, DBValue> flatList = new HashMap<>();
 			if ((addressBook != null && addressBookFinished && !addressBookCompiled) || firstPass) {
 				ArrayList<DataBlock> entireList = new ArrayList<>();
+				ArrayList<ProgramNode> programNodes = new ArrayList<>();
 				for (S7AddressList item : addressBook) {
 					int dbNumber = item.fetchDBNum();
 					long relationId = item.relationId;
-					if (dbNumber > 0 || relationId < IQMAREA) {
+					
+					if (item.isDataBlock() || relationId < IQMAREA) {
 						ArrayList<JsonNode> jsonObjects = item.getJsonValues();
 						ArrayList<DBValue> dbValues = parseFromJson(jsonObjects, dbNumber, item.relationId, flatList);
 						String name = item.fetchName();
@@ -293,7 +298,19 @@ public class SessionManager extends RealtimeSerializable implements Serializable
                             indexBlockRoot(dataBlock, flatList);
 						}
 					}
+					
+					if (item.isProgramBlock()) {
+						ArrayList<JsonNode> jsonObjects = item.getJsonValues();
+						for (JsonNode xml : jsonObjects) {
+//							System.out.println(xml.toPrettyString());
+//							System.out.println("----");
+						}
+						programNodes.add(ProgramNodeParser.parse(item.getJsonValues(), item.fetchName(), dbNumber, relationId));
+					}
+					
 				}
+				for (ProgramNode program : programNodes) ProgramNodeParser.bindAddresses(program, flatList.values());
+				s.updateProgramNodes(programNodes);
 				s.updateDbList(entireList);
 				s.updateHashMap(flatList);
 				s.rootObject.addressBookCompiled = true;
@@ -321,16 +338,18 @@ public class SessionManager extends RealtimeSerializable implements Serializable
 			return ret;
 		}
 		JsonNode part = match.path("BlockInterface").path("Part");
-		ret = parsePartMembers(part, new HashSet<JsonNode>(), relationId, new long[0], true, flatList);
+		Map<String, DBValue> interfaceMembers = new HashMap<>();
+		ret = parsePartMembers(part, new HashSet<JsonNode>(), relationId, new long[0], true, flatList, null, interfaceMembers);
+        applyInterfaceComments(nodes, interfaceMembers);
 		DBValue.assignOffsets(ret, dbNumber);
 		return ret;
 	}
 
 	private static ArrayList<DBValue> parsePartMembers(JsonNode part, Set<JsonNode> activeParts, long relationId, long[] parentLid, boolean dbReadable, HashMap<String, DBValue> flatList) {
-        return parsePartMembers(part, activeParts, relationId, parentLid, dbReadable, flatList, null);
+        return parsePartMembers(part, activeParts, relationId, parentLid, dbReadable, flatList, null, null);
     }
 
-    private static ArrayList<DBValue> parsePartMembers(JsonNode part, Set<JsonNode> activeParts, long relationId, long[] parentLid, boolean dbReadable, HashMap<String, DBValue> flatList, JsonNode enclosingSubParts) {
+    private static ArrayList<DBValue> parsePartMembers(JsonNode part, Set<JsonNode> activeParts, long relationId, long[] parentLid, boolean dbReadable, HashMap<String, DBValue> flatList, JsonNode enclosingSubParts, Map<String, DBValue> interfaceMembers) {
 		ArrayList<DBValue> ret = new ArrayList<>();
 		// Only guard the active path: sibling members may reuse the same subpart.
 		if (!part.isObject() || !activeParts.add(part)) return ret;
@@ -353,10 +372,10 @@ public class SessionManager extends RealtimeSerializable implements Serializable
                 for (JsonNode child : parts) {
                     String kind = memberAttribute(child, "Kind");
                     if ("BlockSource".equals(kind) || "DBSource".equals(kind) || "Values".equals(kind))
-                        ret.addAll(parsePartMembers(child, activeParts, relationId, parentLid, dbReadable, flatList));
+                        ret.addAll(parsePartMembers(child, activeParts, relationId, parentLid, dbReadable, flatList, null, interfaceMembers));
                 }
             } else if (parts.isObject()) {
-                ret.addAll(parsePartMembers(parts, activeParts, relationId, parentLid, dbReadable, flatList));
+                ret.addAll(parsePartMembers(parts, activeParts, relationId, parentLid, dbReadable, flatList, null, interfaceMembers));
             }
         }
 		if (members.isArray()) {
@@ -365,6 +384,13 @@ public class SessionManager extends RealtimeSerializable implements Serializable
 			// The XML decoder only creates an array for repeated elements.
 			ret.add(parseMember(members, subParts, activeParts, relationId, parentLid, dbReadable, flatList));
 		}
+        if (interfaceMembers != null && (members.isArray() || members.isObject())) {
+            for (int i = 0; i < ret.size(); i++) {
+                JsonNode member = members.isArray() ? members.path(i) : members;
+                String id = memberAttribute(member, "ID");
+                if (!id.isEmpty()) interfaceMembers.put(id, ret.get(i));
+            }
+        }
         applyReportedOffsets(ret, layout);
 		activeParts.remove(part);
 		return ret;
@@ -383,6 +409,28 @@ public class SessionManager extends RealtimeSerializable implements Serializable
             value.stringMaxLength = capacity;
         } else if (value.type == DBValue.DBValueType.STRING) {
             value.stringMaxLength = 254;
+        }
+    }
+
+    private static void applyInterfaceComments(List<JsonNode> documents, Map<String, DBValue> interfaceMembers) {
+        for (JsonNode document : documents) {
+            if (document == null) continue;
+            JsonNode parts = document.path("InterfaceLineComments").path("Part");
+            for (JsonNode part : parts.isArray() ? parts : Collections.singletonList(parts)) {
+                if (!"Comments".equals(memberAttribute(part, "Kind"))) continue;
+                JsonNode comments = part.path("Comment");
+                for (JsonNode comment : comments.isArray() ? comments : Collections.singletonList(comments)) {
+                    // Path identifies a Member ID in this interface, not its LID or a reused subpart ID.
+                    DBValue value = interfaceMembers.get(memberAttribute(comment, "Path"));
+                    if (value == null) continue;
+                    JsonNode entries = comment.path("DictEntry");
+                    for (JsonNode entry : entries.isArray() ? entries : Collections.singletonList(entries)) {
+                        if (entry.isMissingNode() || entry.isNull()) continue;
+                        String text = entry.isObject() ? entry.path("#text").asText("") : entry.asText("");
+                        value.comments.put(memberAttribute(entry, "Language"), text);
+                    }
+                }
+            }
         }
     }
 
@@ -439,7 +487,7 @@ public class SessionManager extends RealtimeSerializable implements Serializable
             } else if (hasSubPart) {
                 JsonNode subPart = findSubPart(subParts, memberAttribute(member, "SubPartIndex"));
                 if (subPart != null)
-                    value.children = parsePartMembers(subPart, activeParts, relationId, childPath, dbReadable, flatList, subParts);
+                    value.children = parsePartMembers(subPart, activeParts, relationId, childPath, dbReadable, flatList, subParts, null);
             }
             if (inlineMembers.isArray() || inlineMembers.isObject()) applyReportedOffsets(value.children, member);
         } else if (hasSubPart || isArray) {
@@ -471,14 +519,14 @@ public class SessionManager extends RealtimeSerializable implements Serializable
                         if (element.readable) flatList.put(element.memAddress, element);
                     }
                     // Reparse each element to avoid shared children and overwritten offsets.
-                    if (subPart != null) element.children = parsePartMembers(subPart, activeParts, relationId, element.lid.length > 0 ? element.lid : null, dbReadable, flatList, subParts);
+                    if (subPart != null) element.children = parsePartMembers(subPart, activeParts, relationId, element.lid.length > 0 ? element.lid : null, dbReadable, flatList, subParts, null);
                     value.children.add(element);
                 }
             } else {
                 value.type = DBValue.DBValueType.STRUCT;
                 if (subPart != null) {
                     value.structName = memberAttribute(subPart, "Block");
-                    value.children = parsePartMembers(subPart, activeParts, relationId, value.lid.length > 0 ? value.lid : null, dbReadable, flatList, subParts);
+                    value.children = parsePartMembers(subPart, activeParts, relationId, value.lid.length > 0 ? value.lid : null, dbReadable, flatList, subParts, null);
                 }
             }
         }

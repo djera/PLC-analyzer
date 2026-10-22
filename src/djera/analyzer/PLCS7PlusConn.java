@@ -752,8 +752,6 @@ public class PLCS7PlusConn implements Runnable {
 				this.sequenceNumber++;
 				break;
 			case S7PLUS_V3:
-//				System.out.println("HEX " + telegram.data.length);
-//				S7UtilsTests.printHex(telegram.data);
 				S7CommPlusPacket v3P = S7CommPlusPacket.parseTcpPayload(telegram.data);
 				this.processV3(v3P);
 			default:

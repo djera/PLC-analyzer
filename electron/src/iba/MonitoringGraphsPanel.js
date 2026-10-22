@@ -118,6 +118,12 @@ function SubgroupChart({ graphs, liveTime, limitHistory, timeDomain, onRemove, m
     return numericGraphs.reduce(([min, max], graph) => [Math.min(min, graph.yDomain[0]), Math.max(max, graph.yDomain[1])], [Infinity, -Infinity]);
   }, [graphs]);
   const [drag, setDrag] = useState(null);
+  const selectionBase = limitHistory ? liveTime - windowMs : timeDomain[0];
+  const selectionSpan = limitHistory ? windowMs : timeDomain[1] - timeDomain[0];
+  const selectedRange = drag ? [
+    selectionBase + Math.min(drag.start, drag.end) * selectionSpan,
+    selectionBase + Math.max(drag.start, drag.end) * selectionSpan
+  ] : null;
   const relativeTicks = useMemo(() => {
     const step = windowMs <= 10000 ? 1000 : windowMs === 30000 ? 5000 : 10000;
     return Array.from({ length: windowMs / step + 1 }, (_, index) => -windowMs + index * step);
@@ -171,52 +177,70 @@ function SubgroupChart({ graphs, liveTime, limitHistory, timeDomain, onRemove, m
         ))}
       </Box>
       {paused && (
-        <Box
-          aria-label="Drag to zoom paused graph"
-          onPointerDown={(event) => {
-            if (event.button !== 0) return;
-            event.preventDefault();
-            event.currentTarget.setPointerCapture(event.pointerId);
-            const bounds = event.currentTarget.getBoundingClientRect();
-            const start = Math.max(0, Math.min(1, (event.clientX - bounds.left) / bounds.width));
-            setDrag({ start, end: start });
-          }}
-          onPointerMove={(event) => {
-            if (!event.currentTarget.hasPointerCapture(event.pointerId)) return;
-            const bounds = event.currentTarget.getBoundingClientRect();
-            const end = Math.max(0, Math.min(1, (event.clientX - bounds.left) / bounds.width));
-            setDrag((current) => (current ? { ...current, end } : null));
-          }}
-          onPointerUp={(event) => {
-            if (!event.currentTarget.hasPointerCapture(event.pointerId)) return;
-            event.currentTarget.releasePointerCapture(event.pointerId);
-            const bounds = event.currentTarget.getBoundingClientRect();
-            const end = Math.max(0, Math.min(1, (event.clientX - bounds.left) / bounds.width));
-            if (drag && Math.abs(end - drag.start) * bounds.width >= 5) {
-              const startTime = limitHistory ? liveTime - windowMs : timeDomain[0];
-              const span = limitHistory ? windowMs : timeDomain[1] - timeDomain[0];
-              onZoom([startTime + Math.min(drag.start, end) * span, startTime + Math.max(drag.start, end) * span]);
-            }
-            setDrag(null);
-          }}
-          onPointerCancel={() => setDrag(null)}
-          onLostPointerCapture={() => setDrag(null)}
-          sx={{ position: 'absolute', left: 8, right: 6, top: 8, bottom: 30, zIndex: 1, cursor: 'crosshair', touchAction: 'none', userSelect: 'none' }}>
-          {drag && (
-            <Box
-              sx={{
-                position: 'absolute',
-                top: 0,
-                bottom: 0,
-                left: Math.min(drag.start, drag.end) * 100 + '%',
-                width: Math.abs(drag.end - drag.start) * 100 + '%',
-                bgcolor: '#8abaff33',
-                border: '1px solid #8abaff',
-                pointerEvents: 'none'
-              }}
-            />
-          )}
-        </Box>
+        <MuiTooltip
+          open={Boolean(drag)}
+          followCursor
+          describeChild
+          disableHoverListener
+          disableFocusListener
+          disableTouchListener
+          disableInteractive
+          placement="top-start"
+          TransitionProps={{ timeout: 0 }}
+          title={selectedRange ? (
+            <Box sx={{ fontSize: 11, fontVariantNumeric: 'tabular-nums' }}>
+              <div>From: {rangeTimeFormatter.format(selectedRange[0])}</div>
+              <div>To: {rangeTimeFormatter.format(selectedRange[1])}</div>
+              <div>Duration: {((selectedRange[1] - selectedRange[0]) / 1000).toFixed(3)} s</div>
+            </Box>
+          ) : ''}>
+          <Box
+            aria-label="Drag to zoom paused graph"
+            onPointerDown={(event) => {
+              if (event.button !== 0) return;
+              event.preventDefault();
+              event.currentTarget.setPointerCapture(event.pointerId);
+              const bounds = event.currentTarget.getBoundingClientRect();
+              const start = Math.max(0, Math.min(1, (event.clientX - bounds.left) / bounds.width));
+              setDrag({ start, end: start });
+            }}
+            onPointerMove={(event) => {
+              if (!event.currentTarget.hasPointerCapture(event.pointerId)) return;
+              const bounds = event.currentTarget.getBoundingClientRect();
+              const end = Math.max(0, Math.min(1, (event.clientX - bounds.left) / bounds.width));
+              setDrag((current) => (current ? { ...current, end } : null));
+            }}
+            onPointerUp={(event) => {
+              if (!event.currentTarget.hasPointerCapture(event.pointerId)) return;
+              event.currentTarget.releasePointerCapture(event.pointerId);
+              const bounds = event.currentTarget.getBoundingClientRect();
+              const end = Math.max(0, Math.min(1, (event.clientX - bounds.left) / bounds.width));
+              if (drag && Math.abs(end - drag.start) * bounds.width >= 5) {
+                const startTime = limitHistory ? liveTime - windowMs : timeDomain[0];
+                const span = limitHistory ? windowMs : timeDomain[1] - timeDomain[0];
+                onZoom([startTime + Math.min(drag.start, end) * span, startTime + Math.max(drag.start, end) * span]);
+              }
+              setDrag(null);
+            }}
+            onPointerCancel={() => setDrag(null)}
+            onLostPointerCapture={() => setDrag(null)}
+            sx={{ position: 'absolute', left: 8, right: 6, top: 8, bottom: 30, zIndex: 1, cursor: 'crosshair', touchAction: 'none', userSelect: 'none' }}>
+            {drag && (
+              <Box
+                sx={{
+                  position: 'absolute',
+                  top: 0,
+                  bottom: 0,
+                  left: Math.min(drag.start, drag.end) * 100 + '%',
+                  width: Math.abs(drag.end - drag.start) * 100 + '%',
+                  bgcolor: '#8abaff33',
+                  border: '1px solid #8abaff',
+                  pointerEvents: 'none'
+                }}
+              />
+            )}
+          </Box>
+        </MuiTooltip>
       )}
       <ResponsiveContainer width="100%" height="100%">
         <LineChart data={chartData} margin={{ top: 8, right: 6, left: 8, bottom: 0 }}>
@@ -503,7 +527,7 @@ function MonitoringGraphsPanel({ groups, graphs, onRemove, onRefresh, limitHisto
         </Box>
       </Box>
       {(recordedTimeDomain || displayGraphs.length > 0) && (
-        <Box aria-label="Visible graph time range" sx={{ display: 'flex', flexWrap: 'wrap', gap: '2px 16px', px: 1.5, py: 0.5, borderTop: '1px solid #344154', color: 'text.secondary', fontSize: 11, fontVariantNumeric: 'tabular-nums' }}>
+        <Box aria-label="Visible graph time range" sx={{ display: 'flex', flexWrap: 'wrap', gap: '2px 16px', px: 1.5, py: 0.5, borderTop: '1px solid #344154', color: 'text.secondary', fontSize: 11, fontVariantNumeric: 'tabular-nums', '& > span': { flex: '0 0 270px', maxWidth: '100%' } }}>
           <span>From: {rangeTimeFormatter.format(visibleRange[0])}</span>
           <span>To: {rangeTimeFormatter.format(visibleRange[1])}</span>
         </Box>

@@ -66,7 +66,10 @@ function MonitoringNode({
     return null;
   const branch = object && (!valueEntry || structEntry);
   const displayLabel = databaseEntry ? `${value.name ?? label}${Number(value.dbNumber) === 0 ? '' : ` (DB${value.dbNumber ?? ''})`}` : valueEntry ? String(value.name ?? label) : label;
-  const debugLabel = showWriteInputs && object && !Array.isArray(value) ? `${displayLabel} [${value.memAddress ?? 'no memAddress'}]` : displayLabel;
+  const comments = valueEntry ? value.comments ?? {} : {};
+  const comment = [comments['en-US'], ...Object.values(comments)].find((text) => typeof text === 'string' && text.trim())?.trim() ?? '';
+  const addressLabel = showWriteInputs && object && !Array.isArray(value) ? `${displayLabel} [${value.memAddress ?? 'no memAddress'}]` : displayLabel;
+  const debugLabel = comment ? `${addressLabel} - Comment: "${comment}"` : addressLabel;
   const selected = !structEntry && (selectedObjectPathSet?.has(JSON.stringify(keyPath)) || false);
   const entries = branch
     ? Object.entries(value)

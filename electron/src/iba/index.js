@@ -16,6 +16,7 @@ import MonitoringTable from './MonitoringTable';
 import { createPeekPayload } from './peekItem';
 import SortableGroupItems, { moveGroupItem, withDefaultSubgroup } from './SortableGroupItems';
 import LiveMonitoringGraphs from './LiveMonitoringGraphs';
+import ProgramBlocks from './ProgramBlocks';
 import RecordedSessions from './RecordedSessions';
 import RecordedSignals from './RecordedSignals';
 import RecordedMonitoringGraphs from './RecordedMonitoringGraphs';
@@ -107,7 +108,7 @@ const getSessionObservedObjects = (ip, monitoring, data) => {
 };
 function IBA(props) {
   const { embedded: embeddedInInfotainment = false } = props;
-  const { sendMessage, sendPacket, sessions, groups, setGroups, observingResponses, connected, incomingKBps, ws, clientUUID, readingStore, wsEndpoint } = useIbaWebSocket();
+  const { sendMessage, sendPacket, sessions, groups, setGroups, observingResponses, programResponses, connected, incomingKBps, ws, clientUUID, readingStore, wsEndpoint } = useIbaWebSocket();
   const [monitoringObjects, setMonitoringObjects] = useState({});
   const [selectedSession, setSelectedSession] = useState(null);
   const [selectedRecordingSession, setSelectedRecordingSession] = useState(null);
@@ -375,7 +376,7 @@ function IBA(props) {
                   </Typography>
                 </Box>
                 <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap', minWidth: 0 }}>
-                  {['address-book', 'graph', 'records'].map((view) => (
+                  {['address-book', 'program', 'graph', 'records'].map((view) => (
                     <Button key={view} variant={activeView === view ? 'contained' : 'outlined'} aria-pressed={activeView === view} onClick={() => setActiveView(view)}>
                       {view === 'address-book' ? 'ADDRESS BOOK' : view.toUpperCase()}
                     </Button>
@@ -395,7 +396,7 @@ function IBA(props) {
                       '&:focus-within': { borderColor: 'primary.main', boxShadow: '0 0 0 1px #8abaff' }
                     }}>
                     <Typography component="span" sx={{ position: 'absolute', top: -9, left: 8, px: 0.5, bgcolor: 'background.paper', color: 'text.secondary', fontSize: 11 }}>
-                      DB number or name
+                      {activeView === 'program' ? 'Program number or name' : 'DB number or name'}
                     </Typography>
                     <Box
                       component="input"
@@ -432,6 +433,10 @@ function IBA(props) {
                       {error || (sessionKeys.length ? 'Select an open session to view its monitoring data.' : 'No open sessions.')}
                     </Box>
                   ))}
+                {activeView === 'program' && <ProgramBlocks key={selectedSession || 'none'} ip={hasSelectedSession ? selectedSession : null}
+                  schemaHash={monitoringObjects[selectedSession]?.schemaHash} responses={programResponses} connected={connected}
+                  plcConnected={monitoringObjects[selectedSession]?.connected === true}
+                  sendPacket={sendPacket} clientUUID={clientUUID} readingStore={readingStore} filter={databaseFilter} />}
                 <LiveMonitoringGraphs groups={groups} readingStore={readingStore} visible={activeView === 'graph'} />
                 {activeView === 'records' && <RecordedMonitoringGraphs key={selectedRecordingSession?.recordingId} session={selectedRecordingSession} wsEndpoint={wsEndpoint} {...recordedSignals} />}
               </Box>

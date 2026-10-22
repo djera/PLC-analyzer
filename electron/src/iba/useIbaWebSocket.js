@@ -71,6 +71,7 @@ export default function useIbaWebSocket() {
       });
   }, [sessions, groups, cacheReady, endpoint]);
   const [observingResponses, setObservingResponses] = useState({});
+  const [programResponses, setProgramResponses] = useState({});
   const [ws, setWs] = useState({ 'current-iba-state': null });
   const [connected, setConnected] = useState(false);
   const [incomingKBps, setIncomingKBps] = useState(0);
@@ -184,7 +185,9 @@ export default function useIbaWebSocket() {
         if (message?.identifier === 'request-data') {
           if (message.clientUUID !== clientUUID || typeof message.ip !== 'string' || !message.ip.trim()) return;
           const { ip, data, dataType } = message;
-          if (dataType === 'session') {
+          if (dataType === 'programs' && Array.isArray(data)) {
+            setProgramResponses((current) => ({ ...current, [ip]: { items: data, receivedAt: Date.now() } }));
+          } else if (dataType === 'session') {
             try {
               const session = decodeSessionData(data);
               readingStore.seed(ip, session);
@@ -263,5 +266,5 @@ export default function useIbaWebSocket() {
       disconnect();
     };
   }, [clientUUID, currentSchema, sendMessage, readingStore, updateSessions, cacheReady, endpoint]);
-  return { sendMessage, sendPacket, sessions, groups, setGroups, observingResponses, ws, connected, incomingKBps, clientUUID, readingStore, wsEndpoint: endpoint.toString() };
+  return { sendMessage, sendPacket, sessions, groups, setGroups, observingResponses, programResponses, ws, connected, incomingKBps, clientUUID, readingStore, wsEndpoint: endpoint.toString() };
 }

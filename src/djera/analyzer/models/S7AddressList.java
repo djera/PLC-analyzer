@@ -75,7 +75,17 @@ public class S7AddressList extends RealtimeSerializable {
 		}
 		return 0;
 	}
+	
+	public boolean isDataBlock() {
+		if (this.initObject != null) return this.initObject.isDataBlock(false, 0x0L);
+		return false;
+	}
 
+	public boolean isProgramBlock() {
+		if (this.initObject != null) return this.initObject.isProgramBlock(false, 0x0L);
+		return false;
+	}
+	
 	public ArrayList<JsonNode> getJsonValues() {
 		ArrayList<JsonNode> ret = new ArrayList<>();
 		for (Attribute value : this.detailedObject.attributes) {

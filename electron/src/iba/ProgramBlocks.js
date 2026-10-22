@@ -1,0 +1,125 @@
+import { useCallback, useEffect, useState } from 'react';
+import Box from '@mui/material/Box';
+import Button from '@mui/material/Button';
+import CircularProgress from '@mui/material/CircularProgress';
+import Dialog from '@mui/material/Dialog';
+import DialogContent from '@mui/material/DialogContent';
+import DialogTitle from '@mui/material/DialogTitle';
+import IconButton from '@mui/material/IconButton';
+import Table from '@mui/material/Table';
+import TableBody from '@mui/material/TableBody';
+import TableCell from '@mui/material/TableCell';
+import TableHead from '@mui/material/TableHead';
+import TableRow from '@mui/material/TableRow';
+import Typography from '@mui/material/Typography';
+import CloseIcon from '@mui/icons-material/Close';
+import SearchIcon from '@mui/icons-material/Search';
+import RefreshIcon from '@mui/icons-material/Refresh';
+import LadderDiagram from './LadderDiagram';
+import { captureCoilSnapshot } from './programGraph';
+
+function SnapshotDetails({ snapshot, onRefresh, onClear, connected }) {
+  const target = snapshot.nodes[snapshot.coilId];
+  const contacts = Object.values(snapshot.nodes).filter((node) => node.kind === 'CONTACT');
+  const unavailable = Object.values(snapshot.samples).filter((sample) => sample.state === 'UNKNOWN');
+  return (
+    <Box sx={{ p: 1.5, mb: 2, border: '1px solid #617189', borderRadius: 1 }}>
+      <Box sx={{ display: 'flex', gap: 1, alignItems: 'center', flexWrap: 'wrap' }}>
+        <Typography sx={{ fontWeight: 600, flex: 1 }}>Why {target?.operand?.name || 'this coil'}? Expected: {target?.expectedValue} · Observed: {target?.operand?.state || 'UNKNOWN'}</Typography>
+        <Button size="small" disabled={!connected} onClick={onRefresh}>Capture again</Button>
+        <Button size="small" onClick={onClear}>Clear snapshot</Button>
+      </Box>
+      <Typography color="text.secondary" sx={{ mt: 0.5, fontSize: 12 }}>
+        Captured {new Date(snapshot.capturedAt).toLocaleString()}. These are the latest observed samples and may span PLC scans. An inline coil passes power onward; its stored value does not gate the next coil.
+      </Typography>
+      {snapshot.blockingContactIds.length > 0 && <Typography sx={{ mt: 1, color: '#ff9e9e', fontSize: 13 }}>
+        Contacts blocking the traced paths: {snapshot.blockingContactIds.map((id) => snapshot.nodes[id].operand?.name || id).join(', ')}. Parallel paths are alternatives.
+      </Typography>}
+      {unavailable.length > 0 && <Typography sx={{ mt: 1, color: 'warning.main', fontSize: 12 }}>
+        Unknown readings: {unavailable.map((sample) => sample.name + ' (' + sample.reason + ')').join(', ')}. Observe these signals in the address book, then capture again.
+      </Typography>}
+      {snapshot.issues.length > 0 && <Typography color="warning.main" sx={{ mt: 1, fontSize: 12 }}>{snapshot.issues.join(' · ')}</Typography>}
+      {contacts.length > 0 && <Table size="small" aria-label="Upstream contact snapshot">
+        <TableHead><TableRow><TableCell>Contact</TableCell><TableCell>Address</TableCell><TableCell>Observed</TableCell><TableCell>Closes when</TableCell><TableCell>Conducts</TableCell></TableRow></TableHead>
+        <TableBody>{contacts.map((node) => <TableRow key={node.id}>
+          <TableCell>{node.operand?.name || node.id}</TableCell><TableCell>{node.operand?.address}</TableCell>
+          <TableCell>{node.operand?.state || 'UNKNOWN'}</TableCell><TableCell>{node.negated ? 'OFF (negated)' : 'ON'}</TableCell>
+          <TableCell>{node.condition}</TableCell>
+        </TableRow>)}</TableBody>
+      </Table>}
+    </Box>
+  );
+}
+
+export default function ProgramBlocks({ ip, schemaHash, responses, connected, plcConnected, sendPacket, clientUUID, readingStore, filter = '' }) {
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState('');
+  const [selectedId, setSelectedId] = useState(null);
+  const [snapshot, setSnapshot] = useState(null);
+  const response = responses[ip];
+  const programs = response?.items || [];
+  const selected = programs.find((program) => program.relationId === selectedId);
+  const request = useCallback(() => {
+    if (!ip || !connected) return;
+    if (sendPacket({ identifier: 'request-data', clientUUID, type: 'programs', ip })) {
+      setPending(true);
+      setError('');
+    }
+  }, [ip, connected, sendPacket, clientUUID]);
+  useEffect(() => { request(); }, [request, schemaHash]);
+  useEffect(() => { if (response) { setPending(false); setError(''); } }, [response]);
+  useEffect(() => {
+    if (!pending) return undefined;
+    const timeout = setTimeout(() => { setPending(false); setError('No program response received. Check the core connection and refresh.'); }, 10000);
+    return () => clearTimeout(timeout);
+  }, [pending]);
+  useEffect(() => { setSnapshot(null); }, [selected]);
+  const capture = (network, coilId) => {
+    setSnapshot(captureCoilSnapshot(selected, network, coilId, (address) => readingStore.get(ip, address), connected && plcConnected));
+  };
+  const query = filter.trim().toLowerCase();
+  const visible = programs.filter((program) => !query || [program.name, program.blockNumber, 'FC' + program.blockNumber]
+    .some((value) => String(value).toLowerCase().includes(query)));
+  if (!ip) return <Box sx={{ p: 3, color: 'text.secondary' }}>Select an open session to view its program blocks.</Box>;
+  return (
+    <Box sx={{ flex: 1, minHeight: 0, overflow: 'auto' }}>
+      <Box sx={{ px: 2, py: 1, display: 'flex', alignItems: 'center', gap: 1 }}>
+        <Typography sx={{ flex: 1, fontSize: 13 }}>Program blocks · {ip}</Typography>
+        {pending && <CircularProgress size={18} aria-label="Loading program blocks" />}
+        <Button startIcon={<RefreshIcon />} disabled={!connected || pending} onClick={request}>Refresh</Button>
+      </Box>
+      {!connected && <Typography color="warning.main" sx={{ px: 2, pb: 1 }}>Disconnected. Showing the last received program definitions.</Typography>}
+      {error && <Typography color="error" sx={{ px: 2, pb: 1 }}>{error}</Typography>}
+      <Table size="small" aria-label="Program blocks">
+        <TableHead><TableRow><TableCell>Block</TableCell><TableCell>Name</TableCell><TableCell>Networks</TableCell><TableCell align="right">Diagram</TableCell></TableRow></TableHead>
+        <TableBody>
+          {visible.map((program) => <TableRow key={program.relationId} hover>
+            <TableCell>FC{program.blockNumber}</TableCell><TableCell>{program.name}</TableCell><TableCell>{program.networks.length}</TableCell>
+            <TableCell align="right"><IconButton aria-label={'Open ladder diagram for ' + program.name}
+              onClick={() => { setSnapshot(null); setSelectedId(program.relationId); }}><SearchIcon /></IconButton></TableCell>
+          </TableRow>)}
+          {!pending && !visible.length && <TableRow><TableCell colSpan={4} sx={{ py: 3, color: 'text.secondary' }}>
+            {query ? 'No matching program blocks.' : 'No program blocks loaded. Read the PLC address book, then refresh.'}
+          </TableCell></TableRow>}
+        </TableBody>
+      </Table>
+      <Dialog open={Boolean(selected)} onClose={() => setSelectedId(null)} fullWidth maxWidth="xl" scroll="paper" aria-labelledby="program-diagram-title">
+        <DialogTitle id="program-diagram-title" sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+          <Box component="span" sx={{ flex: 1 }}>{selected?.name} · {ip}</Box>
+          <IconButton aria-label="Close ladder diagram" onClick={() => setSelectedId(null)}><CloseIcon /></IconButton>
+        </DialogTitle>
+        <DialogContent dividers sx={{ minHeight: '65vh' }}>
+          <Typography color="text.secondary" sx={{ mb: 2, fontSize: 13 }}>Click a coil to capture and trace its upstream signals. Gray means the reading is unavailable; it does not mean OFF.</Typography>
+          {selected && snapshot && <SnapshotDetails snapshot={snapshot} connected={connected && plcConnected} onClear={() => setSnapshot(null)}
+            onRefresh={() => {
+              const network = selected.networks.find((item) => item.refId === snapshot.networkRefId);
+              if (network) capture(network, snapshot.coilId);
+            }} />}
+          {selected?.networks.map((network) => <LadderDiagram key={network.refId} program={selected} network={network}
+            snapshot={snapshot?.networkRefId === network.refId ? snapshot : null} onSelectCoil={capture} />)}
+          {selected && !selected.networks.length && <Typography color="text.secondary">No ladder networks were decoded for this block.</Typography>}
+        </DialogContent>
+      </Dialog>
+    </Box>
+  );
+}

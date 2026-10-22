@@ -4,6 +4,8 @@ import java.io.*;
 import java.nio.charset.StandardCharsets;
 import java.security.*;
 import java.util.List;
+import java.util.Map;
+import java.util.TreeMap;
 
 import djera.analyzer.models.DBValue;
 import djera.analyzer.models.DataBlock;
@@ -38,7 +40,7 @@ final class SessionSchemaHash {
                 public void write(int value) { }
                 public void write(byte[] bytes, int offset, int length) { }
             }, digest));
-            text(out, "iba-schema-v3");
+            text(out, "iba-schema-v4");
             out.writeInt(blocks == null ? -1 : blocks.size());
             if (blocks != null) for (DataBlock block : blocks) {
                 out.writeBoolean(block != null);
@@ -60,7 +62,7 @@ final class SessionSchemaHash {
         }
     }
 
-    private static void members(DataOutputStream out, List<DBValue> values, boolean countChildren, boolean includeStringCapacity) throws IOException {
+    private static void members(DataOutputStream out, List<DBValue> values, boolean countChildren, boolean includeSchemaMetadata) throws IOException {
         out.writeInt(values == null ? -1 : values.size());
         if (values == null) return;
         for (DBValue value : values) {
@@ -68,8 +70,16 @@ final class SessionSchemaHash {
             if (value == null) continue;
             text(out, value.name);
             text(out, value.structName);
+            if (includeSchemaMetadata) {
+                Map<String, String> comments = value.comments == null ? new TreeMap<>() : new TreeMap<>(value.comments);
+                out.writeInt(comments.size());
+                for (Map.Entry<String, String> comment : comments.entrySet()) {
+                    text(out, comment.getKey());
+                    text(out, comment.getValue());
+                }
+            }
             text(out, value.type == null ? null : value.type.name());
-            if (includeStringCapacity && value.type == DBValue.DBValueType.STRING)
+            if (includeSchemaMetadata && value.type == DBValue.DBValueType.STRING)
                 out.writeInt(value.stringMaxLength == null ? -1 : value.stringMaxLength);
             text(out, value.rid);
             text(out, value.offset);
@@ -79,7 +89,7 @@ final class SessionSchemaHash {
             out.writeBoolean(value.readable);
             out.writeInt(value.lid == null ? -1 : value.lid.length);
             if (value.lid != null) for (long lid : value.lid) out.writeLong(lid);
-            if (countChildren) members(out, value.children, countChildren, includeStringCapacity);
+            if (countChildren) members(out, value.children, countChildren, includeSchemaMetadata);
         }
     }
 
