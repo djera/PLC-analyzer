@@ -199,8 +199,7 @@ public class PLCS7PlusConn implements Runnable {
             requireRange(stitched, packetStart, 4, "TPKT header");
 
             // TPKT: 03 00 <packet length:u16>
-            if (u8(stitched, packetStart) != 0x03
-                    || u8(stitched, packetStart + 1) != 0x00) {
+            if (u8(stitched, packetStart) != 0x03 || u8(stitched, packetStart + 1) != 0x00) {
                 throw new IllegalArgumentException(
                     "Invalid TPKT header at offset " + packetStart
                 );
