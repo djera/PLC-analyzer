@@ -1,4 +1,4 @@
-const OMIT = new Set(['actualValue', 'actualValues', 'lastUpdateTime', 'receivedAt', 'stale', 'connectionState', 'connected', 'running', 'history', 'graphs']);
+const OMIT = new Set(['actualValue', 'actualValues', 'lastUpdateTime', 'receivedAt', 'stale', 'connectionState', 'connected', 'lastException', 'running', 'history', 'graphs']);
 const snapshots = new WeakMap();
 const serializedSnapshots = new WeakMap();
 

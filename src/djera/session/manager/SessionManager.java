@@ -79,6 +79,7 @@ public class SessionManager extends RealtimeSerializable implements Serializable
         sessionState.put("sessionHash", hashes.get(entry.getKey()));
         sessionState.put("connectionState", session.connectionState);
         sessionState.put("connected", session.connected);
+        sessionState.put("lastException", session.lastException);
         sessionStates.put(entry.getKey(), sessionState);
         Map<String, Object> recordingState = new LinkedHashMap<>();
         RecordingSession recording = session.recordingSession;

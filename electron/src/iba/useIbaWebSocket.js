@@ -225,9 +225,10 @@ export default function useIbaWebSocket() {
                   const session = exists ? current[ip] : { schemaHash: 0 };
                   const connectionState = state.sessions[ip]?.connectionState;
                   const connected = state.sessions[ip]?.connected === true;
-                  if (!exists || session.connectionState !== connectionState || session.connected !== connected) {
+                  const lastException = state.sessions[ip]?.lastException ?? '';
+                  if (!exists || session.connectionState !== connectionState || session.connected !== connected || session.lastException !== lastException) {
                     changed = true;
-                    return [ip, { ...session, connectionState, connected }];
+                    return [ip, { ...session, connectionState, connected, lastException }];
                   }
                   return [ip, session];
                 })

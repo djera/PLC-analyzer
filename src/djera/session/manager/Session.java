@@ -45,6 +45,7 @@ public class Session extends RealtimeSerializable implements Serializable, djera
 	public volatile boolean connected;
 	public volatile String connectionState = PLCS7PlusConn.ConnectionState.NO_CONNECTION.name();
 	public volatile int lastError;
+	public transient volatile String lastException = "";
 	public volatile ArrayList<DataBlock> dbList = new ArrayList<DataBlock>();
 	public transient volatile ArrayList<ProgramNode> programNodes = new ArrayList<>();
     public volatile String schemaHash = SessionSchemaHash.calculate(dbList);
@@ -74,6 +75,7 @@ public class Session extends RealtimeSerializable implements Serializable, djera
 		connected = false;
 		connectionState = PLCS7PlusConn.ConnectionState.NO_CONNECTION.name();
 		lastError = 0;
+		lastException = "";
 		rootObject = null;
 		flatList = new HashMap<>();
 		programNodes = new ArrayList<>();
@@ -108,6 +110,7 @@ public class Session extends RealtimeSerializable implements Serializable, djera
 		this.running = false;
 		this.connected = false;
 		this.connectionState = PLCS7PlusConn.ConnectionState.NO_CONNECTION.name();
+		this.lastException = "";
 	}
 
 	public synchronized void start() {
@@ -242,6 +245,7 @@ public class Session extends RealtimeSerializable implements Serializable, djera
 			captured.put("connected", connected);
 			captured.put("connectionState", connectionState);
 			captured.put("lastError", lastError);
+			captured.put("lastException", lastException);
 			captured.put("dbList", dbList);
             captured.put("schemaHash", schemaHash);
 			captured.put("observingList", observingList);

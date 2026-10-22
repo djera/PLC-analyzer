@@ -580,7 +580,13 @@ function IBA(props) {
                             component="span"
                             role="img"
                             aria-label={monitoringObjects[sessionKey]?.connected === true ? 'Connected' : 'Disconnected'}
-                            title={monitoringObjects[sessionKey]?.connected === true ? 'Connected' : 'Disconnected'}
+                            title={
+                              monitoringObjects[sessionKey]?.connected === true
+                                ? 'Connected'
+                                : monitoringObjects[sessionKey]?.lastException
+                                  ? `Disconnected\nLast exception: ${monitoringObjects[sessionKey].lastException}`
+                                  : 'Disconnected'
+                            }
                             sx={{
                               ml: 'auto',
                               width: 14,

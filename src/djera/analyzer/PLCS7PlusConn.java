@@ -142,6 +142,7 @@ public class PLCS7PlusConn implements Runnable {
             this.connected = true;
             this.connectionState = ConnectionState.TCP_CONNECTION;
         } catch (IOException e) {
+            if (running) owner.lastException = e.toString();
             closeTransport();
         	this.lastError = errTCPConnectionFailed;
         }       
@@ -155,6 +156,7 @@ public class PLCS7PlusConn implements Runnable {
             this.outStream.write(buffer,0,buffer.length);
             this.outStream.flush();
         } catch (IOException ex) {
+            if (running) owner.lastException = ex.toString();
             this.lastError = errTCPDataSend; 
             closeTransport();
         }
@@ -714,7 +716,10 @@ public class PLCS7PlusConn implements Runnable {
 				}
 				this.byteBuffer.compact();
 			} catch (IOException e) {
-				if (running) e.printStackTrace();
+				if (running) {
+					owner.lastException = e.toString();
+					e.printStackTrace();
+				}
 				closeTransport();
 			}
 			
@@ -725,6 +730,9 @@ public class PLCS7PlusConn implements Runnable {
 				break;
 			}
 		}
+		} catch (RuntimeException | Error e) {
+			if (running) owner.lastException = e.toString();
+			throw e;
 		} finally {
 			closeTransport();
 		}
@@ -811,6 +819,7 @@ public class PLCS7PlusConn implements Runnable {
 							ArrayList<DBValue> flatten = DBValue.flattenChildren(this.owner.peekItem);
 							this.owner.updatePackedVariables(this.rootObject, v3p, flatten);
 						} catch (Exception e) {
+							if (running) owner.lastException = e.toString();
 							e.printStackTrace();
 						}
 						this.owner.peekItem = null;
