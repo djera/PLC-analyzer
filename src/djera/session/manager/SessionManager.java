@@ -642,7 +642,7 @@ public class SessionManager extends RealtimeSerializable implements Serializable
 	public void refreshSession(AnalyzerFrontendRequest ifr) {
 		Session s = this.sessions.get(ifr.ip);
 		if (s == null) return;
-		if (s.connection == null) {
+		if (s.connection == null || !s.isRunning()) {
 			s.start();
 			return;
 		}
