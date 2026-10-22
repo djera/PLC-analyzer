@@ -338,18 +338,13 @@ public class SessionManager extends RealtimeSerializable implements Serializable
 			return ret;
 		}
 		JsonNode part = match.path("BlockInterface").path("Part");
-		Map<String, DBValue> interfaceMembers = new HashMap<>();
-		ret = parsePartMembers(part, new HashSet<JsonNode>(), relationId, new long[0], true, flatList, null, interfaceMembers);
-        applyInterfaceComments(nodes, interfaceMembers);
+		Map<String, Map<String, String>> interfaceComments = parseInterfaceComments(nodes);
+		ret = parsePartMembers(part, new HashSet<JsonNode>(), relationId, new long[0], true, flatList, null, "", interfaceComments);
 		DBValue.assignOffsets(ret, dbNumber);
 		return ret;
 	}
 
-	private static ArrayList<DBValue> parsePartMembers(JsonNode part, Set<JsonNode> activeParts, long relationId, long[] parentLid, boolean dbReadable, HashMap<String, DBValue> flatList) {
-        return parsePartMembers(part, activeParts, relationId, parentLid, dbReadable, flatList, null, null);
-    }
-
-    private static ArrayList<DBValue> parsePartMembers(JsonNode part, Set<JsonNode> activeParts, long relationId, long[] parentLid, boolean dbReadable, HashMap<String, DBValue> flatList, JsonNode enclosingSubParts, Map<String, DBValue> interfaceMembers) {
+    private static ArrayList<DBValue> parsePartMembers(JsonNode part, Set<JsonNode> activeParts, long relationId, long[] parentLid, boolean dbReadable, HashMap<String, DBValue> flatList, JsonNode enclosingSubParts, String parentMemberPath, Map<String, Map<String, String>> interfaceComments) {
 		ArrayList<DBValue> ret = new ArrayList<>();
 		// Only guard the active path: sibling members may reuse the same subpart.
 		if (!part.isObject() || !activeParts.add(part)) return ret;
@@ -372,25 +367,18 @@ public class SessionManager extends RealtimeSerializable implements Serializable
                 for (JsonNode child : parts) {
                     String kind = memberAttribute(child, "Kind");
                     if ("BlockSource".equals(kind) || "DBSource".equals(kind) || "Values".equals(kind))
-                        ret.addAll(parsePartMembers(child, activeParts, relationId, parentLid, dbReadable, flatList, null, interfaceMembers));
+                        ret.addAll(parsePartMembers(child, activeParts, relationId, parentLid, dbReadable, flatList, null, parentMemberPath, interfaceComments));
                 }
             } else if (parts.isObject()) {
-                ret.addAll(parsePartMembers(parts, activeParts, relationId, parentLid, dbReadable, flatList, null, interfaceMembers));
+                ret.addAll(parsePartMembers(parts, activeParts, relationId, parentLid, dbReadable, flatList, null, parentMemberPath, interfaceComments));
             }
         }
 		if (members.isArray()) {
-			for (JsonNode member : members) ret.add(parseMember(member, subParts, activeParts, relationId, parentLid, dbReadable, flatList));
+			for (JsonNode member : members) ret.add(parseMember(member, subParts, activeParts, relationId, parentLid, dbReadable, flatList, parentMemberPath, interfaceComments));
 		} else if (members.isObject()) {
 			// The XML decoder only creates an array for repeated elements.
-			ret.add(parseMember(members, subParts, activeParts, relationId, parentLid, dbReadable, flatList));
+			ret.add(parseMember(members, subParts, activeParts, relationId, parentLid, dbReadable, flatList, parentMemberPath, interfaceComments));
 		}
-        if (interfaceMembers != null && (members.isArray() || members.isObject())) {
-            for (int i = 0; i < ret.size(); i++) {
-                JsonNode member = members.isArray() ? members.path(i) : members;
-                String id = memberAttribute(member, "ID");
-                if (!id.isEmpty()) interfaceMembers.put(id, ret.get(i));
-            }
-        }
         applyReportedOffsets(ret, layout);
 		activeParts.remove(part);
 		return ret;
@@ -412,7 +400,8 @@ public class SessionManager extends RealtimeSerializable implements Serializable
         }
     }
 
-    private static void applyInterfaceComments(List<JsonNode> documents, Map<String, DBValue> interfaceMembers) {
+    private static Map<String, Map<String, String>> parseInterfaceComments(List<JsonNode> documents) {
+        Map<String, Map<String, String>> result = new HashMap<>();
         for (JsonNode document : documents) {
             if (document == null) continue;
             JsonNode parts = document.path("InterfaceLineComments").path("Part");
@@ -420,18 +409,19 @@ public class SessionManager extends RealtimeSerializable implements Serializable
                 if (!"Comments".equals(memberAttribute(part, "Kind"))) continue;
                 JsonNode comments = part.path("Comment");
                 for (JsonNode comment : comments.isArray() ? comments : Collections.singletonList(comments)) {
-                    // Path identifies a Member ID in this interface, not its LID or a reused subpart ID.
-                    DBValue value = interfaceMembers.get(memberAttribute(comment, "Path"));
-                    if (value == null) continue;
+                    String path = memberAttribute(comment, "Path").trim();
+                    if (path.isEmpty()) continue;
+                    Map<String, String> translations = result.computeIfAbsent(path, key -> new LinkedHashMap<>());
                     JsonNode entries = comment.path("DictEntry");
                     for (JsonNode entry : entries.isArray() ? entries : Collections.singletonList(entries)) {
                         if (entry.isMissingNode() || entry.isNull()) continue;
                         String text = entry.isObject() ? entry.path("#text").asText("") : entry.asText("");
-                        value.comments.put(memberAttribute(entry, "Language"), text);
+                        translations.put(memberAttribute(entry, "Language"), text);
                     }
                 }
             }
         }
+        return result;
     }
 
     private static void applyReportedOffsets(List<DBValue> values, JsonNode layout) {
@@ -444,9 +434,15 @@ public class SessionManager extends RealtimeSerializable implements Serializable
         }
     }
 
-    private static DBValue parseMember(JsonNode member, JsonNode subParts, Set<JsonNode> activeParts, long relationId, long[] parentLid, boolean dbReadable, HashMap<String, DBValue> flatList) {
+    private static DBValue parseMember(JsonNode member, JsonNode subParts, Set<JsonNode> activeParts, long relationId, long[] parentLid, boolean dbReadable, HashMap<String, DBValue> flatList, String parentMemberPath, Map<String, Map<String, String>> interfaceComments) {
         DBValue value = new DBValue();
         value.name = memberAttribute(member, "Name");
+        // Comment paths use declaration IDs, independently of the LIDs used to read values.
+        String memberId = memberAttribute(member, "ID").trim();
+        String memberPath = memberId.isEmpty() ? parentMemberPath
+                : parentMemberPath.isEmpty() ? memberId : parentMemberPath + ":" + memberId;
+        Map<String, String> comments = interfaceComments.get(memberPath);
+        if (!memberId.isEmpty() && comments != null) value.comments.putAll(comments);
         String localLid = memberAttribute(member, "LID").trim();
         if (parentLid != null && !localLid.isEmpty()) {
             long id = localLid.startsWith("0x") || localLid.startsWith("0X")
@@ -481,13 +477,13 @@ public class SessionManager extends RealtimeSerializable implements Serializable
             long[] childPath = section ? parentLid : (value.lid.length > 0 ? value.lid : null);
             if (inlineMembers.isArray()) {
                 for (JsonNode child : inlineMembers)
-                    value.children.add(parseMember(child, subParts, activeParts, relationId, childPath, dbReadable, flatList));
+                    value.children.add(parseMember(child, subParts, activeParts, relationId, childPath, dbReadable, flatList, memberPath, interfaceComments));
             } else if (inlineMembers.isObject()) {
-                value.children.add(parseMember(inlineMembers, subParts, activeParts, relationId, childPath, dbReadable, flatList));
+                value.children.add(parseMember(inlineMembers, subParts, activeParts, relationId, childPath, dbReadable, flatList, memberPath, interfaceComments));
             } else if (hasSubPart) {
                 JsonNode subPart = findSubPart(subParts, memberAttribute(member, "SubPartIndex"));
                 if (subPart != null)
-                    value.children = parsePartMembers(subPart, activeParts, relationId, childPath, dbReadable, flatList, subParts, null);
+                    value.children = parsePartMembers(subPart, activeParts, relationId, childPath, dbReadable, flatList, subParts, memberPath, interfaceComments);
             }
             if (inlineMembers.isArray() || inlineMembers.isObject()) applyReportedOffsets(value.children, member);
         } else if (hasSubPart || isArray) {
@@ -519,14 +515,14 @@ public class SessionManager extends RealtimeSerializable implements Serializable
                         if (element.readable) flatList.put(element.memAddress, element);
                     }
                     // Reparse each element to avoid shared children and overwritten offsets.
-                    if (subPart != null) element.children = parsePartMembers(subPart, activeParts, relationId, element.lid.length > 0 ? element.lid : null, dbReadable, flatList, subParts, null);
+                    if (subPart != null) element.children = parsePartMembers(subPart, activeParts, relationId, element.lid.length > 0 ? element.lid : null, dbReadable, flatList, subParts, memberPath, interfaceComments);
                     value.children.add(element);
                 }
             } else {
                 value.type = DBValue.DBValueType.STRUCT;
                 if (subPart != null) {
                     value.structName = memberAttribute(subPart, "Block");
-                    value.children = parsePartMembers(subPart, activeParts, relationId, value.lid.length > 0 ? value.lid : null, dbReadable, flatList, subParts, null);
+                    value.children = parsePartMembers(subPart, activeParts, relationId, value.lid.length > 0 ? value.lid : null, dbReadable, flatList, subParts, memberPath, interfaceComments);
                 }
             }
         }
