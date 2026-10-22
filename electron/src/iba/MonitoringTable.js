@@ -9,6 +9,19 @@ import MonitoringWriteButton from './MonitoringWriteButton';
 const MEMBER_FIELDS = ['values', 'children', 'members'];
 export const isValidWriteValue = (input) => input === '' || input === 'true' || input === 'false' || (/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(input) && Number.isFinite(Number(input)));
 
+function downloadDataBlock(value, plcIP) {
+  const { dbNumber, ...structure } = value;
+  const json = JSON.stringify({ plcIP, DBNumber: dbNumber, ...structure }, null, 2);
+  const url = URL.createObjectURL(new Blob([json + '\n'], { type: 'application/json;charset=utf-8' }));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = `${plcIP}-DB${dbNumber}-${value.name || 'datablock'}`.replace(/[^a-zA-Z0-9._-]/g, '_') + '.json';
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
 function MonitoringNode({
   value,
   label,
@@ -178,6 +191,21 @@ function MonitoringNode({
           </>
         )}
         {valueEntry && <ReadingField ip={keyPath[0]} value={value} label={displayLabel} hidden={structEntry} />}
+        {databaseEntry && (
+          <button
+            className="iba-db-download"
+            type="button"
+            aria-label={`Download ${displayLabel} JSON`}
+            title="Download DB JSON including comments"
+            onClick={(event) => {
+              event.stopPropagation();
+              downloadDataBlock(value, keyPath[0]);
+            }}>
+            <svg width="14" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
+              <path d="M8 2v8m-3-3 3 3 3-3M3 11v3h10v-3" strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
+          </button>
+        )}
         {(databaseEntry || structEntry) && onPeekItem ? (
           <button className="iba-db-peek" type="button" aria-label={`Peek ${displayLabel}`} title={`Expand and peek ${displayLabel}`} onClick={() => onPeekItem(item)}>
             <svg width="11" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
