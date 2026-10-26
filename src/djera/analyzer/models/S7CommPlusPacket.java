@@ -508,6 +508,7 @@ public final class S7CommPlusPacket extends RealtimeSerializable {
         }
         
         protected void encodePayload(ByteArrayOutputStream out) {
+            if ((flags & 0x10) != 0) writeVlq(out, value.length);
         	writeBytes(out, value);
         }
 

@@ -1,6 +1,7 @@
 package djera.analyzer.models;
 
 import java.math.BigInteger;
+import java.nio.charset.StandardCharsets;
 
 import djera.analyzer.models.S7CommPlusPacket.S7Value;
 import djera.control.serialization.RealtimeSerializable;
@@ -25,7 +26,7 @@ public class AnalyzerUpdateValueRequest extends RealtimeSerializable {
         this.parsedValue = parseValue();
     }
 
-    /** The DB declaration determines the datatype and payload encoding; scalar flags remain zero. */
+    /** The DB declaration determines the datatype and payload encoding. */
     public S7CommPlusPacket.S7Value parseValue() {
         if (DBValue == null || DBValue.type == null)
             throw new IllegalArgumentException("A DBValue type is required");
@@ -40,6 +41,22 @@ public class AnalyzerUpdateValueRequest extends RealtimeSerializable {
             float real = Float.parseFloat(value);
             if (!Float.isFinite(real)) throw new IllegalArgumentException("REAL value is out of range");
             return new S7CommPlusPacket.RealValue(real);
+        }
+        if (DBValue.type == djera.analyzer.models.DBValue.DBValueType.STRING) {
+            if (value == null) throw new IllegalArgumentException("STRING requires a string value");
+            Integer maximumLength = DBValue.stringMaxLength;
+            if (maximumLength == null || maximumLength < 0 || maximumLength > 254)
+                throw new IllegalArgumentException("STRING requires a valid declared maximum length");
+            if (!StandardCharsets.ISO_8859_1.newEncoder().canEncode(value))
+                throw new IllegalArgumentException("STRING contains characters outside ISO-8859-1");
+            byte[] text = value.getBytes(StandardCharsets.ISO_8859_1);
+            if (text.length > maximumLength)
+                throw new IllegalArgumentException("STRING exceeds its maximum length of " + maximumLength);
+            byte[] payload = new byte[maximumLength + 2];
+            payload[0] = (byte) maximumLength.intValue();
+            payload[1] = (byte) text.length;
+            System.arraycopy(text, 0, payload, 2, text.length);
+            return new S7CommPlusPacket.USintArr(0x10, payload, 0);
         }
         if (value == null || !value.matches("[+-]?[0-9]+"))
             throw new IllegalArgumentException(DBValue.type + " requires a decimal integer");

@@ -5,7 +5,7 @@ import { createReadingStore } from './readingStore';
 import { ACTUAL_VALUES_ENCODING, decodeActualValues } from './actualValuesProtocol';
 import { startGraphDiagnostics } from './graphDiagnostics';
 import normalizeSubgroups from './normalizeSubgroups';
-import { cacheSnapshot, serializeCacheSnapshot, readSessionCache, writeSessionCache } from './sessionCache';
+import { getSchemaCacheVersions, serializeMonitoringCache, readSessionCache, writeSessionCache } from './sessionCache';
 
 export function decodeSessionData(payload) {
   let session = payload;
@@ -24,13 +24,15 @@ export default function useIbaWebSocket() {
   const [sessions, setSessions] = useState({});
   const [groups, setGroups] = useState([]);
   const [cacheReady, setCacheReady] = useState(false);
+  const [cacheProgress, setCacheProgress] = useState({ loaded: 0, total: 0 });
+  const cacheReadFailed = useRef(false);
   const [endpoint] = useState(() => {
     const url = new URL((window.ibaDesktop?.endpoint || process.env.REACT_APP_IBA_LOCALHOST?.trim()) || '/iba/ws', window.location.origin);
     if (url.protocol === 'http:') url.protocol = 'ws:';
     else if (url.protocol === 'https:') url.protocol = 'wss:';
     return url;
   });
-  const savedCache = useRef(null);
+  const savedCache = useRef({ schemas: null, monitoring: null });
   const cacheWrites = useRef(Promise.resolve());
   const [readingStore] = useState(createReadingStore);
   useEffect(() => readingStore.startStaleChecks(), [readingStore]);
@@ -42,31 +44,63 @@ export default function useIbaWebSocket() {
   }, []);
   useEffect(() => {
     let cancelled = false;
-    readSessionCache(endpoint.host)
-      .then((cached) => {
-        if (cancelled || !cached) return;
-        const clean = cacheSnapshot(cached);
-        if (clean.sessions && typeof clean.sessions === 'object' && !Array.isArray(clean.sessions)) updateSessions(clean.sessions);
-        if (Array.isArray(clean.groups)) setGroups(clean.groups);
-      })
-      .catch((error) => console.warn('Unable to restore IBA cache', error))
-      .finally(() => {
-        if (!cancelled) setCacheReady(true);
-      });
+    let timer;
+    const frame = requestAnimationFrame(() => {
+      timer = setTimeout(() => {
+        readSessionCache(endpoint.host, {
+          isCancelled: () => cancelled,
+          onProgress: (progress) => {
+            if (!cancelled) setCacheProgress(progress);
+          },
+          onRestore: (cached) => {
+            if (cancelled) return;
+            updateSessions((current) => ({ ...current, ...cached.sessions }));
+            setGroups((current) => [...current, ...cached.groups]);
+          }
+        })
+          .then((cached) => {
+            if (cancelled || !cached) return;
+            savedCache.current = { schemas: cached.schemaCacheVersions, monitoring: cached.monitoringCache ?? null };
+            const order = new Map(cached.groupOrder.map((id, index) => [id, index]));
+            setGroups((current) => {
+              const sorted = [...current].sort((a, b) => (order.get(a.id) ?? Infinity) - (order.get(b.id) ?? Infinity));
+              return sorted.every((group, index) => group === current[index]) ? current : sorted;
+            });
+          })
+          .catch((error) => {
+            cacheReadFailed.current = true;
+            console.warn('Unable to restore IBA cache', error);
+          })
+          .finally(() => {
+            if (!cancelled) setCacheReady(true);
+          });
+      }, 500);
+    });
     return () => {
       cancelled = true;
+      cancelAnimationFrame(frame);
+      clearTimeout(timer);
     };
   }, [endpoint, updateSessions]);
   useEffect(() => {
-    if (!cacheReady) return;
-    const snapshot = cacheSnapshot({ sessions, groups });
-    const serialized = serializeCacheSnapshot(snapshot);
-    if (serialized === savedCache.current) return;
-    savedCache.current = serialized;
+    if (!cacheReady || cacheReadFailed.current) return;
+    const schemaVersions = getSchemaCacheVersions(sessions);
+    const changedIps = Object.keys(schemaVersions).filter((ip) => schemaVersions[ip] !== savedCache.current.schemas?.[ip]);
+    const removedIps = Object.keys(savedCache.current.schemas ?? {}).filter((ip) => !Object.prototype.hasOwnProperty.call(schemaVersions, ip));
+    const monitoring = serializeMonitoringCache(sessions, groups);
+    const updates = {};
+    if (savedCache.current.schemas === null || changedIps.length || removedIps.length) {
+      updates.schemas = Object.fromEntries(changedIps.map((ip) => [ip, sessions[ip]]));
+      updates.schemaIps = Object.keys(sessions).sort();
+      updates.removedIps = removedIps;
+    }
+    if (monitoring !== savedCache.current.monitoring) updates.monitoring = monitoring;
+    if (!Object.keys(updates).length) return;
+    savedCache.current = { schemas: schemaVersions, monitoring };
     cacheWrites.current = cacheWrites.current
-      .then(() => writeSessionCache(endpoint.host, snapshot))
+      .then(() => writeSessionCache(endpoint.host, updates))
       .catch((error) => {
-        savedCache.current = null;
+        savedCache.current = { schemas: null, monitoring: null };
         console.warn('Unable to save IBA cache', error);
       });
   }, [sessions, groups, cacheReady, endpoint]);
@@ -267,5 +301,5 @@ export default function useIbaWebSocket() {
       disconnect();
     };
   }, [clientUUID, currentSchema, sendMessage, readingStore, updateSessions, cacheReady, endpoint]);
-  return { sendMessage, sendPacket, sessions, groups, setGroups, observingResponses, programResponses, ws, connected, incomingKBps, clientUUID, readingStore, wsEndpoint: endpoint.toString() };
+  return { sendMessage, sendPacket, sessions, groups, setGroups, observingResponses, programResponses, ws, connected, incomingKBps, clientUUID, readingStore, cacheLoading: !cacheReady, cacheProgress, wsEndpoint: endpoint.toString() };
 }

@@ -41,15 +41,6 @@ const ibaTheme = createTheme({
 const HIDDEN_FIELDS = new Set(['id', 'identifier', 'name', 'ip_adress_of_cpu', 'ip_address_of_cpu', 'ipaddress', 'attachments']);
 const SCHEMA_FIELDS = ['json', 'jsonStructure', 'json_structure', 'structure', 'dbStructure', 'db_structure', 'attachmentsSchema', 'attachmentSchema'];
 
-const normalizeObservedValue = (value) => {
-  if (!value || typeof value !== 'object') return null;
-  // Compare DB definitions, excluding live readings and UI selection metadata.
-  return [...['offset', 'name', 'structName', 'lid', 'rid', 'stdO', 'type'].map((field) => value[field] ?? ''), value.relationId ?? 0, (value.children ?? []).map(normalizeObservedValue)];
-};
-
-// Serialize once: recursively encoding child strings doubles escaping at each level.
-const getObservedValueSignature = (value) => (value && typeof value === 'object' ? JSON.stringify(normalizeObservedValue(value)) : null);
-
 const parseMonitoringData = (value) => {
   if (typeof value !== 'string') return value;
   try {
@@ -72,14 +63,11 @@ const getMonitoringData = (monitoring) => {
 const getValueAtPath = (data, keyPath) => keyPath.reduce((current, key) => current?.[key], data);
 
 const findMonitoringItemPath = (data, ip, target) => {
-  if (!target || typeof target !== 'object') return null;
-  const signature = getObservedValueSignature(target);
-  let signaturePath = null;
+  if (!target?.memAddress) return null;
   const visit = (value, keyPath) => {
     if (!value || typeof value !== 'object') return null;
     if (typeof value.type === 'string' && 'name' in value) {
-      if (target.memAddress && value.memAddress === target.memAddress) return keyPath;
-      if (!signaturePath && getObservedValueSignature(value) === signature) signaturePath = keyPath;
+      if (value.memAddress === target.memAddress) return keyPath;
     }
     for (const [key, child] of Object.entries(value)) {
       if (key === 'observingList') continue;
@@ -88,27 +76,29 @@ const findMonitoringItemPath = (data, ip, target) => {
     }
     return null;
   };
-  return visit(data, [ip]) ?? signaturePath;
+  return visit(data, [ip]);
 };
 
 const getSessionObservedObjects = (ip, monitoring, data) => {
-  const pathsBySignature = new Map();
+  const pathsByAddress = new Map();
   const visit = (value, keyPath) => {
     if (!value || typeof value !== 'object') return;
-    if (typeof value.type === 'string' && 'name' in value) pathsBySignature.set(getObservedValueSignature(value), keyPath);
+    if (typeof value.type === 'string' && 'name' in value && value.memAddress && !pathsByAddress.has(value.memAddress)) {
+      pathsByAddress.set(value.memAddress, keyPath);
+    }
     Object.entries(value).forEach(([key, child]) => {
       if (key !== 'observingList') visit(child, [...keyPath, Array.isArray(value) ? Number(key) : key]);
     });
   };
   visit(data, [ip]);
   return monitoring.observingList.map((value, index) => {
-    const keyPath = pathsBySignature.get(getObservedValueSignature(value)) ?? [ip, 'observingList', index];
+    const keyPath = pathsByAddress.get(value.memAddress) ?? [ip, 'observingList', index];
     return { value, label: value.name, path: `data.${keyPath.join('.')}`, keyPath, pathKey: JSON.stringify(keyPath) };
   });
 };
 function IBA(props) {
   const { embedded: embeddedInInfotainment = false } = props;
-  const { sendMessage, sendPacket, sessions, groups, setGroups, observingResponses, programResponses, connected, incomingKBps, ws, clientUUID, readingStore, wsEndpoint } = useIbaWebSocket();
+  const { sendMessage, sendPacket, sessions, groups, setGroups, observingResponses, programResponses, connected, incomingKBps, ws, clientUUID, readingStore, cacheLoading, cacheProgress, wsEndpoint } = useIbaWebSocket();
   const [monitoringObjects, setMonitoringObjects] = useState({});
   const [selectedSession, setSelectedSession] = useState(null);
   const [selectedRecordingSession, setSelectedRecordingSession] = useState(null);
@@ -516,10 +506,16 @@ function IBA(props) {
                 <RecordedSessions wsEndpoint={wsEndpoint} selectedRecordingId={selectedRecordingSession?.recordingId} onSelectSession={setSelectedRecordingSession} />
               ) : (
                 <Paper variant="outlined" sx={{ minHeight: 0, overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
-                  <Typography variant="subtitle1" sx={{ px: 2, py: 1.5, fontWeight: 600, borderBottom: '1px solid #344154', flexShrink: 0 }}>
+                  <Typography variant="subtitle1" sx={{ px: 2, py: 1.5, fontWeight: 600, borderBottom: '1px solid #344154', flexShrink: 0, display: 'flex', alignItems: 'center', gap: 1 }}>
                     Open sessions
+                    {cacheLoading && (
+                      <>
+                        <CircularProgress size={16} aria-label="Loading cached sessions" variant={cacheProgress.total ? 'determinate' : 'indeterminate'} value={cacheProgress.total ? (cacheProgress.loaded / cacheProgress.total) * 100 : 0} sx={{ flexShrink: 0 }} />
+                        {cacheProgress.total > 0 && <Typography component="span" variant="caption" aria-live="polite">Loading sessions {cacheProgress.loaded}/{cacheProgress.total}</Typography>}
+                      </>
+                    )}
                   </Typography>
-                  <Box sx={{ flex: 1, minHeight: 0, overflow: 'auto', py: 0.5 }}>
+                  <Box aria-busy={cacheLoading} sx={{ flex: 1, minHeight: 0, overflow: 'auto', py: 0.5 }}>
                     {sessionKeys.map((sessionKey) => (
                       <Box
                         key={sessionKey}
@@ -631,7 +627,7 @@ function IBA(props) {
                     ))}
                     {!sessionKeys.length && (
                       <Typography variant="body2" color="text.secondary" sx={{ p: 2 }}>
-                        No open sessions.
+                        {cacheLoading ? 'Loading cached sessions...' : 'No open sessions.'}
                       </Typography>
                     )}
                   </Box>

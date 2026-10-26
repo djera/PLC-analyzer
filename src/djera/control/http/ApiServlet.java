@@ -5,17 +5,23 @@ import java.sql.SQLException;
 import java.util.Collections;
 import java.util.UUID;
 import java.util.function.Supplier;
+import javax.servlet.ServletException;
 import javax.servlet.http.HttpServlet;
 import javax.servlet.http.HttpServletRequest;
 import javax.servlet.http.HttpServletResponse;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParseException;
+import djera.analyzer.models.DataBlock;
+import djera.session.manager.Session;
 import djera.session.manager.SessionManager;
 
 public final class ApiServlet extends HttpServlet {
     private static final long serialVersionUID = 1L;
     private final Supplier<SessionManager> managerSupplier;
     private final Gson gson = new GsonBuilder().serializeNulls().create();
+    private final Gson dbGson = new GsonBuilder().setPrettyPrinting().create();
 
     public ApiServlet(Supplier<SessionManager> managerSupplier) {
         this.managerSupplier = managerSupplier;
@@ -23,10 +29,7 @@ public final class ApiServlet extends HttpServlet {
 
     @Override
     protected void doGet(HttpServletRequest request, HttpServletResponse response) throws IOException {
-        response.setCharacterEncoding("UTF-8");
-        response.setContentType("application/json");
-        response.setHeader("Cache-Control", "no-store");
-        response.setHeader("Access-Control-Allow-Origin", "*");
+        prepareJsonResponse(response);
         if (!"/getSessionList".equals(request.getPathInfo()) && !"/getSignalList".equals(request.getPathInfo()) && !"/getSignalData".equals(request.getPathInfo())) {
             error(response, HttpServletResponse.SC_NOT_FOUND, "Unknown API endpoint");
             return;
@@ -75,6 +78,76 @@ public final class ApiServlet extends HttpServlet {
             }
         }
         response.getWriter().write(gson.toJson(manager.getRecordedSessions(ip)));
+    }
+
+    @Override
+    protected void doPost(HttpServletRequest request, HttpServletResponse response) throws IOException {
+        prepareJsonResponse(response);
+        if (!"/getDB".equals(request.getPathInfo())) {
+            error(response, HttpServletResponse.SC_NOT_FOUND, "Unknown API endpoint");
+            return;
+        }
+
+        String ip;
+        int dbNumber;
+        try {
+            JsonObject payload = gson.fromJson(request.getReader(), JsonObject.class);
+            if (payload == null || !payload.has("ip") || !payload.get("ip").isJsonPrimitive()
+                    || !payload.getAsJsonPrimitive("ip").isString()
+                    || !payload.has("DB") || !payload.get("DB").isJsonPrimitive()
+                    || !payload.getAsJsonPrimitive("DB").isNumber()) {
+                throw new IllegalArgumentException();
+            }
+            ip = payload.get("ip").getAsString().trim();
+            dbNumber = payload.get("DB").getAsBigDecimal().intValueExact();
+            if (ip.isEmpty() || dbNumber < 0) throw new IllegalArgumentException();
+        } catch (JsonParseException | IllegalArgumentException | ArithmeticException e) {
+            error(response, HttpServletResponse.SC_BAD_REQUEST, "Expected JSON with non-empty ip and non-negative integer DB");
+            return;
+        }
+
+        SessionManager manager = managerSupplier.get();
+        if (manager == null) {
+            error(response, HttpServletResponse.SC_SERVICE_UNAVAILABLE, "Session manager is not ready");
+            return;
+        }
+        Session session = manager.getSession(ip);
+        if (session == null) {
+            error(response, HttpServletResponse.SC_NOT_FOUND, "no session running");
+            return;
+        }
+        for (DataBlock block : session.dbList) {
+            if (block.dbNumber != dbNumber) continue;
+            JsonObject structure = dbGson.toJsonTree(block).getAsJsonObject();
+            structure.remove("dbNumber");
+            JsonObject result = new JsonObject();
+            result.addProperty("plcIP", ip);
+            result.addProperty("DBNumber", block.dbNumber);
+            structure.entrySet().forEach(entry -> result.add(entry.getKey(), entry.getValue()));
+            dbGson.toJson(result, response.getWriter());
+            return;
+        }
+        error(response, HttpServletResponse.SC_NOT_FOUND, "no such DB present");
+    }
+
+    @Override
+    protected void doOptions(HttpServletRequest request, HttpServletResponse response) throws ServletException, IOException {
+        if (!"/getDB".equals(request.getPathInfo())) {
+            super.doOptions(request, response);
+            return;
+        }
+        prepareJsonResponse(response);
+        response.setHeader("Allow", "POST, OPTIONS");
+        response.setHeader("Access-Control-Allow-Methods", "POST, OPTIONS");
+        response.setHeader("Access-Control-Allow-Headers", "Content-Type");
+        response.setStatus(HttpServletResponse.SC_NO_CONTENT);
+    }
+
+    private void prepareJsonResponse(HttpServletResponse response) {
+        response.setCharacterEncoding("UTF-8");
+        response.setContentType("application/json");
+        response.setHeader("Cache-Control", "no-store");
+        response.setHeader("Access-Control-Allow-Origin", "*");
     }
 
     private void error(HttpServletResponse response, int status, String message) throws IOException {
