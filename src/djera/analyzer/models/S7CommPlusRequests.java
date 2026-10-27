@@ -7,6 +7,7 @@ import java.util.Arrays;
 import java.util.List;
 
 import djera.analyzer.AuthorizationData;
+import djera.analyzer.SiemensCsiKeyFlags;
 import djera.analyzer.integrity.HarpoPacketDigest;
 import djera.analyzer.models.S7CommPlusPacket.AidValue;
 import djera.analyzer.models.S7CommPlusPacket.Attribute;
@@ -484,21 +485,30 @@ public class S7CommPlusRequests {
         return packet;
     }
     
-    /**
-     * Exact SetMultiVariables packet from v2response.json.
-     * Note: the capture uses S7CommPlus protocol version 0x02.
-     * @param authData 
-     * @param sequenceNumber 
-     */
+    private static BigInteger deriveDescriptorKeyId(byte[] key) {
+        byte[] keyId = new byte[8];
+        AuthorizationData.deriveKeyId(key, keyId, 0);
+        // Interpret the derived ID as an unsigned little-endian integer before VLQ encoding.
+        for (int i = 0; i < keyId.length / 2; i++) {
+            byte first = keyId[i];
+            keyId[i] = keyId[keyId.length - 1 - i];
+            keyId[keyId.length - 1 - i] = first;
+        }
+        return new BigInteger(1, keyId);
+    }
+
     public static S7CommPlusPacket v2SetMultiVariable(AuthorizationData authData, int sequenceNumber) {
+        if (authData == null || authData.generatedKey == null || authData.encryptedBlob == null) {
+            throw new IllegalStateException("Authentication must generate the key blob before session setup");
+        }
         Struct publicKey = new Struct(0x8e0b, 0x721)
-                .add(0x8e22, new ULIntValue(new BigInteger("1737117356776298132")))
-                .add(0x8e23, new UDIntValue(16))
+                .add(0x8e22, new ULIntValue(deriveDescriptorKeyId(authData.actualPublicKey)))
+                .add(0x8e23, new UDIntValue(SiemensCsiKeyFlags.getCommPublicKeyFlags(authData.family)))
                 .add(0x8e24, new UDIntValue(0));
 
         Struct symmetricKey = new Struct(0x8e0c, 0x721)
-                .add(0x8e22, new ULIntValue(new BigInteger("9747925945485485694")))
-                .add(0x8e23, new UDIntValue(65537))
+                .add(0x8e22, new ULIntValue(deriveDescriptorKeyId(authData.generatedKey.getKey2())))
+                .add(0x8e23, new UDIntValue(SiemensCsiKeyFlags.getSymmetricKeyFlags(authData.family) | 0x10000))
                 .add(0x8e24, new UDIntValue(0));
 
         byte[] encryptedKeyBlob = authData.encryptedBlob;
