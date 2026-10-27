@@ -45,6 +45,8 @@ public class PLCS7PlusConn implements Runnable {
 	   TCP_CONNECTION,
 	   INITIAL_COTP_SENT,
 	   COTP_ESTABLISHED,
+	   INIT_SSL_SENT,
+	   TLS_HANDSHAKE,
 	   V1_START,
 	   V1_ESTABLISHED,
 	   V2_START,
@@ -78,6 +80,7 @@ public class PLCS7PlusConn implements Runnable {
     // Error Codes
     public static final int errTCPConnectionFailed = 0x0001;
     public static final int errTCPDataSend         = 0x0002;
+    private static final int TLS_REQUIRED_ERROR = 0x3a;
     
     // Substream IDs
     private static final long CPU_PROXY_ID = 0x31;
@@ -100,6 +103,12 @@ public class PLCS7PlusConn implements Runnable {
 	private DataInputStream inStream;
 	private DataOutputStream outStream;
 	private ByteBuffer byteBuffer = ByteBuffer.allocate(16384 * 1024);
+	private S7TlsTransport tlsTransport;
+	private final java.util.ArrayDeque<byte[]> tlsResponses = new java.util.ArrayDeque<>();
+	private final String communicationMode;
+	private boolean tlsRequested;
+	private long secureHandshakeDeadline;
+	private int cotpPayloadLimit = 1021;
 	
 	// server challenge - root data
 	private AuthorizationData authData = null;
@@ -114,6 +123,12 @@ public class PLCS7PlusConn implements Runnable {
 		this.PLCName = name;
 		this.PLCIp = ip;
 		this.readDelay = refreshTime;
+		this.communicationMode = System.getProperty("plcanalyzer.communication." + ip,
+		        System.getProperty("plcanalyzer.communication", "auto")).toLowerCase(java.util.Locale.ROOT);
+		if (!Arrays.asList("auto", "tls", "legacy").contains(communicationMode)) {
+			throw new IllegalArgumentException("PLC communication mode must be auto, tls or legacy");
+		}
+		this.tlsRequested = "tls".equals(communicationMode);
 		this.rootObject = this.owner != null ? this.owner.rootObject : null;
 	}
 	
@@ -121,6 +136,9 @@ public class PLCS7PlusConn implements Runnable {
 		if (!running) return errTCPConnectionFailed;
         // A replacement transport starts a new S7 session, never reuses its keys/counters.
         authData = null;
+        tlsTransport = null;
+        tlsResponses.clear();
+        cotpPayloadLimit = 1021;
         encryptionEstablished = false;
         sequenceNumber = 0;
         waitingOnResponses = 0;
@@ -153,13 +171,20 @@ public class PLCS7PlusConn implements Runnable {
         this.lastError = 0;
         try {
 			if (!running || this.outStream == null) return;
-            this.outStream.write(buffer,0,buffer.length);
-            this.outStream.flush();
+            if (tlsTransport != null) tlsTransport.sendPacket(buffer);
+            else sendRawPacket(buffer);
         } catch (IOException ex) {
             if (running) owner.lastException = ex.toString();
             this.lastError = errTCPDataSend; 
             closeTransport();
         }
+    }
+
+    private void sendRawPacket(byte[] buffer) throws IOException {
+        DataOutputStream output = outStream;
+        if (!running || output == null) throw new IOException("PLC transport is closed");
+        output.write(buffer);
+        output.flush();
     }
 
 	public void close() {
@@ -577,16 +602,32 @@ public class PLCS7PlusConn implements Runnable {
 						case INITIAL_COTP_SENT:
 							break;
 						case COTP_ESTABLISHED: 
-							byte[] outV1 = S7CommPlusRequests.v1CommInit(this.sequenceNumber).encodeTcpPayload();
-							this.sendPacket(outV1);
-							this.connectionState = ConnectionState.V1_START;
+							if (tlsRequested) {
+								secureHandshakeDeadline = System.nanoTime() + 15000000000L;
+								this.sendPacket(S7CommPlusRequests.initSsl(this.sequenceNumber).encodeTcpPayload());
+								if (connected) this.connectionState = ConnectionState.INIT_SSL_SENT;
+							} else {
+								this.sendPacket(S7CommPlusRequests.v1CommInit(this.sequenceNumber).encodeTcpPayload());
+								if (connected) this.connectionState = ConnectionState.V1_START;
+							}
+							break;
+						case TLS_HANDSHAKE:
+							if (tlsTransport != null && tlsTransport.isReady()) {
+								this.sendPacket(S7CommPlusRequests.v1CommInit(this.sequenceNumber).encodeTcpPayload());
+								if (connected) this.connectionState = ConnectionState.V1_START;
+							}
 							break;
 						case V1_ESTABLISHED:
-							byte[] outV2 = S7CommPlusRequests.v2SetMultiVariable(this.authData, this.sequenceNumber).encodeTcpPayload();
+							byte[] outV2 = (authData.tls ? S7CommPlusRequests.tlsSessionSetup(this.authData, this.sequenceNumber)
+							        : S7CommPlusRequests.v2SetMultiVariable(this.authData, this.sequenceNumber)).encodeTcpPayload();
 							this.sendPacket(outV2);
 							this.connectionState = ConnectionState.V2_START;
 							break;
 						case V2_ESTABLISHED:
+							if (authData.tls) {
+								this.connectionState = ConnectionState.V3_GETVARSUBSTREAMED_ESTABLISHED;
+								break;
+							}
 							byte[] outGetVarSubStreamed = S7CommPlusRequests.v3GetVariableSubstreamed(this.authData, this.sequenceNumber, new GetVariableSubstreamedRequest(this.authData.primaryObject, new long[] {1842}, S7CommPlusRequests.getDefaultObject(), 0)).encodeTcpPayload();
 							this.authData.readIntegritySequence++;
 							this.sendPacket(outGetVarSubStreamed);
@@ -692,6 +733,9 @@ public class PLCS7PlusConn implements Runnable {
             }
 			
 			try {
+				if ((connectionState == ConnectionState.INIT_SSL_SENT || connectionState == ConnectionState.TLS_HANDSHAKE)
+				        && System.nanoTime() > secureHandshakeDeadline) throw new IOException("PLC secure handshake timed out");
+				if (tlsTransport != null) tlsTransport.checkTimeout();
 				int bytesRead = 0;
                 DataInputStream input = this.inStream;
                 if (input != null && this.byteBuffer.hasRemaining()) {
@@ -705,15 +749,23 @@ public class PLCS7PlusConn implements Runnable {
                         closeTransport();
                         continue;
                     }
-                    if (bytesRead > 0) this.byteBuffer.put(receiveBytes, 0, bytesRead);
+                    if (bytesRead > 0) {
+                        if (tlsTransport != null) tlsTransport.receive(receiveBytes, bytesRead);
+                        else this.byteBuffer.put(receiveBytes, 0, bytesRead);
+                    }
                 }
 				
 				this.byteBuffer.flip();
-				Telegram telegram = tryReadTelegram(this.byteBuffer, bytesRead);
+				Telegram telegram = connectionState == ConnectionState.INIT_SSL_SENT
+				        ? readInitSslTelegram(this.byteBuffer) : tryReadTelegram(this.byteBuffer, bytesRead);
 				if (telegram != null) {
 					this.processTelegram(telegram);
 				}
 				this.byteBuffer.compact();
+                while (connected && !tlsResponses.isEmpty()) {
+                    byte[] response = tlsResponses.removeFirst();
+                    processTelegram(new Telegram(getTelegramType(response), response));
+                }
 			} catch (IOException e) {
 				if (running) {
 					owner.lastException = e.toString();
@@ -737,9 +789,83 @@ public class PLCS7PlusConn implements Runnable {
 		}
 	}
 
-	private void processTelegram(Telegram telegram) {
+    private static Telegram readInitSslTelegram(ByteBuffer buffer) throws IOException {
+        if (buffer.remaining() < 4) return null;
+        int start = buffer.position();
+        if (buffer.get(start) != 3 || buffer.get(start + 1) != 0) throw new IOException("Invalid InitSSL TPKT header");
+        int length = ((buffer.get(start + 2) & 255) << 8) | (buffer.get(start + 3) & 255);
+        if (length < 22) throw new IOException("Invalid InitSSL response length");
+        if (buffer.remaining() < length) return null;
+        byte[] response = new byte[length];
+        buffer.get(response);
+        return new Telegram(getTelegramType(response), response);
+    }
+
+	private void processTelegram(Telegram telegram) throws IOException {
+        if (connectionState == ConnectionState.INIT_SSL_SENT) {
+            if (telegram.data.length < 22 || u16(telegram.data, 14) != 0x05b3
+                    || u16(telegram.data, 18) != sequenceNumber) throw new IOException("Unexpected InitSSL response");
+            long code = S7CommPlusPacket.responseReturnCode(telegram.data);
+            if (code != 0) throw new IOException(String.format("InitSSL rejected: 0x%08X", code & 0xffffffffL));
+            sequenceNumber++;
+            tlsTransport = new S7TlsTransport(PLCIp, cotpPayloadLimit, this::sendRawPacket, tlsResponses::addLast);
+            connectionState = ConnectionState.TLS_HANDSHAKE;
+            tlsTransport.start();
+            return;
+        }
+        if (connectionState == ConnectionState.V1_START) {
+            long code = S7CommPlusPacket.responseReturnCode(telegram.data);
+            byte[] returnCodeBytes = S7CommPlusPacket.responseReturnCodeBytes(telegram.data);
+            boolean tlsRequired = returnCodeBytes.length >= 3
+                    && (returnCodeBytes[2] & 0x7f) == TLS_REQUIRED_ERROR;
+            if (tlsRequired && tlsTransport == null && "auto".equals(communicationMode)) {
+                tlsRequested = true;
+                logger.info("PLC {} requires TLS; reconnecting securely", PLCIp);
+                closeTransport();
+                return;
+            }
+            if (tlsRequired || code < 0 || (code & 0xffff0000L) == 0xfff50000L) throw new IOException(String.format("CreateObject rejected: 0x%016X", code));
+            if (tlsTransport != null) {
+                S7CommPlusPacket created = S7CommPlusPacket.parseTcpPayload(telegram.data, e -> owner.lastException = e.toString(), true);
+                authData = new AuthorizationData(created, true);
+                connectionState = ConnectionState.V1_ESTABLISHED;
+                sequenceNumber++;
+                return;
+            }
+        }
+        if (tlsTransport != null && connectionState == ConnectionState.V2_START) {
+            long code = S7CommPlusPacket.responseReturnCode(telegram.data);
+            if (code != 0) throw new IOException(String.format("TLS session setup rejected: 0x%08X", code & 0xffffffffL));
+            encryptionEstablished = true;
+            authData.readIntegritySequence = 0;
+            authData.writeIntegritySequence = 0;
+            connectionState = ConnectionState.V2_ESTABLISHED;
+            logger.info("PLC {} TLS session established", PLCIp);
+            sequenceNumber++;
+            return;
+        }
+        if (tlsTransport != null) {
+            long code = S7CommPlusPacket.responseReturnCode(telegram.data);
+            if (code != 0) throw new IOException(String.format("PLC secure request rejected: 0x%08X", code & 0xffffffffL));
+            processV3(S7CommPlusPacket.parseTcpPayload(telegram.data, e -> owner.lastException = e.toString(), true));
+            if (u16(telegram.data, 18) == (sequenceNumber & 0xffff)) sequenceNumber = (sequenceNumber + 1) & 0xffff;
+            return;
+        }
 		switch (telegram.getType()) {
 			case COTP:
+                if (telegram.data.length < 11 || (telegram.data[5] & 0xf0) != 0xd0) throw new IOException("Expected COTP connection confirmation");
+                int parameterEnd = Math.min(telegram.data.length, 5 + (telegram.data[4] & 255));
+                for (int offset = 11; offset + 2 <= parameterEnd;) {
+                    int tag = telegram.data[offset++] & 255;
+                    int length = telegram.data[offset++] & 255;
+                    if (offset + length > parameterEnd) throw new IOException("Truncated COTP parameter");
+                    if (tag == 0xc0 && length == 1) {
+                        int exponent = telegram.data[offset] & 255;
+                        if (exponent < 7 || exponent > 16) throw new IOException("Invalid COTP TPDU size");
+                        cotpPayloadLimit = Math.min(1024, 1 << exponent) - 3;
+                    }
+                    offset += length;
+                }
 				this.connectionState = ConnectionState.COTP_ESTABLISHED;
 				this.sequenceNumber++;
 				break;

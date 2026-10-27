@@ -47,7 +47,8 @@ public class AuthorizationData {
 	public byte[] encryptedBlob;
 	public long encryptedBytes;
 	public long primaryObject;
-	public Struct serverSessionVersion;
+	public S7CommPlusPacket.S7Value serverSessionVersion;
+	public boolean tls;
 	public int readIntegritySequence;
 	public int writeIntegritySequence;
 	
@@ -412,17 +413,24 @@ public class AuthorizationData {
 	}
 	
 	public AuthorizationData(S7CommPlusPacket p) {
+		this(p, false);
+	}
+
+	public AuthorizationData(S7CommPlusPacket p, boolean tls) {
+		this.tls = tls;
+		this.primaryObject = decodeBiasedVlq((byte[]) p.requestData.get("object_id_1"));
         if (p.rootObject != null) {
             for (Attribute attribute : p.rootObject.attributes) {
                 if (attribute.getId() == SESSION_VERSION) {
-                    if (!(attribute.value instanceof Struct)) {
+                    if (!tls && !(attribute.value instanceof Struct)) {
                         throw new IllegalArgumentException("ServerSessionVersion must be a structure");
                     }
-                    this.serverSessionVersion = (Struct) attribute.value;
+                    this.serverSessionVersion = attribute.value;
                     break;
                 }
             }
         }
+		if (tls) return;
 		if (p.rootObject != null && p.rootObject.attributes.size() >= 4) {
 			StringValue publicKey = (StringValue) p.rootObject.attributes.get(0).value;
 			USintArr challenge = (USintArr) p.rootObject.attributes.get(3).value;

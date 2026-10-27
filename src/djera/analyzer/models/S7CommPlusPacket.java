@@ -91,6 +91,7 @@ public final class S7CommPlusPacket extends RealtimeSerializable {
 	}
 	
 	public static enum Function {
+        INIT_SSL(0x05b3),
         CREATE_OBJECT(0x4ca),
         EXPLORE(0x04bb),
         SET_MULTIVARIABLES(0x0542),
@@ -1036,6 +1037,18 @@ public final class S7CommPlusPacket extends RealtimeSerializable {
             writeU8(out, integrityId);       // integrity id
             writeBytes(out, new byte[5]);    // request data
         }
+
+        public void encodeTls(ByteArrayOutputStream out) {
+            writeU32(out, objectId);
+            writeU8(out, 0x20);
+            writeU8(out, 0x04);
+            writeVlq(out, address.length);
+            for (long lid : address) writeVlq(out, lid);
+            qualifier.encode(out);
+            writeU16(out, 1);
+            writeVlq(out, integrityId);
+            writeU32(out, 0);
+        }
     }
 
     // S7CommPlus variable-length unsigned integer: big-endian groups of 7 bits;
@@ -1255,6 +1268,10 @@ public final class S7CommPlusPacket extends RealtimeSerializable {
     }
 
     public static S7CommPlusPacket parseTcpPayload(byte[] payload, Consumer<IllegalArgumentException> onInvalidArgument) {
+        return parseTcpPayload(payload, onInvalidArgument, false);
+    }
+
+    public static S7CommPlusPacket parseTcpPayload(byte[] payload, Consumer<IllegalArgumentException> onInvalidArgument, boolean tls) {
         Cursor in = new Cursor(payload, onInvalidArgument);
 
         // ---------------- TPKT ----------------
@@ -1277,7 +1294,7 @@ public final class S7CommPlusPacket extends RealtimeSerializable {
             throw new IllegalArgumentException("Unexpected COTP Data TPDU");
         }
         
-        return parseS7CommPlus(in);
+        return parseS7CommPlus(in, tls);
     }
     
     public static S7CommPlusPacket parseS7CommPlus(byte[] payload) {
@@ -1285,6 +1302,10 @@ public final class S7CommPlusPacket extends RealtimeSerializable {
     }
 
     private static S7CommPlusPacket parseS7CommPlus(Cursor in) {
+        return parseS7CommPlus(in, false);
+    }
+
+    private static S7CommPlusPacket parseS7CommPlus(Cursor in, boolean tls) {
 
         int protocolId = in.readU8();
         int version = in.readU8();
@@ -1312,7 +1333,7 @@ public final class S7CommPlusPacket extends RealtimeSerializable {
 
         // ---------------- request set ----------------
         
-        HashMap<String, Object> varRequestData = getRequestData(opcode, function, in);
+        HashMap<String, Object> varRequestData = tls ? getTlsResponseData(function, in) : getRequestData(opcode, function, in);
         
         // ---------------- recursive object ----------------
         S7Object rootObject = null;
@@ -1320,12 +1341,12 @@ public final class S7CommPlusPacket extends RealtimeSerializable {
         	if (function == Function.GET_MULTIVARIABLES) {
         		// parse variables
         		rootObject = parseGetMultiVariables(in, version);
-        	} else if (function == Function.SET_MULTIVARIABLES) {
+        	} else if (function == Function.SET_MULTIVARIABLES || function == Function.INIT_SSL || (tls && function == Function.GET_VAR_SUBSTREAMED)) {
         		// DO NOTHING - MAYBE ERROR CHECK LATER
         	} else {
         		AtomicInteger enumerator = new AtomicInteger();
             	AtomicInteger tabs = new AtomicInteger();
-                rootObject = parseObject(in, version, tabs, enumerator);      
+                rootObject = parseObject(in, tls ? VERSION_3 : version, tabs, enumerator);
         	}
         	
         } catch (Exception e) {
@@ -1368,6 +1389,46 @@ public final class S7CommPlusPacket extends RealtimeSerializable {
         return new S7CommPlusPacket(version, opcode, function, sequenceNumber, sessionId, transportFlags, requestBody, trailingData, rootObject, varRequestData);
     }
     
+    public static long responseReturnCode(byte[] packet) {
+        return readVarUInt64(new Cursor(responseReturnCodeBytes(packet))).longValue();
+    }
+
+    public static byte[] responseReturnCodeBytes(byte[] packet) {
+        Cursor in = new Cursor(packet);
+        in.readBytes(7);
+        if (in.readU8() != PROTOCOL_ID) throw new IllegalArgumentException("Not S7CommPlus");
+        int version = in.readU8();
+        in.readU16();
+        if (version == VERSION_3) in.readBytes(in.readU8());
+        if (in.readU8() != Opcode.RESPONSE.code()) throw new IllegalArgumentException("Expected S7 response");
+        in.readBytes(9);
+        int start = in.position();
+        readVarUInt64(in);
+        return Arrays.copyOfRange(in.data, start, in.position());
+    }
+
+    private static HashMap<String, Object> getTlsResponseData(Function function, Cursor in) {
+        HashMap<String, Object> result = new HashMap<String, Object>();
+        int start = in.position();
+        BigInteger returnCode = readVarUInt64(in);
+        result.put("retCode", Arrays.copyOfRange(in.data, start, in.position()));
+        if ((returnCode.longValue() & 0xffff0000L) == 0xfff50000L) {
+            throw new IllegalArgumentException(String.format("PLC error 0x%08X", returnCode.longValue() & 0xffffffffL));
+        }
+        if (function == Function.CREATE_OBJECT) {
+            int count = in.readU8();
+            for (int i = 0; i < count; i++) {
+                start = in.position();
+                in.readVlq();
+                result.put("object_id_" + (i + 1), Arrays.copyOfRange(in.data, start, in.position()));
+            }
+        } else if (function == Function.EXPLORE) {
+            result.put("ID_Number", in.readBytes(4));
+            result.put("IntegrityId", in.readVlq());
+        }
+        return result;
+    }
+
 	private static HashMap<String, Object> getRequestData(Opcode opcode, Function function, Cursor in) {
 		HashMap<String, Object> ret = new HashMap<String, Object>();
 		

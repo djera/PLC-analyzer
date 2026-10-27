@@ -348,7 +348,7 @@ public class S7CommPlusRequests {
                 .addChild(subscriptionContainer);
 
         return new S7CommPlusPacket(
-                Opcode.REQUEST, Function.CREATE_OBJECT, 1, 0x00000120L, 0x36,
+                Opcode.REQUEST, Function.CREATE_OBJECT, sequenceNumber, 0x00000120L, 0x36,
                 285, new UDIntValue(0), 0, serverSession,
                 new byte[] {0, 0, 0, 0});
     }
@@ -357,6 +357,9 @@ public class S7CommPlusRequests {
      * @param sequenceNumber 
      * @param integritySequence */
     public static S7CommPlusPacket v3GetVariableSubstreamed(AuthorizationData authData, int sequenceNumber, GetVariableSubstreamedRequest body) {
+        if (authData != null && authData.tls) {
+            return tlsPacket(authData, sequenceNumber, Function.GET_VAR_SUBSTREAMED, 0x34, body::encodeTls);
+        }
         if (authData == null || authData.getSessionKey() == null) {
             throw new IllegalStateException("Authentication must derive a session key before creating a V3 packet");
         }
@@ -389,6 +392,7 @@ public class S7CommPlusRequests {
     
     public static S7CommPlusPacket v3GetMultiVariables(AuthorizationData authData,
             int sequenceNumber, GetMultiVariablesRequest body) {
+        if (authData != null && authData.tls) return tlsPacket(authData, sequenceNumber, Function.GET_MULTIVARIABLES, 0x34, body);
         if (authData == null || authData.getSessionKey() == null) {
             throw new IllegalStateException("Authentication must derive a session key before creating a V3 packet");
         }
@@ -407,6 +411,7 @@ public class S7CommPlusRequests {
 
     public static S7CommPlusPacket v3SetMultiVariables(AuthorizationData authData,
             int sequenceNumber, SetMultiVariablesRequest body) {
+        if (authData != null && authData.tls) return tlsPacket(authData, sequenceNumber, Function.SET_MULTIVARIABLES, 0x34, body);
         if (authData == null || authData.getSessionKey() == null) {
             throw new IllegalStateException("Authentication must derive a session key before creating a V3 packet");
         }
@@ -427,7 +432,7 @@ public class S7CommPlusRequests {
 
     /** V3 Explore request represented by json. */
     public static S7CommPlusPacket v3ExploreASRoot(AuthorizationData authData, int sequenceNumber) {
-        if (authData == null || authData.getSessionKey() == null) {
+        if (authData == null || (!authData.tls && authData.getSessionKey() == null)) {
             throw new IllegalStateException("Authentication must derive a session key before creating a V3 packet");
         }
         
@@ -439,14 +444,15 @@ public class S7CommPlusRequests {
                 true,
                 new long[0],
                 new long[] {233, 2521, 2523, 4578, 2548, 4271, 8249},
-                1);
+                authData.tls ? authData.readIntegritySequence : 1);
         
+        if (authData.tls) return tlsPacket(authData, sequenceNumber, Function.EXPLORE, 0x34, request);
         return v3Explore(authData.getSessionKey(), authData.primaryObject, sequenceNumber, request);
     }
     
     /** V3 Explore request represented by DB_3 from wireshark */
     public static S7CommPlusPacket v3ExploreDB(AuthorizationData authData, long relationId, int sequenceNumber) {
-        if (authData == null || authData.getSessionKey() == null) {
+        if (authData == null || (!authData.tls && authData.getSessionKey() == null)) {
             throw new IllegalStateException("Authentication must derive a session key before creating a V3 packet");
         }
         
@@ -460,6 +466,7 @@ public class S7CommPlusRequests {
                 new long[] {},
                 authData.readIntegritySequence);
         
+        if (authData.tls) return tlsPacket(authData, sequenceNumber, Function.EXPLORE, 0x34, request);
         return v3Explore(authData.getSessionKey(), authData.primaryObject, sequenceNumber, request);
     }
 
@@ -485,6 +492,44 @@ public class S7CommPlusRequests {
         return packet;
     }
     
+    private static S7CommPlusPacket tlsPacket(AuthorizationData auth, int sequence, Function function, int flags, RequestBody body) {
+        return new S7CommPlusPacket(S7CommPlusPacket.VERSION_2, Opcode.REQUEST, function,
+                sequence, auth.primaryObject, flags, body, new byte[0], null, null);
+    }
+
+    public static S7CommPlusPacket initSsl(int sequenceNumber) {
+        return new S7CommPlusPacket(S7CommPlusPacket.VERSION_1, Opcode.REQUEST, Function.INIT_SSL,
+                sequenceNumber, 0, 0x30, out -> {}, new byte[4], null, null);
+    }
+
+    public static S7CommPlusPacket tlsSessionSetup(AuthorizationData auth, int sequenceNumber) {
+        if (auth.serverSessionVersion == null) throw new IllegalStateException("CreateObject response is missing SESSION_VERSION");
+        // TLS PLCs normally return a scalar version; retain its original datatype.
+        RequestBody body = out -> {
+            S7CommPlusPacket.writeU32(out, auth.primaryObject);
+            S7CommPlusPacket.writeVlq(out, 1);
+            S7CommPlusPacket.writeVlq(out, 1);
+            S7CommPlusPacket.writeVlq(out, AuthorizationData.SESSION_VERSION);
+            S7CommPlusPacket.writeVlq(out, 1);
+            if (auth.serverSessionVersion instanceof Struct) {
+                S7CommPlusPacket.writeU8(out, 0);
+                S7CommPlusPacket.writeU8(out, 0x17);
+                S7CommPlusPacket.writeU32(out, 0x13a);
+                for (S7Value field : ((Struct) auth.serverSessionVersion).getValues()) {
+                    S7CommPlusPacket.writeVlq(out, field.idNumber);
+                    (field.idNumber == 319 ? new StringValue("") : field).encode(out);
+                }
+                S7CommPlusPacket.writeU8(out, 0);
+            } else {
+                auth.serverSessionVersion.encode(out);
+            }
+            S7CommPlusPacket.writeU8(out, 0);
+            getDefaultObject().encode(out);
+            S7CommPlusPacket.writeU32(out, 0);
+        };
+        return tlsPacket(auth, sequenceNumber, Function.SET_MULTIVARIABLES, 0x34, body);
+    }
+
     private static BigInteger deriveDescriptorKeyId(byte[] key) {
         byte[] keyId = new byte[8];
         AuthorizationData.deriveKeyId(key, keyId, 0);
@@ -524,7 +569,7 @@ public class S7CommPlusRequests {
             throw new IllegalStateException("CreateObject response is missing ServerSessionVersion (" + AuthorizationData.SESSION_VERSION + ")");
         }
         Struct connectionData = new Struct(0, 0x13a);
-        for (S7Value field : authData.serverSessionVersion.getValues()) {
+        for (S7Value field : ((Struct) authData.serverSessionVersion).getValues()) {
             long fieldId = field.idNumber;
             if (fieldId == 0x823f) {
                 connectionData.add(fieldId, new StringValue(""));
