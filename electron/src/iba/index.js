@@ -98,7 +98,8 @@ const getSessionObservedObjects = (ip, monitoring, data) => {
 };
 function IBA(props) {
   const { embedded: embeddedInInfotainment = false } = props;
-  const { sendMessage, sendPacket, sessions, groups, setGroups, observingResponses, programResponses, connected, incomingKBps, ws, clientUUID, readingStore, cacheLoading, cacheProgress, wsEndpoint } = useIbaWebSocket();
+  const { sendMessage, sendPacket, sessions, groups, setGroups, observingResponses, programResponses, connected, incomingKBps, ws, clientUUID, readingStore, cacheLoading, cacheProgress, wsEndpoint } =
+    useIbaWebSocket();
   const [monitoringObjects, setMonitoringObjects] = useState({});
   const [selectedSession, setSelectedSession] = useState(null);
   const [selectedRecordingSession, setSelectedRecordingSession] = useState(null);
@@ -423,10 +424,20 @@ function IBA(props) {
                       {error || (sessionKeys.length ? 'Select an open session to view its monitoring data.' : 'No open sessions.')}
                     </Box>
                   ))}
-                {activeView === 'program' && <ProgramBlocks key={selectedSession || 'none'} ip={hasSelectedSession ? selectedSession : null}
-                  schemaHash={monitoringObjects[selectedSession]?.schemaHash} responses={programResponses} connected={connected}
-                  plcConnected={monitoringObjects[selectedSession]?.connected === true}
-                  sendPacket={sendPacket} clientUUID={clientUUID} readingStore={readingStore} filter={databaseFilter} />}
+                {activeView === 'program' && (
+                  <ProgramBlocks
+                    key={selectedSession || 'none'}
+                    ip={hasSelectedSession ? selectedSession : null}
+                    schemaHash={monitoringObjects[selectedSession]?.schemaHash}
+                    responses={programResponses}
+                    connected={connected}
+                    plcConnected={monitoringObjects[selectedSession]?.connected === true}
+                    sendPacket={sendPacket}
+                    clientUUID={clientUUID}
+                    readingStore={readingStore}
+                    filter={databaseFilter}
+                  />
+                )}
                 {activeView === 'graph' && <LiveMonitoringGraphs groups={groups} readingStore={readingStore} visible />}
                 {activeView === 'records' && <RecordedMonitoringGraphs key={selectedRecordingSession?.recordingId} session={selectedRecordingSession} wsEndpoint={wsEndpoint} {...recordedSignals} />}
               </Box>
@@ -510,8 +521,18 @@ function IBA(props) {
                     Open sessions
                     {cacheLoading && (
                       <>
-                        <CircularProgress size={16} aria-label="Loading cached sessions" variant={cacheProgress.total ? 'determinate' : 'indeterminate'} value={cacheProgress.total ? (cacheProgress.loaded / cacheProgress.total) * 100 : 0} sx={{ flexShrink: 0 }} />
-                        {cacheProgress.total > 0 && <Typography component="span" variant="caption" aria-live="polite">Loading sessions {cacheProgress.loaded}/{cacheProgress.total}</Typography>}
+                        <CircularProgress
+                          size={16}
+                          aria-label="Loading cached sessions"
+                          variant={cacheProgress.total ? 'determinate' : 'indeterminate'}
+                          value={cacheProgress.total ? (cacheProgress.loaded / cacheProgress.total) * 100 : 0}
+                          sx={{ flexShrink: 0 }}
+                        />
+                        {cacheProgress.total > 0 && (
+                          <Typography component="span" variant="caption" aria-live="polite">
+                            Loading sessions {cacheProgress.loaded}/{cacheProgress.total}
+                          </Typography>
+                        )}
                       </>
                     )}
                   </Typography>
@@ -580,8 +601,8 @@ function IBA(props) {
                               monitoringObjects[sessionKey]?.connected === true
                                 ? 'Connected'
                                 : monitoringObjects[sessionKey]?.lastException
-                                  ? `Disconnected\nLast exception: ${monitoringObjects[sessionKey].lastException}`
-                                  : 'Disconnected'
+                                ? `Disconnected\nLast exception: ${monitoringObjects[sessionKey].lastException}`
+                                : 'Disconnected'
                             }
                             sx={{
                               ml: 'auto',

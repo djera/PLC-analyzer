@@ -24,9 +24,7 @@ export function decodeActualValues(buffer) {
   const actualValues = Object.create(null);
   Object.entries(decoded.actualValues).forEach(([address, sample]) => {
     if (!sample.reading) return;
-    const lastUpdateTime = decoded.baseTimestampMs != null
-      ? Number(decoded.baseTimestampMs) + Number(sample.updateOffsetMs)
-      : Number(sample.lastUpdateTime);
+    const lastUpdateTime = decoded.baseTimestampMs != null ? Number(decoded.baseTimestampMs) + Number(sample.updateOffsetMs) : Number(sample.lastUpdateTime);
     if (!Number.isSafeInteger(lastUpdateTime)) throw new Error('Invalid actual-value timestamp');
     const raw = sample[sample.reading];
     const value = sample.reading === 'realValue' ? realToString(raw) : Object.is(raw, -0) ? '-0.0' : String(raw);

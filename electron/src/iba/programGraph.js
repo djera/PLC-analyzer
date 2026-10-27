@@ -1,9 +1,9 @@
 const ON = 'ON';
 const OFF = 'OFF';
 const UNKNOWN = 'UNKNOWN';
-const invert = (state) => state === ON ? OFF : state === OFF ? ON : UNKNOWN;
-const any = (states) => states.includes(ON) ? ON : states.includes(UNKNOWN) || !states.length ? UNKNOWN : OFF;
-const all = (states) => states.includes(OFF) ? OFF : states.includes(UNKNOWN) || !states.length ? UNKNOWN : ON;
+const invert = (state) => (state === ON ? OFF : state === OFF ? ON : UNKNOWN);
+const any = (states) => (states.includes(ON) ? ON : states.includes(UNKNOWN) || !states.length ? UNKNOWN : OFF);
+const all = (states) => (states.includes(OFF) ? OFF : states.includes(UNKNOWN) || !states.length ? UNKNOWN : ON);
 
 export function layoutNetwork(network) {
   const elements = network.elements || {};
@@ -41,7 +41,9 @@ export function layoutNetwork(network) {
     };
     const terminals = ids.filter((id) => !(elements[id]?.outgoing || []).some((edge) => members.has(edge.toElementId)));
     terminals.forEach((id, index) => place(id, index === 0 ? 0 : maxRow + 1));
-    ids.forEach((id) => { if (rows[id] == null) place(id, maxRow + 1); });
+    ids.forEach((id) => {
+      if (rows[id] == null) place(id, maxRow + 1);
+    });
     ids.forEach((id) => {
       const column = terminals.includes(id) ? lastColumn : ranks[id];
       positions[id] = { x: 140 + (column - 1) * 210, y: 100 + (baseRow + rows[id]) * 105, terminal: terminals.includes(id) };
@@ -49,7 +51,9 @@ export function layoutNetwork(network) {
     baseRow += maxRow + 1.45;
   });
   const width = Math.max(820, ...Object.values(positions).map((point) => point.x + 95));
-  Object.values(positions).forEach((point) => { if (point.terminal) point.x = width - 90; });
+  Object.values(positions).forEach((point) => {
+    if (point.terminal) point.x = width - 90;
+  });
   return {
     positions,
     width,
@@ -72,10 +76,18 @@ export function captureCoilSnapshot(program, network, coilId, readSymbol, connec
     const fresh = sample && !sample.stale && Number.isFinite(age) && age >= -1000 && age <= 2000;
     const raw = fresh ? String(sample.actualValue).trim().toLowerCase() : '';
     const state = raw === 'true' || raw === '1' ? ON : raw === 'false' || raw === '0' ? OFF : UNKNOWN;
-    const reason = !connected ? 'Disconnected' : !symbol?.memAddress ? 'No matching readable address'
-      : !sample ? 'Not observed' : !fresh ? 'Reading outside the 2-second snapshot window' : state === UNKNOWN ? 'Not a Boolean reading' : '';
-    samples[refId] = { refId, name: symbol?.name || refId, address: symbol?.address || '',
-      state, reason, lastUpdateTime: sample?.lastUpdateTime ?? null };
+    const reason = !connected
+      ? 'Disconnected'
+      : !symbol?.memAddress
+      ? 'No matching readable address'
+      : !sample
+      ? 'Not observed'
+      : !fresh
+      ? 'Reading outside the 2-second snapshot window'
+      : state === UNKNOWN
+      ? 'Not a Boolean reading'
+      : '';
+    samples[refId] = { refId, name: symbol?.name || refId, address: symbol?.address || '', state, reason, lastUpdateTime: sample?.lastUpdateTime ?? null };
     return samples[refId];
   };
   const evaluate = (id) => {
@@ -122,8 +134,7 @@ export function captureCoilSnapshot(program, network, coilId, readSymbol, connec
     } else if (element.kind === 'OR') output = any(inputs);
     else issues.push('Unsupported element ' + id + ': ' + element.gate);
     if (element.negatedPins?.includes('out')) output = invert(output);
-    nodes[id] = { id, kind: element.kind, gate: element.gate, input, condition, output, expectedValue,
-      operand: operand ? { ...operand } : null, negated };
+    nodes[id] = { id, kind: element.kind, gate: element.gate, input, condition, output, expectedValue, operand: operand ? { ...operand } : null, negated };
     visiting.delete(id);
     return output;
   };
@@ -139,9 +150,15 @@ export function captureCoilSnapshot(program, network, coilId, readSymbol, connec
   };
   if (nodes[coilId]?.expectedValue === OFF) traceOff(coilId);
   return {
-    capturedAt, programName: program.name, relationId: program.relationId, networkRefId: network.refId,
-    coilId, nodes, samples, blockingContactIds, issues: [...new Set(issues)],
-    connections: Object.keys(nodes).flatMap((id) => (network.elements[id].incoming || [])
-      .filter((edge) => nodes[edge.fromElementId]).map((edge) => ({ ...edge })))
+    capturedAt,
+    programName: program.name,
+    relationId: program.relationId,
+    networkRefId: network.refId,
+    coilId,
+    nodes,
+    samples,
+    blockingContactIds,
+    issues: [...new Set(issues)],
+    connections: Object.keys(nodes).flatMap((id) => (network.elements[id].incoming || []).filter((edge) => nodes[edge.fromElementId]).map((edge) => ({ ...edge })))
   };
 }

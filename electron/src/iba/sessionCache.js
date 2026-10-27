@@ -23,13 +23,20 @@ export function serializeMonitoringCache(sessions, groups) {
       return { ...item, memAddress: value?.memAddress, ...(inSchema ? {} : { fallbackValue: value }) };
     })
   }));
-  const observing = Object.fromEntries(Object.entries(sessions).filter(([, session]) => Array.isArray(session.observingList)).map(([ip, session]) => [ip, {
-    observingHash: session.observingHash,
-    values: session.observingList.map((value) => {
-      const keyPath = paths.get(addressKey(ip, value.memAddress));
-      return { memAddress: value.memAddress, ...(keyPath ? { keyPath } : { fallbackValue: value }) };
-    })
-  }]));
+  const observing = Object.fromEntries(
+    Object.entries(sessions)
+      .filter(([, session]) => Array.isArray(session.observingList))
+      .map(([ip, session]) => [
+        ip,
+        {
+          observingHash: session.observingHash,
+          values: session.observingList.map((value) => {
+            const keyPath = paths.get(addressKey(ip, value.memAddress));
+            return { memAddress: value.memAddress, ...(keyPath ? { keyPath } : { fallbackValue: value }) };
+          })
+        }
+      ])
+  );
   return JSON.stringify({ groups: cachedGroups, observing }, (key, child) => (OMIT.has(key) ? undefined : child));
 }
 
@@ -69,14 +76,16 @@ function restoreMonitoringCache(sessions, monitoring) {
   }
   const groups = (monitoring.groups ?? []).map((group) => {
     const paths = new Map();
-    const objects = group.objects.map(({ memAddress, fallbackValue, ...item }) => {
-      const match = resolve(group.ip, { ...item, memAddress, fallbackValue });
-      if (!match) return null;
-      const keyPath = match.keyPath ?? item.keyPath;
-      const pathKey = JSON.stringify(keyPath);
-      paths.set(item.pathKey, pathKey);
-      return { ...item, value: match.value, keyPath, pathKey, path: 'data.' + keyPath.join('.') };
-    }).filter(Boolean);
+    const objects = group.objects
+      .map(({ memAddress, fallbackValue, ...item }) => {
+        const match = resolve(group.ip, { ...item, memAddress, fallbackValue });
+        if (!match) return null;
+        const keyPath = match.keyPath ?? item.keyPath;
+        const pathKey = JSON.stringify(keyPath);
+        paths.set(item.pathKey, pathKey);
+        return { ...item, value: match.value, keyPath, pathKey, path: 'data.' + keyPath.join('.') };
+      })
+      .filter(Boolean);
     return { ...group, objects, ...(group.displayOrder ? { displayOrder: group.displayOrder.map((path) => paths.get(path) ?? path) } : {}) };
   });
   return { sessions, groups };

@@ -137,45 +137,51 @@ function LiveMonitoringGraphs({ groups, readingStore, visible }) {
   }, [historyWindowMs]);
 
   useEffect(() => {
-    setGraphs((current) => trimGraphHistory(
-      groups
-        .filter((group) => group.expanded)
-        .flatMap((group) =>
-          group.objects
-            .filter((item) => item.subgroupId)
-            .map((item) => {
-              const graph = current.find((entry) => entry.groupId === group.id && entry.objectPathKey === item.pathKey);
-              if (!graph) return createObjectGraph(group.id, item, readingStore);
-              const reading = readingStore.get(item.keyPath[0], item.value?.memAddress) ?? item.value;
-              const latestValue = toGraphValue(reading?.actualValue);
-              const point = createGraphPoint(latestValue, reading?.lastUpdateTime);
-              return {
-                ...graph,
-                memAddress: item.value?.memAddress,
-                sourceValue: latestValue,
-                latestValue,
-                graphable: latestValue !== null,
-                isBoolean: String(item.value?.type).trim().toUpperCase() === 'BOOL',
-                yDomain: expandGraphDomain(graph.yDomain, latestValue),
-                history: appendGraphPoint(graph.history, point)
-              };
-            })
-        ),
-      Date.now(), historyWindowRef.current
-    ));
+    setGraphs((current) =>
+      trimGraphHistory(
+        groups
+          .filter((group) => group.expanded)
+          .flatMap((group) =>
+            group.objects
+              .filter((item) => item.subgroupId)
+              .map((item) => {
+                const graph = current.find((entry) => entry.groupId === group.id && entry.objectPathKey === item.pathKey);
+                if (!graph) return createObjectGraph(group.id, item, readingStore);
+                const reading = readingStore.get(item.keyPath[0], item.value?.memAddress) ?? item.value;
+                const latestValue = toGraphValue(reading?.actualValue);
+                const point = createGraphPoint(latestValue, reading?.lastUpdateTime);
+                return {
+                  ...graph,
+                  memAddress: item.value?.memAddress,
+                  sourceValue: latestValue,
+                  latestValue,
+                  graphable: latestValue !== null,
+                  isBoolean: String(item.value?.type).trim().toUpperCase() === 'BOOL',
+                  yDomain: expandGraphDomain(graph.yDomain, latestValue),
+                  history: appendGraphPoint(graph.history, point)
+                };
+              })
+          ),
+        Date.now(),
+        historyWindowRef.current
+      )
+    );
   }, [groups, readingStore]);
 
   const refreshGroupGraphs = useCallback(() => {
-    setGraphs((current) => trimGraphHistory(
-      groups
-        .filter((group) => group.expanded)
-        .flatMap((group) =>
-          group.objects
-            .filter((item) => item.subgroupId)
-            .map((item) => current.find((graph) => graph.groupId === group.id && graph.objectPathKey === item.pathKey) || createObjectGraph(group.id, item, readingStore))
-        ),
-      Date.now(), historyWindowMs
-    ));
+    setGraphs((current) =>
+      trimGraphHistory(
+        groups
+          .filter((group) => group.expanded)
+          .flatMap((group) =>
+            group.objects
+              .filter((item) => item.subgroupId)
+              .map((item) => current.find((graph) => graph.groupId === group.id && graph.objectPathKey === item.pathKey) || createObjectGraph(group.id, item, readingStore))
+          ),
+        Date.now(),
+        historyWindowMs
+      )
+    );
   }, [groups, readingStore, historyWindowMs]);
 
   if (!visible) return null;

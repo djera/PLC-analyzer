@@ -7,7 +7,14 @@ import ReadingField from './ReadingField';
 import MonitoringWriteButton from './MonitoringWriteButton';
 
 const MEMBER_FIELDS = ['values', 'children', 'members'];
-export const isValidWriteValue = (input, type) => String(type ?? '').trim().toUpperCase() === 'STRING' || input === '' || input === 'true' || input === 'false' || (/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(input) && Number.isFinite(Number(input)));
+export const isValidWriteValue = (input, type) =>
+  String(type ?? '')
+    .trim()
+    .toUpperCase() === 'STRING' ||
+  input === '' ||
+  input === 'true' ||
+  input === 'false' ||
+  (/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(input) && Number.isFinite(Number(input)));
 
 function downloadDataBlock(value, plcIP) {
   const { dbNumber, ...structure } = value;

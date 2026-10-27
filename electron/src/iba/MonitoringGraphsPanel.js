@@ -37,7 +37,17 @@ const COLORS = [
   '#C7A3D2'
 ];
 const formatTime = (time) => new Date(time).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false });
-const rangeTimeFormatter = new Intl.DateTimeFormat('en-GB', { year: 'numeric', month: 'short', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', fractionalSecondDigits: 3, hour12: false, timeZoneName: 'short' });
+const rangeTimeFormatter = new Intl.DateTimeFormat('en-GB', {
+  year: 'numeric',
+  month: 'short',
+  day: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit',
+  second: '2-digit',
+  fractionalSecondDigits: 3,
+  hour12: false,
+  timeZoneName: 'short'
+});
 const formatSampleTime = (time) => `${formatTime(time)}.${String(new Date(time).getMilliseconds()).padStart(3, '0')}`;
 const formatValue = (value) => (typeof value === 'number' ? Number(value.toFixed(3)).toString() : String(value ?? '—'));
 const downloadSampleData = () => {
@@ -120,10 +130,7 @@ function SubgroupChart({ graphs, liveTime, limitHistory, timeDomain, onRemove, m
   const [drag, setDrag] = useState(null);
   const selectionBase = limitHistory ? liveTime - windowMs : timeDomain[0];
   const selectionSpan = limitHistory ? windowMs : timeDomain[1] - timeDomain[0];
-  const selectedRange = drag ? [
-    selectionBase + Math.min(drag.start, drag.end) * selectionSpan,
-    selectionBase + Math.max(drag.start, drag.end) * selectionSpan
-  ] : null;
+  const selectedRange = drag ? [selectionBase + Math.min(drag.start, drag.end) * selectionSpan, selectionBase + Math.max(drag.start, drag.end) * selectionSpan] : null;
   const relativeTicks = useMemo(() => {
     const step = windowMs <= 10000 ? 1000 : windowMs === 30000 ? 5000 : 10000;
     return Array.from({ length: windowMs / step + 1 }, (_, index) => -windowMs + index * step);
@@ -187,13 +194,17 @@ function SubgroupChart({ graphs, liveTime, limitHistory, timeDomain, onRemove, m
           disableInteractive
           placement="top-start"
           TransitionProps={{ timeout: 0 }}
-          title={selectedRange ? (
-            <Box sx={{ fontSize: 11, fontVariantNumeric: 'tabular-nums' }}>
-              <div>From: {rangeTimeFormatter.format(selectedRange[0])}</div>
-              <div>To: {rangeTimeFormatter.format(selectedRange[1])}</div>
-              <div>Duration: {((selectedRange[1] - selectedRange[0]) / 1000).toFixed(3)} s</div>
-            </Box>
-          ) : ''}>
+          title={
+            selectedRange ? (
+              <Box sx={{ fontSize: 11, fontVariantNumeric: 'tabular-nums' }}>
+                <div>From: {rangeTimeFormatter.format(selectedRange[0])}</div>
+                <div>To: {rangeTimeFormatter.format(selectedRange[1])}</div>
+                <div>Duration: {((selectedRange[1] - selectedRange[0]) / 1000).toFixed(3)} s</div>
+              </Box>
+            ) : (
+              ''
+            )
+          }>
           <Box
             aria-label="Drag to zoom paused graph"
             onPointerDown={(event) => {
@@ -424,7 +435,10 @@ function MonitoringGraphsPanel({ groups, graphs, onRemove, onRefresh, limitHisto
   }, [displayGraphs]);
 
   const timeDomain = recordedTimeDomain ?? zoomDomain ?? fullTimeDomain;
-  const zoom = (domain) => { setZoomDomain(domain); if (recorded) onRecordedRangeChange?.(domain); };
+  const zoom = (domain) => {
+    setZoomDomain(domain);
+    if (recorded) onRecordedRangeChange?.(domain);
+  };
   const visibleRange = displayLimitHistory ? [displayTime - displayWindowMs, displayTime] : timeDomain;
 
   return (
@@ -516,18 +530,26 @@ function MonitoringGraphsPanel({ groups, graphs, onRemove, onRefresh, limitHisto
           )}
           {!recorded && (
             <MuiTooltip title={limitHistory ? `Following the last ${windowMs / 1000} seconds` : `Showing buffered samples — maximum ${windowMs / 1000} seconds`}>
-              <Switch
-                checked={limitHistory}
-                onChange={(event) => onLimitHistoryChange(event.target.checked)}
-                inputProps={{ 'aria-label': 'Follow live time window' }}
-                sx={IPHONE_SWITCH_SX}
-              />
+              <Switch checked={limitHistory} onChange={(event) => onLimitHistoryChange(event.target.checked)} inputProps={{ 'aria-label': 'Follow live time window' }} sx={IPHONE_SWITCH_SX} />
             </MuiTooltip>
           )}
         </Box>
       </Box>
       {(recordedTimeDomain || displayGraphs.length > 0) && (
-        <Box aria-label="Visible graph time range" sx={{ display: 'flex', flexWrap: 'wrap', gap: '2px 16px', px: 1.5, py: 0.5, borderTop: '1px solid #344154', color: 'text.secondary', fontSize: 11, fontVariantNumeric: 'tabular-nums', '& > span': { flex: '0 0 270px', maxWidth: '100%' } }}>
+        <Box
+          aria-label="Visible graph time range"
+          sx={{
+            display: 'flex',
+            flexWrap: 'wrap',
+            gap: '2px 16px',
+            px: 1.5,
+            py: 0.5,
+            borderTop: '1px solid #344154',
+            color: 'text.secondary',
+            fontSize: 11,
+            fontVariantNumeric: 'tabular-nums',
+            '& > span': { flex: '0 0 270px', maxWidth: '100%' }
+          }}>
           <span>From: {rangeTimeFormatter.format(visibleRange[0])}</span>
           <span>To: {rangeTimeFormatter.format(visibleRange[1])}</span>
         </Box>

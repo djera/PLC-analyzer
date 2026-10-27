@@ -12,14 +12,17 @@ export default function useRecordedSignalData(recordingId, signals, range, maxPo
     setResult({ key, data: [], loading: true, error: '' });
     const fetchRange = async () => {
       try {
-        const data = await Promise.all(signals.map(async (signal) => {
-          const url = getIbaApiUrl('getSignalData', wsEndpoint);
-          Object.entries({ recordingId, memAddress: signal.memAddress, from: Math.floor(range[0]), to: Math.ceil(range[1]), maxPoints })
-            .forEach(([name, value]) => url.searchParams.set(name, String(value)));
-          const response = await axios.get(url.toString(), { withCredentials: false, signal: controller.signal });
-          if (!Array.isArray(response.data.points) || response.data.points.length > maxPoints) throw new Error('Invalid recording response');
-          return response.data;
-        }));
+        const data = await Promise.all(
+          signals.map(async (signal) => {
+            const url = getIbaApiUrl('getSignalData', wsEndpoint);
+            Object.entries({ recordingId, memAddress: signal.memAddress, from: Math.floor(range[0]), to: Math.ceil(range[1]), maxPoints }).forEach(([name, value]) =>
+              url.searchParams.set(name, String(value))
+            );
+            const response = await axios.get(url.toString(), { withCredentials: false, signal: controller.signal });
+            if (!Array.isArray(response.data.points) || response.data.points.length > maxPoints) throw new Error('Invalid recording response');
+            return response.data;
+          })
+        );
         if (controller.signal.aborted) return;
         const pending = data.some((signal) => signal.pending);
         setResult({ key, data, loading: pending, error: '' });
@@ -29,7 +32,10 @@ export default function useRecordedSignalData(recordingId, signals, range, maxPo
       }
     };
     timer = setTimeout(fetchRange, 200);
-    return () => { controller.abort(); clearTimeout(timer); };
+    return () => {
+      controller.abort();
+      clearTimeout(timer);
+    };
     // The key contains every request input, including ordered addresses and bounds.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key]);

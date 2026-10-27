@@ -238,7 +238,6 @@ export default function useIbaWebSocket() {
         }
         if (message?.identifier === 'current-state') {
           const state = message.data;
-          console.log(state);
           resetWatchdog();
           if (
             state &&
@@ -301,5 +300,21 @@ export default function useIbaWebSocket() {
       disconnect();
     };
   }, [clientUUID, currentSchema, sendMessage, readingStore, updateSessions, cacheReady, endpoint]);
-  return { sendMessage, sendPacket, sessions, groups, setGroups, observingResponses, programResponses, ws, connected, incomingKBps, clientUUID, readingStore, cacheLoading: !cacheReady, cacheProgress, wsEndpoint: endpoint.toString() };
+  return {
+    sendMessage,
+    sendPacket,
+    sessions,
+    groups,
+    setGroups,
+    observingResponses,
+    programResponses,
+    ws,
+    connected,
+    incomingKBps,
+    clientUUID,
+    readingStore,
+    cacheLoading: !cacheReady,
+    cacheProgress,
+    wsEndpoint: endpoint.toString()
+  };
 }
