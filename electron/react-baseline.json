@@ -1,7 +1,15 @@
 {
   "source": "C:\\Users\\Ledinek\\Documents\\Projects\\universal\\frontend\\src\\app\\containers\\IBA",
-  "captured": "2026-10-20T11:03:19.068Z",
+  "captured": "2026-10-26T11:05:42.937Z",
   "files": [
+    {
+      "path": "actualValuesProtocol.js",
+      "sha256": "7c8fab7704d92fdc5d025ae2ae8e661aa5f24032bfb17d8c5926f9f0e66eec96"
+    },
+    {
+      "path": "actualValuesSchema.js",
+      "sha256": "dd45e30f42f6e7ab3cb347d736fcebdf1a92fd843861e2146c852e8bdd786fca"
+    },
     {
       "path": "assets/comparison-different.svg",
       "sha256": "058ad1aad05991ccbbf7095282685e13a5bb1848cac6c44689b28d1109006305"
@@ -36,19 +44,23 @@
     },
     {
       "path": "index.js",
-      "sha256": "d27e9f0eb1972c30171b098898552f4cbca7832ca5f3f5a075aa661600faea5e"
+      "sha256": "082ddfd2c5ea3f68f3eaec4714d79170f24ddd13e891e7ed7aed5e8c5ac8d793"
     },
     {
       "path": "Ipv4Input.js",
       "sha256": "731d5021627f3d723829a08baece7b1df27fa55c8ed3ee4e36677046278d9126"
     },
     {
+      "path": "LadderDiagram.js",
+      "sha256": "25e43a98a1e76210a51f90a081b9f7f3b2093d8d163f9a140741a77104951f82"
+    },
+    {
       "path": "LiveMonitoringGraphs.js",
-      "sha256": "5f14a0d9c0af428d2ecc6f5d562bf552d9ed970092e1cac1d59296074594e9ab"
+      "sha256": "7ba8f288f260d74d14a3e3f700517c550bb32d1ca0a48c96d14203cbba492713"
     },
     {
       "path": "MonitoringGraphsPanel.js",
-      "sha256": "edcbcd3cb1cf987bd244536db3c581d21e0c2d92e72551b3a286a2c257c529af"
+      "sha256": "d2ee67b9a880f1581364779c4c919bb780b8801db96fac16162474f2a95ae015"
     },
     {
       "path": "MonitoringTable.css",
@@ -56,7 +68,7 @@
     },
     {
       "path": "MonitoringTable.js",
-      "sha256": "a399da0b2a5e788136a20499f20df072ae4004ac2dad85fb64c5e62f6bd66ccf"
+      "sha256": "2de3213d51a253f055579f239d3388d451849626ff9a70e26dab5b45c9f32ec7"
     },
     {
       "path": "MonitoringWriteButton.js",
@@ -75,6 +87,14 @@
       "sha256": "d1896f74dbd30580777cb2ebec0c15e02f39f8890f85fe21f0b83d6530bc6e99"
     },
     {
+      "path": "ProgramBlocks.js",
+      "sha256": "7d86258d8111e8228da06504869581076e8a1369c43b1a4a7c5ab40a0b134115"
+    },
+    {
+      "path": "programGraph.js",
+      "sha256": "089a3e159bf9a8e4a5d663fa703bccd154744fdc1089a024e1d7e4209b39acc9"
+    },
+    {
       "path": "ReadingField.js",
       "sha256": "ed65b820d1d251412af84c0893e18bb66e66c54a721e0ef732ac4dcc87d371b5"
     },
@@ -84,7 +104,7 @@
     },
     {
       "path": "RecordedMonitoringGraphs.js",
-      "sha256": "9fa8f856fcd9e39640086d105d454b47979d2d063cfe5c2a79afd550b9705f14"
+      "sha256": "1821595492178384aba1e2d808e99ca4a674a311d1390f33b4049fa195583467"
     },
     {
       "path": "RecordedSessions.js",
@@ -96,7 +116,7 @@
     },
     {
       "path": "sessionCache.js",
-      "sha256": "dff493d7c76b700ddfc5e56d7eb353c5dcc7ca6ac2a975972d7b43997b4acf07"
+      "sha256": "8666c2f3a86dc03a5364a65dd37743a193882a405a81f1f3be6f8582c7e50517"
     },
     {
       "path": "SortableGroupItems.js",
@@ -104,11 +124,15 @@
     },
     {
       "path": "useIbaWebSocket.js",
-      "sha256": "d271a894768203ad2d3c560a93e3fe14bdbb213179479d7f3e7f0b0a54ea1c28"
+      "sha256": "4c85fc287e985a196f61316d4d902530a13faea3200190937024b93ff3291be9"
+    },
+    {
+      "path": "useRecordedSignalData.js",
+      "sha256": "dff148149458d758c72a5c6e778949dcb6e056a4dd8e090d9cf6c7829742bec2"
     },
     {
       "path": "useRecordedSignals.js",
-      "sha256": "cb52a957dfb0308c88b3f3a9e4f5e9099ca1eb067fc53d7c03e2533369541e25"
+      "sha256": "7af248b89a5075e422ce5b5d680220c05f536332258d7b14592b51e0cc3fd6f1"
     }
   ]
 }
