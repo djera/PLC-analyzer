@@ -19,6 +19,7 @@ import java.util.zip.GZIPOutputStream;
 
 import com.google.gson.Gson;
 import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
 
 import djera.analyzer.models.AnalyzerFrontendRequest;
 import djera.analyzer.models.PeekItemRequest;
@@ -322,7 +323,7 @@ public final class WsServer implements Runnable, AutoCloseable {
         try {
             SessionManager manager = sessionManager;
             if (manager == null || clients.isEmpty()) return;
-            com.google.gson.JsonObject message = new com.google.gson.JsonObject();
+            com.google.gson.JsonObject message = new JsonObject();
             message.addProperty("identifier", "current-state");
             message.add("data", gson.toJsonTree(manager.getCurrentState()));
             broadcast(gson.toJson(message));

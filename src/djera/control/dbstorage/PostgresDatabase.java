@@ -24,6 +24,7 @@ public final class PostgresDatabase {
         String password = configuration.getProperty("db-password");
         if (password == null) throw new IllegalArgumentException("Missing db-password in application.properties");
         credentials.setProperty("password", password);
+        credentials.setProperty("sslmode", "disable");
         credentials.setProperty("connectTimeout", "5");
         credentials.setProperty("socketTimeout", "10");
         credentials.setProperty("ApplicationName", "PLCANALYZER");
