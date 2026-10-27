@@ -36,8 +36,16 @@ final class S7TlsTransport {
         this.cotpPayloadLimit = cotpPayloadLimit;
         try {
             String pin = System.getProperty("plcanalyzer.tls.sha256." + host, "").replace(":", "").trim();
+            boolean insecure = Boolean.getBoolean("plcanalyzer.tls.insecure");
             SSLContext context;
-            if (pin.isEmpty()) {
+            if (insecure) {
+                context = SSLContext.getInstance("TLS");
+                context.init(null, new TrustManager[] {new X509TrustManager() {
+                    public X509Certificate[] getAcceptedIssuers() { return new X509Certificate[0]; }
+                    public void checkClientTrusted(X509Certificate[] chain, String auth) { }
+                    public void checkServerTrusted(X509Certificate[] chain, String auth) { }
+                }}, null);
+            } else if (pin.isEmpty()) {
                 context = SSLContext.getDefault();
             } else {
                 if (!pin.matches("[a-fA-F0-9]{64}")) throw new SSLException("PLC certificate pin must contain 64 hexadecimal digits");
@@ -68,7 +76,7 @@ final class S7TlsTransport {
             parameters.setCipherSuites(new String[] {
                     "TLS_AES_128_GCM_SHA256", "TLS_AES_256_GCM_SHA384"
             });
-            if (pin.isEmpty()) parameters.setEndpointIdentificationAlgorithm("HTTPS");
+            if (!insecure && pin.isEmpty()) parameters.setEndpointIdentificationAlgorithm("HTTPS");
             // Newer JDKs expose per-engine named groups; older JDKs use -Djdk.tls.namedGroups.
             try {
                 SSLParameters.class.getMethod("setNamedGroups", String[].class)

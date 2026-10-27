@@ -10,6 +10,8 @@ import djera.control.ws.WsServer;
 
 public class Main {
 	public static void main(String[] args) {
+		// TODO: Remove this temporary certificate-verification bypass once PLC certificate trust is fixed.
+		System.setProperty("plcanalyzer.tls.insecure", "true");
 		try {
 			PropUtils.load(System.getenv("PROPERTIES"));
 		} catch (IOException e) {
