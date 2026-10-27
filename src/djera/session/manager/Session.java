@@ -163,6 +163,11 @@ public class Session extends RealtimeSerializable implements Serializable, djera
 		}
 	}
 
+	@JsonIgnore
+	public synchronized boolean isSecure() {
+		return connected && connection != null && connection.connected && connection.secure;
+	}
+
 	public synchronized boolean isRunning() {
 		running = workerThread != null && workerThread.isAlive();
 		if (!running) connected = false;
@@ -244,6 +249,7 @@ public class Session extends RealtimeSerializable implements Serializable, djera
 			captured.put("refreshTime", refreshTime);
 			captured.put("running", running);
 			captured.put("connected", connected);
+			captured.put("secure", isSecure());
 			captured.put("connectionState", connectionState);
 			captured.put("lastError", lastError);
 			captured.put("lastException", lastException);

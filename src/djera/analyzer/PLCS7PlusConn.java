@@ -94,6 +94,7 @@ public class PLCS7PlusConn implements Runnable {
 	public volatile ConnectionState connectionState = ConnectionState.NO_CONNECTION;
 	public volatile Action actionState = Action.READ_ADDRESS_BOOK;
 	public volatile boolean connected = false;
+	public volatile boolean secure = false;
     public volatile int lastError = 0;
     public short readDelay = 5;
     
@@ -137,6 +138,7 @@ public class PLCS7PlusConn implements Runnable {
         // A replacement transport starts a new S7 session, never reuses its keys/counters.
         authData = null;
         tlsTransport = null;
+        secure = false;
         tlsResponses.clear();
         cotpPayloadLimit = 1021;
         encryptionEstablished = false;
@@ -194,6 +196,7 @@ public class PLCS7PlusConn implements Runnable {
 
 	private synchronized void closeTransport() {
 		connected = false;
+		secure = false;
 		connectionState = ConnectionState.NO_CONNECTION;
 		actionState = Action.READ_ADDRESS_BOOK;
 
@@ -613,6 +616,7 @@ public class PLCS7PlusConn implements Runnable {
 							break;
 						case TLS_HANDSHAKE:
 							if (tlsTransport != null && tlsTransport.isReady()) {
+                                secure = true;
 								this.sendPacket(S7CommPlusRequests.v1CommInit(this.sequenceNumber).encodeTcpPayload());
 								if (connected) this.connectionState = ConnectionState.V1_START;
 							}
