@@ -16,6 +16,8 @@ import javax.crypto.spec.SecretKeySpec;
 import djera.analyzer.fingerprint.HarpoFingerprint;
 import djera.analyzer.integrity.HarpoPacketDigest;
 import djera.analyzer.models.S7CommPlusPacket;
+import djera.analyzer.models.S7CommPlusPacket.Attribute;
+import djera.analyzer.models.S7CommPlusPacket.Struct;
 import djera.analyzer.models.S7CommPlusPacket.StringValue;
 import djera.analyzer.models.S7CommPlusPacket.USintArr;
 import djera.analyzer.transform.BigIntOperations;
@@ -26,6 +28,7 @@ import djera.analyzer.transform.PreSeedTransform;
 import djera.analyzer.transform.SeedTransform;
 
 public class AuthorizationData {
+	public static final int SESSION_VERSION = 306;
 	public static final int expectedArguments = 2;
 	private static final int PUBLIC_KEY_LENGTH_REAL_PLC = 40;
 	private static final int PUBLIC_KEY_LENGTH_PLC_SIM = 64;
@@ -44,6 +47,7 @@ public class AuthorizationData {
 	public byte[] encryptedBlob;
 	public long encryptedBytes;
 	public long primaryObject;
+	public Struct serverSessionVersion;
 	public int readIntegritySequence;
 	public int writeIntegritySequence;
 	
@@ -408,6 +412,17 @@ public class AuthorizationData {
 	}
 	
 	public AuthorizationData(S7CommPlusPacket p) {
+        if (p.rootObject != null) {
+            for (Attribute attribute : p.rootObject.attributes) {
+                if (attribute.getId() == SESSION_VERSION) {
+                    if (!(attribute.value instanceof Struct)) {
+                        throw new IllegalArgumentException("ServerSessionVersion must be a structure");
+                    }
+                    this.serverSessionVersion = (Struct) attribute.value;
+                    break;
+                }
+            }
+        }
 		if (p.rootObject != null && p.rootObject.attributes.size() >= 4) {
 			StringValue publicKey = (StringValue) p.rootObject.attributes.get(0).value;
 			USintArr challenge = (USintArr) p.rootObject.attributes.get(3).value;

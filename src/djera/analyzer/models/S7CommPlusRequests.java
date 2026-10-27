@@ -520,14 +520,18 @@ public class S7CommPlusRequests {
                 .add(0, symmetricKey)
                 .add(0x8e0d, new BlobValue(0, encryptedKeyBlob));
 
-        Struct connectionData = new Struct(0, 0x13a)
-                .add(0x823b, new UDIntValue(768))
-                .add(0x823c, new UDIntValue(704))
-                .add(0x823d, new UDIntValue(8405568))
-                .add(0x823e, new UDIntValue(8405568))
-                .add(0x823f, new StringValue(""))
-                .add(0x8240, new StringValue("2;353025"))
-                .add(0x8241, new UIntValue(3));
+        if (authData.serverSessionVersion == null) {
+            throw new IllegalStateException("CreateObject response is missing ServerSessionVersion (" + AuthorizationData.SESSION_VERSION + ")");
+        }
+        Struct connectionData = new Struct(0, 0x13a);
+        for (S7Value field : authData.serverSessionVersion.getValues()) {
+            long fieldId = field.idNumber;
+            if (fieldId == 0x823f) {
+                connectionData.add(fieldId, new StringValue(""));
+            } else {
+                connectionData.add(fieldId, field);
+            }
+        }
 
         S7Value addressArray = new UIntArr(2);
         
@@ -538,7 +542,7 @@ public class S7CommPlusRequests {
 
         SetObjectMultiVariablesRequest request = new SetObjectMultiVariablesRequest(
                 authData.primaryObject,
-                Arrays.asList(1830L, 306L, 305L),
+                Arrays.asList(1830L, (long) AuthorizationData.SESSION_VERSION, 305L),
                 Arrays.asList(securityData, connectionData, addressArray),
                 0x00,
                 qualifier);

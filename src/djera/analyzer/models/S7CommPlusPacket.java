@@ -368,6 +368,8 @@ public final class S7CommPlusPacket extends RealtimeSerializable {
             this.value = value;
         }
 
+        public long getId() { return id; }
+
         private void encode(ByteArrayOutputStream out) {
             writeU8(out, ATTRIBUTE);
             writeVlq(out, id);
@@ -922,6 +924,8 @@ public final class S7CommPlusPacket extends RealtimeSerializable {
         }
         
         public long getStructId() { return structId; }
+
+        public List<S7Value> getValues() { return java.util.Collections.unmodifiableList(value); }
 
 		@Override
 		protected void encodePayload(ByteArrayOutputStream out) {
