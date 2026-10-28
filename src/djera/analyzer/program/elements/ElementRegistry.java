@@ -26,7 +26,9 @@ public final class ElementRegistry {
         FACTORIES.put("--(P)--", PositiveEdgeAssignmentElement::new);
         FACTORIES.put("--(N)--", NegativeEdgeAssignmentElement::new);
         FACTORIES.put("P_TRIG", PTrigElement::new);
+        FACTORIES.put("PBox", PTrigElement::new);
         FACTORIES.put("N_TRIG", NTrigElement::new);
+        FACTORIES.put("NBox", NTrigElement::new);
         FACTORIES.put("R_TRIG", RTrigElement::new);
         FACTORIES.put("F_TRIG", FTrigElement::new);
         FACTORIES.put("TP", TpElement::new);
@@ -66,7 +68,9 @@ public final class ElementRegistry {
         FACTORIES.put("CMP >", GreaterThanElement::new);
         FACTORIES.put("CMP <", LessThanElement::new);
         FACTORIES.put("IN_RANGE", InRangeElement::new);
+        FACTORIES.put("InRange", InRangeElement::new);
         FACTORIES.put("OUT_RANGE", OutRangeElement::new);
+        FACTORIES.put("OutRange", OutRangeElement::new);
         FACTORIES.put("----I OK I----", CheckValidityElement::new);
         FACTORIES.put("----I NOT_OK I----", CheckInvalidityElement::new);
         FACTORIES.put("EQ_Type", EqTypeElement::new);
