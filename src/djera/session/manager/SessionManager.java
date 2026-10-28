@@ -33,6 +33,7 @@ import djera.analyzer.models.DataBlock;
 import djera.analyzer.models.PeekItemRequest;
 import djera.analyzer.models.S7AddressList;
 import djera.analyzer.helpers.ProgramNodeParser;
+import djera.analyzer.helpers.ProgramRawDump;
 import djera.analyzer.models.ProgramNode;
 import djera.control.Line;
 import djera.control.models.WSMAnnotation;
@@ -291,31 +292,34 @@ public class SessionManager extends RealtimeSerializable implements Serializable
 				if ((addressBook != null && addressBookFinished && !addressBookCompiled) || firstPass) {
 					ArrayList<DataBlock> entireList = new ArrayList<>();
 					ArrayList<ProgramNode> programNodes = new ArrayList<>();
-					for (S7AddressList item : addressBook) {
-						int dbNumber = item.fetchDBNum();
-						long relationId = item.relationId;
+					try (ProgramRawDump rawDump = new ProgramRawDump(s.ip)) {
+						for (S7AddressList item : addressBook) {
+							int dbNumber = item.fetchDBNum();
+							long relationId = item.relationId;
 						
-						if (item.isDataBlock() || relationId < IQMAREA) {
-							ArrayList<JsonNode> jsonObjects = item.getJsonValues();
-							ArrayList<DBValue> dbValues = parseFromJson(jsonObjects, dbNumber, item.relationId, flatList);
-							String name = item.fetchName();
+							if (item.isDataBlock() || relationId < IQMAREA) {
+								ArrayList<JsonNode> jsonObjects = item.getJsonValues();
+								ArrayList<DBValue> dbValues = parseFromJson(jsonObjects, dbNumber, item.relationId, flatList);
+								String name = item.fetchName();
 							
-							if (dbValues.size() > 0) {
-								DataBlock dataBlock = new DataBlock(dbNumber, name, dbValues, item.relationId);
-								entireList.add(dataBlock);
-	                            indexBlockRoot(dataBlock, flatList);
+								if (dbValues.size() > 0) {
+									DataBlock dataBlock = new DataBlock(dbNumber, name, dbValues, item.relationId);
+									entireList.add(dataBlock);
+		                            indexBlockRoot(dataBlock, flatList);
+								}
 							}
-						}
 						
-						if (item.isProgramBlock()) {
-							ArrayList<JsonNode> jsonObjects = item.getJsonValues();
-							for (JsonNode xml : jsonObjects) {
-	//							System.out.println(xml.toPrettyString());
-	//							System.out.println("----");
+							if (item.isProgramBlock()) {
+								ArrayList<JsonNode> jsonObjects = item.getJsonValues();
+								for (JsonNode xml : jsonObjects) {
+		//							System.out.println(xml.toPrettyString());
+		//							System.out.println("----");
+								}
+								rawDump.writeProgram(jsonObjects, item.fetchName(), dbNumber);
+								programNodes.add(ProgramNodeParser.parse(jsonObjects, item.fetchName(), dbNumber, relationId));
 							}
-							programNodes.add(ProgramNodeParser.parse(item.getJsonValues(), item.fetchName(), dbNumber, relationId));
-						}
 						
+						}
 					}
 					for (ProgramNode program : programNodes) ProgramNodeParser.bindAddresses(program, flatList.values());
 					s.updateProgramNodes(programNodes);

@@ -117,8 +117,7 @@ public final class ProgramNodeParser {
             if ("Bool".equalsIgnoreCase(symbol.type)) {
                 String offset = symbol.byteOffset + "." + symbol.bitNumber;
                 if ("SimpleAccess".equals(symbol.accessKind)) {
-                    String prefix = "Memory".equals(symbol.area) ? "M"
-                            : "Input".equals(symbol.area) ? "I" : "Output".equals(symbol.area) ? "Q" : "";
+                    String prefix = "Memory".equals(symbol.area) ? "M" : "Input".equals(symbol.area) ? "I" : "Output".equals(symbol.area) ? "Q" : "";
                     if (!prefix.isEmpty()) symbol.address = "%" + prefix + offset;
                 } else if ("GlobalAccess".equals(symbol.accessKind) && symbol.dbNumber != null) {
                     symbol.address = "%DB" + symbol.dbNumber + ".DBX" + offset;
@@ -126,8 +125,7 @@ public final class ProgramNodeParser {
             }
         }
         DBValue.DBValueType numericType = scalarType(symbol.type);
-        if (symbol.bitOffset != null && symbol.bitNumber == 0 && numericType != null
-                && numericType != DBValue.DBValueType.BOOL) {
+        if (symbol.bitOffset != null && symbol.bitNumber == 0 && numericType != null && numericType != DBValue.DBValueType.BOOL) {
             String size = sizePrefix(numericType);
             if ("GlobalAccess".equals(symbol.accessKind) && symbol.dbNumber != null)
                 symbol.address = "%DB" + symbol.dbNumber + ".DB" + size + symbol.byteOffset;
@@ -264,6 +262,7 @@ public final class ProgramNodeParser {
             if (element.pinDirections.containsKey("R")) element.powerInputs.add("R");
         } else if ("P_TRIG".equals(instruction) || "N_TRIG".equals(instruction)) {
             element.pinAliases.put("in", "CLK"); element.pinAliases.put("out", "Q");
+            element.pinAliases.put("bit", "<Operand>");
             element.powerInputs.add("CLK"); element.powerOutputs.add("Q");
         } else {
             if (element.pinDirections.containsKey("EN")) element.powerInputs.add("EN");
