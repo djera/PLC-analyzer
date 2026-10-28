@@ -7,6 +7,7 @@ import java.util.Collections;
 import java.util.Comparator;
 import java.util.Deque;
 import java.util.HashSet;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -82,8 +83,24 @@ public final class ProgramNodeParser {
         if (access.has("SimpleAccess")) symbol.accessKind = "SimpleAccess";
         else if (access.has("GlobalAccess")) symbol.accessKind = "GlobalAccess";
         else if (access.has("DepDBBlock")) symbol.accessKind = "DepDBBlock";
-        else symbol.accessKind = "Unknown";
+        else {
+            String callAccessKind = null;
+            Iterator<String> fieldNames = access.fieldNames();
+            while (fieldNames.hasNext()) {
+                String field = fieldNames.next();
+                if (field.endsWith("Block") && access.path(field).has("@BlockNumber")) {
+                    callAccessKind = field;
+                    break;
+                }
+            }
+            symbol.accessKind = callAccessKind != null ? callAccessKind : "Unknown";
+        }
         JsonNode details = access.path(symbol.accessKind);
+        if (symbol.accessKind.endsWith("Block") && !"DepDBBlock".equals(symbol.accessKind)) {
+            symbol.calleeBlockNumber = details.path("@BlockNumber").asInt();
+            symbol.calleeBlockType = attribute(details, "BlockType");
+            return symbol;
+        }
         symbol.type = attribute(details, "Type");
         symbol.typeRid = attribute(details, "RId");
         symbol.area = attribute(details, "Range");
@@ -156,6 +173,17 @@ public final class ProgramNodeParser {
                 System.out.printf("UNKNOWN program element: program=%s block=%d network=%d element=%s gate=%s json=%s%n",
                         programName, blockNumber, network.position, element.id, element.gate, part.toString());
             }
+        }
+        for (JsonNode call : entries(diagram.path("Parts").path("CRef"))) {
+            Element element = new Element();
+            element.id = attribute(call, "UId");
+            element.calleeSymbolRefId = attribute(call.path("CodeBlock"), "RefId");
+            Symbol callee = symbols.get(element.calleeSymbolRefId);
+            element.gate = callee != null ? callee.name : "CALL";
+            element.kind = ElementKind.CALL;
+            element.pinDirections.put("en", "INPUT");
+            element.pinDirections.put("eno", "OUTPUT");
+            network.elements.put(element.id, element);
         }
         for (JsonNode reference : entries(diagram.path("Parts").path("ORef"))) {
             Operand operand = new Operand();
