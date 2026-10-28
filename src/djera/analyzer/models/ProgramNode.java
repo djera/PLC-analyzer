@@ -57,6 +57,9 @@ public final class ProgramNode implements Serializable {
         public String instruction;
         public String instructionClass;
         public boolean logicImplemented;
+        public final ArrayList<String> powerInputs = new ArrayList<>();
+        public final ArrayList<String> powerOutputs = new ArrayList<>();
+        public final LinkedHashMap<String, String> pinAliases = new LinkedHashMap<>();
         public final LinkedHashMap<String, String> pinDirections = new LinkedHashMap<>();
         public final ArrayList<String> negatedPins = new ArrayList<>();
         public final LinkedHashMap<String, String> templateValues = new LinkedHashMap<>();

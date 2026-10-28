@@ -40,6 +40,9 @@ public final class ProgramNodeParser {
 
     public static ProgramNode parse(List<JsonNode> documents, String name, int blockNumber, long relationId) {
         System.out.printf("------------ FC: %d (%s) ----------%n", blockNumber, name);
+        System.out.println("------------ FC SOURCE JSON BEGIN ----------");
+        for (JsonNode document : documents) System.out.println(document.toPrettyString());
+        System.out.println("------------ FC SOURCE JSON END ----------");
         ProgramNode program = new ProgramNode();
         program.name = name;
         program.blockNumber = blockNumber;
@@ -105,6 +108,17 @@ public final class ProgramNodeParser {
                 }
             }
         }
+        DBValue.DBValueType numericType = scalarType(symbol.type);
+        if (symbol.bitOffset != null && symbol.bitNumber == 0 && numericType != null
+                && numericType != DBValue.DBValueType.BOOL) {
+            String size = sizePrefix(numericType);
+            if ("GlobalAccess".equals(symbol.accessKind) && symbol.dbNumber != null)
+                symbol.address = "%DB" + symbol.dbNumber + ".DB" + size + symbol.byteOffset;
+            else if ("SimpleAccess".equals(symbol.accessKind)) {
+                String area = "Memory".equals(symbol.area) ? "M" : "Input".equals(symbol.area) ? "I" : "Output".equals(symbol.area) ? "Q" : "";
+                if (!area.isEmpty()) symbol.address = "%" + area + size + symbol.byteOffset;
+            }
+        }
         return symbol;
     }
 
@@ -113,6 +127,11 @@ public final class ProgramNodeParser {
         network.refId = attribute(source, "RefID");
         network.position = source.path("@NetPos").asInt(Integer.MAX_VALUE);
         network.language = attribute(source, "Lang");
+        System.out.printf("------------ RAW NETWORK BEGIN: FC=%d program=%s network=%d refId=%s ----------%n",
+                blockNumber, programName, network.position, network.refId);
+        System.out.println(source.toPrettyString());
+        System.out.printf("------------ RAW NETWORK END: FC=%d network=%d refId=%s ----------%n",
+                blockNumber, network.position, network.refId);
         JsonNode diagram = source.path("FlgNet");
         if (!"LAD_CLASSIC".equals(network.language) || !diagram.isObject())
             network.issues.add("Unsupported diagram language: " + network.language);
@@ -148,6 +167,7 @@ public final class ProgramNodeParser {
                 element.negatedPins.add(attribute(pin, "PinName"));
             for (JsonNode template : entries(part.path("TemplateValue")))
                 element.templateValues.put(attribute(template, "Name"), text(template));
+            configurePins(element);
             network.elements.put(element.id, element);
             System.out.printf("Fetched program element: program=%s block=%d network=%d refId=%s element=%s gate=%s kind=%s instruction=%s class=%s templates=%s%n",
                     programName, blockNumber, network.position, network.refId, element.id, element.gate,
@@ -172,6 +192,10 @@ public final class ProgramNodeParser {
             addPins(wire, sourceWire.path("PCon"), PinKind.ELEMENT);
             addPins(wire, sourceWire.path("OCon"), PinKind.OPERAND);
             addPins(wire, sourceWire.path("OpenCon"), PinKind.OPEN);
+            for (Pin pin : wire.pins) {
+                Element element = network.elements.get(pin.nodeId);
+                if (pin.kind == PinKind.ELEMENT && element != null) pin.name = canonicalPin(element, pin.name);
+            }
             network.wires.add(wire);
             connect(network, wire);
         }
@@ -187,6 +211,62 @@ public final class ProgramNodeParser {
             pin.name = attribute(node, "PinName");
             wire.pins.add(pin);
         }
+    }
+
+    private static void configurePins(Element element) {
+        String instruction = element.instruction == null ? "" : element.instruction;
+        if (element.kind == ElementKind.CONTACT || element.kind == ElementKind.COIL || element.kind == ElementKind.OR) {
+            element.powerInputs.add("in"); element.powerOutputs.add("out");
+        } else if ("OUT_RANGE".equals(instruction) || "IN_RANGE".equals(instruction)) {
+            element.pinAliases.put("pre", "Box input");
+            element.pinAliases.put("in", "VAL");
+            element.pinAliases.put("out", "Box output");
+            element.powerInputs.add("Box input"); element.powerOutputs.add("Box output");
+        } else if (instruction.startsWith("CMP ")) {
+            element.pinAliases.put("pre", "in");
+            element.pinAliases.put("in1", "<Operand1>");
+            element.pinAliases.put("in2", "<Operand2>");
+            element.powerInputs.add("in"); element.powerOutputs.add("out");
+        } else if ("SR".equals(instruction) || "RS".equals(instruction)) {
+            element.powerInputs.add("SR".equals(instruction) ? "S" : "S1");
+            element.powerInputs.add("SR".equals(instruction) ? "R1" : "R");
+            element.powerOutputs.add("Q");
+        } else if ("TON".equals(instruction) || "TOF".equals(instruction) || "TP".equals(instruction) || "TONR".equals(instruction)) {
+            element.powerInputs.add("IN"); element.powerOutputs.add("Q");
+            if (element.pinDirections.containsKey("R")) element.powerInputs.add("R");
+        } else if ("P_TRIG".equals(instruction) || "N_TRIG".equals(instruction)) {
+            element.pinAliases.put("in", "CLK"); element.pinAliases.put("out", "Q");
+            element.powerInputs.add("CLK"); element.powerOutputs.add("Q");
+        } else {
+            if (element.pinDirections.containsKey("EN")) element.powerInputs.add("EN");
+            if (element.pinDirections.containsKey("ENO")) element.powerOutputs.add("ENO");
+        }
+    }
+
+    private static String canonicalPin(Element element, String name) {
+        for (Map.Entry<String, String> alias : element.pinAliases.entrySet())
+            if (alias.getKey().equalsIgnoreCase(name)) return alias.getValue();
+        for (String pin : element.pinDirections.keySet())
+            if (pin.equalsIgnoreCase(name)) return pin;
+        return name;
+    }
+
+    private static DBValue.DBValueType scalarType(String name) {
+        if (name == null) return null;
+        try {
+            DBValue.DBValueType type = DBValue.DBValueType.valueOf(name.toUpperCase(java.util.Locale.ROOT));
+            switch (type) {
+                case BOOL: case BYTE: case WORD: case DWORD:
+                case INT: case DINT: case LINT: case USINT: case UINT: case UDINT: case ULINT:
+                case REAL: case LREAL: return type;
+                default: return null;
+            }
+        } catch (IllegalArgumentException e) { return null; }
+    }
+
+    private static String sizePrefix(DBValue.DBValueType type) {
+        int size = type.getSizeInBytes();
+        return size == 1 ? "B" : size == 2 ? "W" : size == 4 ? "D" : "U";
     }
 
     private static String pinDirection(Element element, String name) {
@@ -281,21 +361,28 @@ public final class ProgramNodeParser {
         Map<String, String> addresses = new LinkedHashMap<>();
         Set<String> ambiguous = new HashSet<>();
         for (DBValue value : values) {
-            if (!value.readable || value.type != DBValue.DBValueType.BOOL || value.memAddress == null) continue;
+            if (!value.readable || scalarType(value.type == null ? null : value.type.name()) == null || value.memAddress == null) continue;
             String address = value.offset;
             if (value.controllerArea) {
                 String prefix = value.relationId == 82 ? "M" : value.relationId == 80 ? "I"
                         : value.relationId == 81 ? "Q" : "";
                 if (prefix.isEmpty()) continue;
+                if (value.type != DBValue.DBValueType.BOOL) {
+                    if (address == null || !address.matches("[0-9]+\\.0")) continue;
+                    address = sizePrefix(value.type) + address.substring(0, address.indexOf('.'));
+                }
                 address = prefix + address;
             }
             if (address == null || address.isEmpty() || value.memAddress.isEmpty()) continue;
+            address += "|" + value.type.name();
             String previous = addresses.put(address, value.memAddress);
             if (previous != null && !previous.equals(value.memAddress)) ambiguous.add(address);
         }
         for (Symbol symbol : program.symbols.values()) {
             String address = symbol.address.startsWith("%") ? symbol.address.substring(1) : symbol.address;
-            symbol.memAddress = address.isEmpty() || ambiguous.contains(address) ? null : addresses.get(address);
+            DBValue.DBValueType type = scalarType(symbol.type);
+            String key = address + "|" + (type == null ? "" : type.name());
+            symbol.memAddress = address.isEmpty() || ambiguous.contains(key) ? null : addresses.get(key);
         }
     }
 
