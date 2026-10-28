@@ -334,6 +334,7 @@ public final class S7CommPlusPacket extends RealtimeSerializable {
 			    
 			    switch (pair) {
 			        case 0x8A13: // FC
+			        case 0x8A32: // OB
 			            return last2Bytes < SYSTEM_BLOCKS;
 			    }
 			}
