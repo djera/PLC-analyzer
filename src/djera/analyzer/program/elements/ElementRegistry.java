@@ -60,6 +60,7 @@ public final class ElementRegistry {
         FACTORIES.put("---( CD )", CoilCdElement::new);
         FACTORIES.put("CMP ==", EqualElement::new);
         FACTORIES.put("CMP <>", NotEqualElement::new);
+        FACTORIES.put("NE", NotEqualElement::new);
         FACTORIES.put("CMP >=", GreaterOrEqualElement::new);
         FACTORIES.put("CMP <=", LessOrEqualElement::new);
         FACTORIES.put("CMP >", GreaterThanElement::new);

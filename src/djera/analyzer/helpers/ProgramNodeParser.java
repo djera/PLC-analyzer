@@ -16,6 +16,8 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import djera.analyzer.models.DBValue;
 import djera.analyzer.program.elements.ElementRegistry;
@@ -34,11 +36,13 @@ import djera.analyzer.models.ProgramNode.Symbol;
 import djera.analyzer.models.ProgramNode.Wire;
 
 public final class ProgramNodeParser {
+    private static final Logger logger = LoggerFactory.getLogger(ProgramNodeParser.class);
     private static final Pattern XML_ESCAPE = Pattern.compile("_x([0-9a-fA-F]{4})_");
 
     private ProgramNodeParser() { }
 
     public static ProgramNode parse(List<JsonNode> documents, String name, int blockNumber, long relationId) {
+        logger.info("------------ FC: {} ({}) ----------", blockNumber, name);
         ProgramNode program = new ProgramNode();
         program.name = name;
         program.blockNumber = blockNumber;
@@ -58,7 +62,7 @@ public final class ProgramNodeParser {
         }
         for (JsonNode document : documents) {
             for (JsonNode source : entries(document.path("Network"))) {
-                Network network = parseNetwork(source, program.symbols);
+                Network network = parseNetwork(source, program.symbols, program.name, program.blockNumber);
                 Map<String, String> translations = titles.get(network.refId);
                 if (translations != null) {
                     network.titles.putAll(translations);
@@ -107,7 +111,7 @@ public final class ProgramNodeParser {
         return symbol;
     }
 
-    private static Network parseNetwork(JsonNode source, Map<String, Symbol> symbols) {
+    private static Network parseNetwork(JsonNode source, Map<String, Symbol> symbols, String programName, int blockNumber) {
         Network network = new Network();
         network.refId = attribute(source, "RefID");
         network.position = source.path("@NetPos").asInt(Integer.MAX_VALUE);
@@ -148,6 +152,13 @@ public final class ProgramNodeParser {
             for (JsonNode template : entries(part.path("TemplateValue")))
                 element.templateValues.put(attribute(template, "Name"), text(template));
             network.elements.put(element.id, element);
+            logger.info("Fetched program element: program={} block={} network={} refId={} element={} gate={} kind={} instruction={} class={} templates={}",
+                    programName, blockNumber, network.position, network.refId, element.id, element.gate,
+                    element.kind, element.instruction, element.instructionClass, element.templateValues);
+            if (element.kind == ElementKind.UNKNOWN) {
+                logger.warn("Unknown program element: program={} block={} network={} element={} gate={} json={}",
+                        programName, blockNumber, network.position, element.id, element.gate, part.toString());
+            }
         }
         for (JsonNode reference : entries(diagram.path("Parts").path("ORef"))) {
             Operand operand = new Operand();
