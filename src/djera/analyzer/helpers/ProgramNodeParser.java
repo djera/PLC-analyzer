@@ -18,6 +18,9 @@ import java.util.regex.Pattern;
 import com.fasterxml.jackson.databind.JsonNode;
 
 import djera.analyzer.models.DBValue;
+import djera.analyzer.program.elements.ElementRegistry;
+import djera.analyzer.program.elements.PinDefinition;
+import djera.analyzer.program.elements.UnsupportedElement;
 import djera.analyzer.models.ProgramNode;
 import djera.analyzer.models.ProgramNode.Connection;
 import djera.analyzer.models.ProgramNode.Element;
@@ -127,8 +130,18 @@ public final class ProgramNodeParser {
                 case "Coil": element.kind = ElementKind.COIL; break;
                 case "O": element.kind = ElementKind.OR; break;
                 default:
-                    element.kind = ElementKind.UNKNOWN;
-                    network.issues.add("Unsupported element " + element.id + ": " + element.gate);
+                    djera.analyzer.program.elements.Element instruction = ElementRegistry.create(element.gate);
+                    if (instruction instanceof UnsupportedElement) {
+                        element.kind = ElementKind.UNKNOWN;
+                        network.issues.add("Unknown instruction " + element.id + ": " + element.gate);
+                    } else {
+                        element.kind = ElementKind.FUNCTION;
+                        element.instruction = instruction.instruction;
+                        element.instructionClass = instruction.getClass().getName();
+                        element.logicImplemented = instruction.isImplemented();
+                        for (PinDefinition pin : instruction.pins())
+                            element.pinDirections.put(pin.name, pin.direction.name());
+                    }
             }
             for (JsonNode pin : entries(part.path("Negated")))
                 element.negatedPins.add(attribute(pin, "PinName"));
@@ -168,6 +181,13 @@ public final class ProgramNodeParser {
         }
     }
 
+    private static String pinDirection(Element element, String name) {
+        for (Map.Entry<String, String> pin : element.pinDirections.entrySet())
+            if (pin.getKey().equalsIgnoreCase(name)) return pin.getValue();
+        // Numbered MOVE outputs share the OUT1 declaration.
+        if (name.matches("(?i)out[0-9]+")) return element.pinDirections.get("OUT1");
+        return null;
+    }
     private static boolean flowPin(String pin, String direction) {
         return pin.equals(direction) || pin.matches(direction + "[0-9]+");
     }
@@ -190,8 +210,8 @@ public final class ProgramNodeParser {
             } else if (pin.kind == PinKind.ELEMENT) {
                 if (!network.elements.containsKey(pin.nodeId)) {
                     network.issues.add("Wire " + wire.id + " references missing element " + pin.nodeId);
-                } else if (flowPin(pin.name, "in")) inputs.add(pin);
-                else if (flowPin(pin.name, "out")) outputs.add(pin);
+                } else if (flowPin(pin.name, "in") || "INPUT".equals(pinDirection(network.elements.get(pin.nodeId), pin.name))) inputs.add(pin);
+                else if (flowPin(pin.name, "out") || "OUTPUT".equals(pinDirection(network.elements.get(pin.nodeId), pin.name))) outputs.add(pin);
             }
         }
         for (Pin input : inputs) {
@@ -200,7 +220,8 @@ public final class ProgramNodeParser {
             for (Pin output : outputs)
                 addConnection(network, new Connection(wire.id, output.nodeId, output.name, input.nodeId, input.name));
         }
-        if (!inputs.isEmpty() && outputs.isEmpty() && !wire.powerRail)
+        if (!inputs.isEmpty() && outputs.isEmpty() && !wire.powerRail
+                && wire.pins.stream().noneMatch(pin -> pin.kind == PinKind.OPERAND && network.operands.containsKey(pin.nodeId)))
             network.issues.add("Wire " + wire.id + " has an input without a recognized source");
     }
 
