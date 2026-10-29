@@ -309,7 +309,7 @@ public class SessionManager extends RealtimeSerializable implements Serializable
 								}
 							}
 						
-							if (item.isProgramBlock()) {
+							if (item.isProgramBlock() || hasNetworkContent(item.getJsonValues())) {
 								ArrayList<JsonNode> jsonObjects = item.getJsonValues();
 								for (JsonNode xml : jsonObjects) {
 		//							System.out.println(xml.toPrettyString());
@@ -318,7 +318,7 @@ public class SessionManager extends RealtimeSerializable implements Serializable
 								rawDump.writeProgram(jsonObjects, item.fetchName(), dbNumber);
 								programNodes.add(ProgramNodeParser.parse(jsonObjects, item.fetchName(), dbNumber, relationId));
 							}
-						
+
 						}
 					}
 					for (ProgramNode program : programNodes) ProgramNodeParser.bindAddresses(program, flatList.values());
@@ -332,6 +332,15 @@ public class SessionManager extends RealtimeSerializable implements Serializable
 				throw e;
 			}
 		}
+	}
+
+	private static boolean hasNetworkContent(ArrayList<JsonNode> jsonObjects) {
+		if (jsonObjects == null) return false;
+		for (JsonNode document : jsonObjects) {
+			JsonNode network = document.path("Network");
+			if (network.isObject() || (network.isArray() && network.size() > 0)) return true;
+		}
+		return false;
 	}
 
 	public static ArrayList<DBValue> parseFromJson(ArrayList<JsonNode> nodes, int dbNumber, long relationId, HashMap<String, DBValue> flatList) {
