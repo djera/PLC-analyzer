@@ -39,6 +39,8 @@ public final class ProgramNode implements Serializable {
         public String calleeBlockType;
         public Long calleeBlockRid;
         public String interfaceBlockRefId;
+        public final LinkedHashMap<String, String> parameterTemplates = new LinkedHashMap<>();
+        public final LinkedHashMap<String, LinkedHashMap<String, String>> instructionTemplates = new LinkedHashMap<>();
         public final LinkedHashMap<String, String> parameterDirections = new LinkedHashMap<>();
         public final LinkedHashMap<String, String> parameterTypes = new LinkedHashMap<>();
     }
@@ -68,6 +70,9 @@ public final class ProgramNode implements Serializable {
         public boolean logicImplemented;
         public String calleeSymbolRefId;
         public String interfaceSymbolRefId;
+        public String instanceSymbolRefId;
+        public Integer instanceDbNumber;
+        public String instanceName;
         public Long calleeBlockRid;
         public Long calleeRelationId;
         public Integer calleeBlockNumber;
