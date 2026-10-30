@@ -45,5 +45,12 @@ public class Main {
 		final Thread lt = new Thread(line);
 		lt.setName("Line thread");
 		lt.start();
+
+		ChatGatewayRelay relay = ChatGatewayRelay.fromProperties(line.sessionManager, PropUtils.properties);
+		if (relay != null) {
+			Thread relayThread = new Thread(relay, "Chat gateway relay thread");
+			relayThread.setDaemon(true);
+			relayThread.start();
+		}
 	}
 }

@@ -40,16 +40,19 @@ public final class ProgramNodeParser {
     private ProgramNodeParser() { }
 
     public static ProgramNode parse(List<JsonNode> documents, String name, int blockNumber, long relationId) {
-        System.out.printf("------------ FC: %d (%s) ----------%n", blockNumber, name);
-        System.out.println("------------ FC SOURCE JSON BEGIN ----------");
-        for (JsonNode document : documents) System.out.println(document.toPrettyString());
-        System.out.println("------------ FC SOURCE JSON END ----------");
+//        System.out.printf("------------ FC: %d (%s) ----------%n", blockNumber, name);
+//        System.out.println("------------ FC SOURCE JSON BEGIN ----------");
+//        for (JsonNode document : documents) System.out.println(document.toPrettyString());
+//        System.out.println("------------ FC SOURCE JSON END ----------");
         ProgramNode program = new ProgramNode();
         program.name = name;
         program.blockNumber = blockNumber;
         program.relationId = relationId;
         Map<String, LinkedHashMap<String, String>> titles = new LinkedHashMap<>();
         for (JsonNode document : documents) {
+            JsonNode block = document.path("BlockInterface").path("Part");
+            if (block.has("@BlockRID")) program.blockRid = rid(attribute(block, "BlockRID"));
+            readSections(block, program);
             for (JsonNode ident : entries(document.path("IdentContainer").path("Ident"))) {
                 Symbol symbol = parseSymbol(ident);
                 program.symbols.put(symbol.refId, symbol);
@@ -77,12 +80,121 @@ public final class ProgramNodeParser {
         return program;
     }
 
+    private static Long rid(String value) {
+        if (value == null || value.isEmpty()) return null;
+        try { return Long.decode(value) & 0xffffffffL; }
+        catch (NumberFormatException e) { return null; }
+    }
+
+    private static String sectionDirection(String section) {
+        switch (section) {
+            case "Input": case "InputSection": return "INPUT";
+            case "Output": case "OutputSection": return "OUTPUT";
+            case "InOut": case "InOutSection": return "IN_OUT";
+            case "Return": case "ReturnSection": return "RETURN";
+            default: return null;
+        }
+    }
+
+    private static void readSections(JsonNode node, ProgramNode program) {
+        String direction = sectionDirection(attribute(node, "Kind"));
+        if (direction != null) {
+            for (JsonNode member : entries(node.path("Payload").path("Member").path("Member"))) {
+                if ("0x02000000".equals(attribute(member, "RID"))) continue;
+                String name = decodeName(attribute(member, "Name"));
+                program.parameterDirections.put(name, direction);
+                program.parameterTypes.put(name, attribute(member, "RID"));
+            }
+        }
+        if (node.isContainerNode()) for (JsonNode child : node) readSections(child, program);
+    }
+
+    public static void resolveCalls(List<ProgramNode> programs) {
+        Map<Long, ProgramNode> byRid = new LinkedHashMap<>();
+        Set<Long> ambiguous = new HashSet<>();
+        for (ProgramNode program : programs) {
+            long key = program.blockRid != null ? program.blockRid : program.relationId & 0xffffffffL;
+            if (byRid.put(key, program) != null) ambiguous.add(key);
+        }
+        for (ProgramNode program : programs) for (Network network : program.networks) {
+            for (Element element : network.elements.values()) {
+                if (element.kind != ElementKind.CALL) continue;
+                ProgramNode callee = ambiguous.contains(element.calleeBlockRid) ? null : byRid.get(element.calleeBlockRid);
+                if (callee == null) {
+                    network.issues.add("Unresolved call " + element.id + ": symbol " + element.calleeSymbolRefId
+                            + ", RID " + element.calleeBlockRid);
+                    continue;
+                }
+                element.calleeResolved = true;
+                element.calleeRelationId = callee.relationId;
+                element.calleeBlockNumber = callee.blockNumber;
+                for (Map.Entry<String, String> pin : callee.parameterDirections.entrySet())
+                    element.pinDirections.putIfAbsent(pin.getKey(), pin.getValue());
+                for (Map.Entry<String, String> pin : callee.parameterTypes.entrySet())
+                    element.pinTypes.putIfAbsent(pin.getKey(), pin.getValue());
+            }
+            // Reconnect after missing call interfaces have been filled from the target blocks.
+            for (Element element : network.elements.values()) {
+                element.incoming.clear(); element.outgoing.clear(); element.operandRefs.clear();
+            }
+            network.rungs.clear();
+            network.issues.removeIf(issue -> issue.startsWith("Wire "));
+            for (Wire wire : network.wires) {
+                for (Pin pin : wire.pins) {
+                    Element element = network.elements.get(pin.nodeId);
+                    if (pin.kind == PinKind.ELEMENT && element != null) pin.name = canonicalPin(element, pin.name);
+                }
+                connect(network, wire);
+            }
+            groupRungs(network);
+        }
+    }
+
     private static Symbol parseSymbol(JsonNode source) {
         Symbol symbol = new Symbol();
         symbol.refId = attribute(source, "RefId");
         symbol.name = decodeName(attribute(source, "Name"));
         symbol.scope = attribute(source, "Scope");
         JsonNode access = source.path("Access");
+        if (access.has("Instruction")) {
+            symbol.accessKind = "Instruction";
+            JsonNode instruction = access.path("Instruction");
+            for (JsonNode parameter : entries(instruction.path("Parameter"))) {
+                String name = decodeName(attribute(parameter, "Name"));
+                String direction = sectionDirection(attribute(parameter, "Section"));
+                if (direction != null) {
+                    symbol.parameterDirections.put(name, direction);
+                    symbol.parameterTypes.put(name, attribute(parameter, "Type"));
+                    symbol.parameterTemplates.put(name, attribute(parameter, "TemplateReference"));
+                }
+            }
+            for (JsonNode usage : entries(instruction.path("InstructionUsages").path("InstructionUsage"))) {
+                JsonNode location = usage.path("Location");
+                LinkedHashMap<String, String> templates = new LinkedHashMap<>();
+                for (JsonNode template : entries(usage.path("TemplateValue")))
+                    templates.put(attribute(template, "Name"), template.has("@Value") ? attribute(template, "Value") : text(template));
+                symbol.instructionTemplates.put(attribute(location, "NetId") + ":" + attribute(location, "UId"), templates);
+            }
+            return symbol;
+        }
+        if (access.has("BlockInterfaceInfo")) {
+            symbol.accessKind = "BlockInterfaceInfo";
+            JsonNode info = access.path("BlockInterfaceInfo");
+            symbol.interfaceBlockRefId = attribute(info.path("Ident"), "RefId");
+            for (JsonNode parameter : entries(info.path("Parameter"))) {
+                String direction = sectionDirection(attribute(parameter, "Section"));
+                String name = decodeName(attribute(parameter, "Name"));
+                if (direction != null) {
+                    symbol.parameterDirections.put(name, direction);
+                    symbol.parameterTypes.put(name, attribute(parameter, "Type"));
+                }
+            }
+            Symbol target = parseSymbol(info.path("Ident"));
+            symbol.calleeBlockRid = target.calleeBlockRid;
+            symbol.calleeBlockNumber = target.calleeBlockNumber;
+            symbol.calleeBlockType = target.calleeBlockType;
+            return symbol;
+        }
         if (access.has("SimpleAccess")) symbol.accessKind = "SimpleAccess";
         else if (access.has("GlobalAccess")) symbol.accessKind = "GlobalAccess";
         else if (access.has("DepDBBlock")) symbol.accessKind = "DepDBBlock";
@@ -102,6 +214,7 @@ public final class ProgramNodeParser {
         if (symbol.accessKind.endsWith("Block") && !"DepDBBlock".equals(symbol.accessKind)) {
             symbol.calleeBlockNumber = details.path("@BlockNumber").asInt();
             symbol.calleeBlockType = attribute(details, "BlockType");
+            symbol.calleeBlockRid = rid(attribute(details, "RId"));
             return symbol;
         }
         symbol.type = attribute(details, "Type");
@@ -142,11 +255,11 @@ public final class ProgramNodeParser {
         network.refId = attribute(source, "RefID");
         network.position = source.path("@NetPos").asInt(Integer.MAX_VALUE);
         network.language = attribute(source, "Lang");
-        System.out.printf("------------ RAW NETWORK BEGIN: FC=%d program=%s network=%d refId=%s ----------%n",
-                blockNumber, programName, network.position, network.refId);
-        System.out.println(source.toPrettyString());
-        System.out.printf("------------ RAW NETWORK END: FC=%d network=%d refId=%s ----------%n",
-                blockNumber, network.position, network.refId);
+//        System.out.printf("------------ RAW NETWORK BEGIN: FC=%d program=%s network=%d refId=%s ----------%n",
+//                blockNumber, programName, network.position, network.refId);
+//        System.out.println(source.toPrettyString());
+//        System.out.printf("------------ RAW NETWORK END: FC=%d network=%d refId=%s ----------%n",
+//                blockNumber, network.position, network.refId);
         JsonNode diagram = source.path("FlgNet");
         if (!"LAD_CLASSIC".equals(network.language) || !diagram.isObject())
             network.issues.add("Unsupported diagram language: " + network.language);
@@ -181,7 +294,7 @@ public final class ProgramNodeParser {
             for (JsonNode pin : entries(part.path("Negated")))
                 element.negatedPins.add(attribute(pin, "PinName"));
             for (JsonNode template : entries(part.path("TemplateValue")))
-                element.templateValues.put(attribute(template, "Name"), text(template));
+                element.templateValues.put(attribute(template, "Name"), template.has("@Value") ? attribute(template, "Value") : text(template));
             configurePins(element);
             network.elements.put(element.id, element);
             System.out.printf("Fetched program element: program=%s block=%d network=%d refId=%s element=%s gate=%s kind=%s instruction=%s class=%s templates=%s%n",
@@ -196,11 +309,73 @@ public final class ProgramNodeParser {
             Element element = new Element();
             element.id = attribute(call, "UId");
             element.calleeSymbolRefId = attribute(call.path("CodeBlock"), "RefId");
+            element.interfaceSymbolRefId = attribute(call, "RefId");
+            Symbol info = symbols.get(element.interfaceSymbolRefId);
+            if (element.calleeSymbolRefId.isEmpty() && info != null) element.calleeSymbolRefId = info.interfaceBlockRefId;
             Symbol callee = symbols.get(element.calleeSymbolRefId);
+            if (callee == null) callee = info;
+            if (callee != null) {
+                element.calleeBlockRid = callee.calleeBlockRid;
+                element.calleeBlockNumber = callee.calleeBlockNumber;
+            }
             element.gate = callee != null ? callee.name : "CALL";
             element.kind = ElementKind.CALL;
             element.pinDirections.put("en", "INPUT");
             element.pinDirections.put("eno", "OUTPUT");
+            element.powerInputs.add("en");
+            element.powerOutputs.add("eno");
+            if (info != null) {
+                element.pinDirections.putAll(info.parameterDirections);
+                element.pinTypes.putAll(info.parameterTypes);
+            }
+            network.elements.put(element.id, element);
+        }
+        for (JsonNode reference : entries(diagram.path("Parts").path("LRef"))) {
+            Element element = new Element();
+            element.id = attribute(reference, "UId");
+            element.calleeSymbolRefId = attribute(reference, "RefId");
+            Symbol symbol = symbols.get(element.calleeSymbolRefId);
+            element.gate = symbol == null ? "LRef " + element.calleeSymbolRefId : symbol.name;
+            element.kind = ElementKind.FUNCTION;
+            djera.analyzer.program.elements.Element instruction = ElementRegistry.create(element.gate);
+            if (!(instruction instanceof UnsupportedElement)) {
+                element.instruction = instruction.instruction;
+                element.instructionClass = instruction.getClass().getName();
+                element.logicImplemented = instruction.isImplemented();
+                for (PinDefinition pin : instruction.pins()) element.pinDirections.put(pin.name, pin.direction.name());
+            } else {
+                element.instruction = element.gate;
+                network.issues.add("Unrecognized library instruction " + element.id + ": " + element.gate);
+            }
+            if (symbol != null) {
+                element.pinDirections.putAll(symbol.parameterDirections);
+                element.pinTypes.putAll(symbol.parameterTypes);
+                Map<String, String> templates = symbol.instructionTemplates.get(network.refId + ":" + element.id);
+                if (templates != null) element.templateValues.putAll(templates);
+            } else network.issues.add("Unresolved library reference " + element.calleeSymbolRefId);
+            for (JsonNode template : entries(reference.path("TemplateValue")))
+                element.templateValues.put(attribute(template, "Name"), template.has("@Value") ? attribute(template, "Value") : text(template));
+            if (symbol != null) for (Map.Entry<String, String> parameter : symbol.parameterTemplates.entrySet()) {
+                String type = element.templateValues.get(parameter.getValue());
+                if (type != null) element.pinTypes.put(parameter.getKey(), type);
+            }
+            for (String pin : new String[] { "EN", "ENO" }) {
+                if (reference.path("@" + pin).asBoolean(false))
+                    element.pinDirections.put(pin, "EN".equals(pin) ? "INPUT" : "OUTPUT");
+                else element.pinDirections.remove(pin);
+            }
+            configurePins(element);
+            if (element.pinDirections.containsKey("EN") && !element.powerInputs.contains("EN")) element.powerInputs.add("EN");
+            if (element.pinDirections.containsKey("ENO") && !element.powerOutputs.contains("ENO")) element.powerOutputs.add("ENO");
+            element.instanceSymbolRefId = attribute(reference.path("Instance"), "RefId");
+            if (!element.instanceSymbolRefId.isEmpty()) {
+                Symbol instance = symbols.get(element.instanceSymbolRefId);
+                if (instance != null) {
+                    element.instanceName = instance.name;
+                    element.instanceDbNumber = instance.dbNumber != null ? instance.dbNumber
+                            : "DB".equals(instance.calleeBlockType) ? instance.calleeBlockNumber : null;
+                } else network.issues.add("Unresolved instance reference " + element.instanceSymbolRefId);
+            }
             network.elements.put(element.id, element);
         }
         for (JsonNode reference : entries(diagram.path("Parts").path("ORef"))) {

@@ -2,3 +2,8 @@ ws-port=9000
 db-server=localhost:5432
 db-user=ledinek
 db-password=ledinek
+
+# gateway-url=https://chat.xlam.app/assistant
+# gateway-token=PUT-THE-BACKEND-SERVICE-TOKEN-FROM-THE-GATEWAY-.ENV-HERE
+# gateway-project=rigidply
+# gateway-poll-seconds=5

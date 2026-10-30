@@ -13,6 +13,7 @@ import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParseException;
+import djera.analyzer.helpers.ProgramCrossReference;
 import djera.analyzer.models.DataBlock;
 import djera.session.manager.Session;
 import djera.session.manager.SessionManager;
@@ -30,13 +31,18 @@ public final class ApiServlet extends HttpServlet {
     @Override
     protected void doGet(HttpServletRequest request, HttpServletResponse response) throws IOException {
         prepareJsonResponse(response);
-        if (!"/getSessionList".equals(request.getPathInfo()) && !"/getSignalList".equals(request.getPathInfo()) && !"/getSignalData".equals(request.getPathInfo())) {
+        if (!"/getSessionList".equals(request.getPathInfo()) && !"/getSignalList".equals(request.getPathInfo())
+                && !"/getSignalData".equals(request.getPathInfo()) && !"/trace".equals(request.getPathInfo())) {
             error(response, HttpServletResponse.SC_NOT_FOUND, "Unknown API endpoint");
             return;
         }
         SessionManager manager = managerSupplier.get();
         if (manager == null) {
             error(response, HttpServletResponse.SC_SERVICE_UNAVAILABLE, "Session manager is not ready");
+            return;
+        }
+        if ("/trace".equals(request.getPathInfo())) {
+            handleTrace(request, response, manager);
             return;
         }
         if ("/getSignalList".equals(request.getPathInfo()) || "/getSignalData".equals(request.getPathInfo())) {
@@ -78,6 +84,48 @@ public final class ApiServlet extends HttpServlet {
             }
         }
         response.getWriter().write(gson.toJson(manager.getRecordedSessions(ip)));
+    }
+
+    /** GET /api/trace?ip=&db=&offset=&bit= - traces a signal (DB/offset/bit) through Call chains
+     * into the ladder logic that uses it, as readable text. Reuses the same already-connected,
+     * continuously-refreshed PLC session the WebSocket API uses - callable server-to-server
+     * (e.g. from the support-chat backend) without a browser in the loop. */
+    private void handleTrace(HttpServletRequest request, HttpServletResponse response, SessionManager manager)
+            throws IOException {
+        String ip = request.getParameter("ip");
+        String dbParam = request.getParameter("db");
+        String offsetParam = request.getParameter("offset");
+        String bitParam = request.getParameter("bit");
+        if (ip == null || ip.trim().isEmpty() || dbParam == null || offsetParam == null) {
+            error(response, HttpServletResponse.SC_BAD_REQUEST, "ip, db and offset are required");
+            return;
+        }
+        int db;
+        long offset;
+        Integer bit = null;
+        try {
+            db = Integer.parseInt(dbParam.trim());
+            offset = Long.parseLong(offsetParam.trim());
+            if (bitParam != null && !bitParam.trim().isEmpty()) bit = Integer.parseInt(bitParam.trim());
+        } catch (NumberFormatException e) {
+            error(response, HttpServletResponse.SC_BAD_REQUEST, "db, offset and bit must be integers");
+            return;
+        }
+        Session session = manager.getSession(ip.trim());
+        if (session == null) {
+            error(response, HttpServletResponse.SC_NOT_FOUND, "no session running for " + ip.trim());
+            return;
+        }
+        session.refresh(false);
+        ProgramCrossReference.Target target = new ProgramCrossReference.Target(db, offset, bit);
+        String trace = ProgramCrossReference.describeSignalReferences(session.programNodes, target);
+        JsonObject result = new JsonObject();
+        result.addProperty("ip", ip.trim());
+        result.addProperty("db", db);
+        result.addProperty("offset", offset);
+        if (bit != null) result.addProperty("bit", bit);
+        result.addProperty("trace", trace);
+        response.getWriter().write(gson.toJson(result));
     }
 
     @Override

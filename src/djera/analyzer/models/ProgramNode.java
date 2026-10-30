@@ -11,6 +11,9 @@ public final class ProgramNode implements Serializable {
     public String name;
     public int blockNumber;
     public long relationId;
+    public Long blockRid;
+    public final LinkedHashMap<String, String> parameterDirections = new LinkedHashMap<>();
+    public final LinkedHashMap<String, String> parameterTypes = new LinkedHashMap<>();
     public final LinkedHashMap<String, Symbol> symbols = new LinkedHashMap<>();
     public final ArrayList<Network> networks = new ArrayList<>();
 
@@ -34,6 +37,12 @@ public final class ProgramNode implements Serializable {
         public String memAddress;
         public Integer calleeBlockNumber;
         public String calleeBlockType;
+        public Long calleeBlockRid;
+        public String interfaceBlockRefId;
+        public final LinkedHashMap<String, String> parameterTemplates = new LinkedHashMap<>();
+        public final LinkedHashMap<String, LinkedHashMap<String, String>> instructionTemplates = new LinkedHashMap<>();
+        public final LinkedHashMap<String, String> parameterDirections = new LinkedHashMap<>();
+        public final LinkedHashMap<String, String> parameterTypes = new LinkedHashMap<>();
     }
 
     public static final class Network implements Serializable {
@@ -60,6 +69,15 @@ public final class ProgramNode implements Serializable {
         public String instructionClass;
         public boolean logicImplemented;
         public String calleeSymbolRefId;
+        public String interfaceSymbolRefId;
+        public String instanceSymbolRefId;
+        public Integer instanceDbNumber;
+        public String instanceName;
+        public Long calleeBlockRid;
+        public Long calleeRelationId;
+        public Integer calleeBlockNumber;
+        public boolean calleeResolved;
+        public final LinkedHashMap<String, String> pinTypes = new LinkedHashMap<>();
         public final ArrayList<String> powerInputs = new ArrayList<>();
         public final ArrayList<String> powerOutputs = new ArrayList<>();
         public final LinkedHashMap<String, String> pinAliases = new LinkedHashMap<>();
