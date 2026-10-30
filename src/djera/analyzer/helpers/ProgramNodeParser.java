@@ -1,5 +1,7 @@
 package djera.analyzer.helpers;
 
+import java.util.Locale;
+
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -19,12 +21,13 @@ import java.util.regex.Pattern;
 import com.fasterxml.jackson.databind.JsonNode;
 
 import djera.analyzer.models.DBValue;
+import djera.analyzer.models.DataBlock;
 import djera.analyzer.program.elements.ElementRegistry;
 import djera.analyzer.program.elements.PinDefinition;
 import djera.analyzer.program.elements.UnsupportedElement;
 import djera.analyzer.models.ProgramNode;
 import djera.analyzer.models.ProgramNode.Connection;
-import djera.analyzer.models.ProgramNode.Element;
+import djera.analyzer.program.elements.Element;
 import djera.analyzer.models.ProgramNode.ElementKind;
 import djera.analyzer.models.ProgramNode.Network;
 import djera.analyzer.models.ProgramNode.Operand;
@@ -117,7 +120,7 @@ public final class ProgramNodeParser {
             if (byRid.put(key, program) != null) ambiguous.add(key);
         }
         for (ProgramNode program : programs) for (Network network : program.networks) {
-            for (Element element : network.elements.values()) {
+            for (ProgramNode.Element element : network.elements.values()) {
                 if (element.kind != ElementKind.CALL) continue;
                 ProgramNode callee = ambiguous.contains(element.calleeBlockRid) ? null : byRid.get(element.calleeBlockRid);
                 if (callee == null) {
@@ -134,20 +137,63 @@ public final class ProgramNodeParser {
                     element.pinTypes.putIfAbsent(pin.getKey(), pin.getValue());
             }
             // Reconnect after missing call interfaces have been filled from the target blocks.
-            for (Element element : network.elements.values()) {
+            for (ProgramNode.Element element : network.elements.values()) {
                 element.incoming.clear(); element.outgoing.clear(); element.operandRefs.clear();
             }
             network.rungs.clear();
             network.issues.removeIf(issue -> issue.startsWith("Wire "));
             for (Wire wire : network.wires) {
                 for (Pin pin : wire.pins) {
-                    Element element = network.elements.get(pin.nodeId);
+                    ProgramNode.Element element = network.elements.get(pin.nodeId);
                     if (pin.kind == PinKind.ELEMENT && element != null) pin.name = canonicalPin(element, pin.name);
                 }
                 connect(network, wire);
             }
             groupRungs(network);
+            indexSignalNames(program, network);
+            network.executionOrder.clear();
+            Set<String> ordered = new LinkedHashSet<>();
+            appendExecutionOrder(network, ProgramNode.POWER_RAIL_ID, ordered);
+            if (ordered.size() != network.elements.size())
+                network.issues.add("Execution order incomplete: cyclic or disconnected elements");
         }
+    }
+
+    private static void appendExecutionOrder(Network network, String id, Set<String> ordered) {
+        ProgramNode.Element element = network.elements.get(id);
+        if (element == null || ordered.contains(id)) return;
+        for (Connection edge : element.incoming)
+            if (!ordered.contains(edge.fromElementId)) return;
+        ordered.add(id);
+        network.executionOrder.add(id);
+        // Connections retain raw wire/PCon order; finish each branch before its next sibling.
+        for (Connection edge : element.outgoing) appendExecutionOrder(network, edge.toElementId, ordered);
+    }
+
+    private static void indexSignalNames(ProgramNode program, Network network) {
+        Set<String> references = new LinkedHashSet<>();
+        for (ProgramNode.Element element : network.elements.values()) {
+            references.addAll(element.operandRefs.values());
+            if (element.instanceSymbolRefId != null) references.add(element.instanceSymbolRefId);
+        }
+        // Include wired operands even when their instruction is not recognized yet.
+        for (Wire wire : network.wires) for (Pin pin : wire.pins) {
+            if (pin.kind != PinKind.OPERAND) continue;
+            Operand operand = network.operands.get(pin.nodeId);
+            if (operand != null) references.add(operand.symbolRefId);
+        }
+        Set<String> names = new LinkedHashSet<>();
+        for (String reference : references) {
+            Symbol symbol = program.symbols.get(reference);
+            if (symbol == null || symbol.name == null || symbol.name.isEmpty()) continue;
+            if ("Constant".equalsIgnoreCase(symbol.scope) || "Label".equalsIgnoreCase(symbol.scope)
+                    || "Instruction".equalsIgnoreCase(symbol.scope) || "BlockInterfaceInfo".equalsIgnoreCase(symbol.scope)) continue;
+            names.add(symbol.name);
+        }
+        for (ProgramNode.Element element : network.elements.values())
+            if (element.instanceName != null && !element.instanceName.isEmpty()) names.add(element.instanceName);
+        network.signalNames.clear();
+        network.signalNames.addAll(names);
     }
 
     private static Symbol parseSymbol(JsonNode source) {
@@ -264,13 +310,13 @@ public final class ProgramNodeParser {
         if (!"LAD_CLASSIC".equals(network.language) || !diagram.isObject())
             network.issues.add("Unsupported diagram language: " + network.language);
 
-        Element rail = new Element();
+        ProgramNode.Element rail = new ProgramNode.Element();
         rail.id = ProgramNode.POWER_RAIL_ID;
         rail.gate = "Powerrail";
         rail.kind = ElementKind.POWER_RAIL;
         network.elements.put(rail.id, rail);
         for (JsonNode part : entries(diagram.path("Parts").path("Part"))) {
-            Element element = new Element();
+            ProgramNode.Element element = new ProgramNode.Element();
             element.id = attribute(part, "UId");
             element.gate = attribute(part, "Gate");
             switch (element.gate) {
@@ -278,7 +324,7 @@ public final class ProgramNodeParser {
                 case "Coil": element.kind = ElementKind.COIL; break;
                 case "O": element.kind = ElementKind.OR; break;
                 default:
-                    djera.analyzer.program.elements.Element instruction = ElementRegistry.create(element.gate);
+                    Element instruction = ElementRegistry.create(element.gate);
                     if (instruction instanceof UnsupportedElement) {
                         element.kind = ElementKind.UNKNOWN;
                         network.issues.add("Unknown instruction " + element.id + ": " + element.gate);
@@ -306,7 +352,7 @@ public final class ProgramNodeParser {
             }
         }
         for (JsonNode call : entries(diagram.path("Parts").path("CRef"))) {
-            Element element = new Element();
+            ProgramNode.Element element = new ProgramNode.Element();
             element.id = attribute(call, "UId");
             element.calleeSymbolRefId = attribute(call.path("CodeBlock"), "RefId");
             element.interfaceSymbolRefId = attribute(call, "RefId");
@@ -331,13 +377,13 @@ public final class ProgramNodeParser {
             network.elements.put(element.id, element);
         }
         for (JsonNode reference : entries(diagram.path("Parts").path("LRef"))) {
-            Element element = new Element();
+            ProgramNode.Element element = new ProgramNode.Element();
             element.id = attribute(reference, "UId");
             element.calleeSymbolRefId = attribute(reference, "RefId");
             Symbol symbol = symbols.get(element.calleeSymbolRefId);
             element.gate = symbol == null ? "LRef " + element.calleeSymbolRefId : symbol.name;
             element.kind = ElementKind.FUNCTION;
-            djera.analyzer.program.elements.Element instruction = ElementRegistry.create(element.gate);
+            Element instruction = ElementRegistry.create(element.gate);
             if (!(instruction instanceof UnsupportedElement)) {
                 element.instruction = instruction.instruction;
                 element.instructionClass = instruction.getClass().getName();
@@ -394,7 +440,7 @@ public final class ProgramNodeParser {
             addPins(wire, sourceWire.path("OCon"), PinKind.OPERAND);
             addPins(wire, sourceWire.path("OpenCon"), PinKind.OPEN);
             for (Pin pin : wire.pins) {
-                Element element = network.elements.get(pin.nodeId);
+                ProgramNode.Element element = network.elements.get(pin.nodeId);
                 if (pin.kind == PinKind.ELEMENT && element != null) pin.name = canonicalPin(element, pin.name);
             }
             network.wires.add(wire);
@@ -414,7 +460,7 @@ public final class ProgramNodeParser {
         }
     }
 
-    private static void configurePins(Element element) {
+    private static void configurePins(ProgramNode.Element element) {
         String instruction = element.instruction == null ? "" : element.instruction;
         if (element.kind == ElementKind.CONTACT || element.kind == ElementKind.COIL || element.kind == ElementKind.OR) {
             element.powerInputs.add("in"); element.powerOutputs.add("out");
@@ -445,7 +491,7 @@ public final class ProgramNodeParser {
         }
     }
 
-    private static String canonicalPin(Element element, String name) {
+    private static String canonicalPin(ProgramNode.Element element, String name) {
         for (Map.Entry<String, String> alias : element.pinAliases.entrySet())
             if (alias.getKey().equalsIgnoreCase(name)) return alias.getValue();
         for (String pin : element.pinDirections.keySet())
@@ -456,7 +502,7 @@ public final class ProgramNodeParser {
     private static DBValue.DBValueType scalarType(String name) {
         if (name == null) return null;
         try {
-            DBValue.DBValueType type = DBValue.DBValueType.valueOf(name.toUpperCase(java.util.Locale.ROOT));
+            DBValue.DBValueType type = DBValue.DBValueType.valueOf(name.toUpperCase(Locale.ROOT));
             switch (type) {
                 case BOOL: case BYTE: case WORD: case DWORD:
                 case INT: case DINT: case LINT: case USINT: case UINT: case UDINT: case ULINT:
@@ -471,7 +517,7 @@ public final class ProgramNodeParser {
         return size == 1 ? "B" : size == 2 ? "W" : size == 4 ? "D" : "U";
     }
 
-    private static String pinDirection(Element element, String name) {
+    private static String pinDirection(ProgramNode.Element element, String name) {
         for (Map.Entry<String, String> pin : element.pinDirections.entrySet())
             if (pin.getKey().equalsIgnoreCase(name)) return pin.getValue();
         // Numbered MOVE outputs share the OUT1 declaration.
@@ -494,7 +540,7 @@ public final class ProgramNodeParser {
                 }
                 for (Pin target : wire.pins) {
                     if (target.kind != PinKind.ELEMENT) continue;
-                    Element element = network.elements.get(target.nodeId);
+                    ProgramNode.Element element = network.elements.get(target.nodeId);
                     if (element != null) element.operandRefs.put(target.name, operand.symbolRefId);
                 }
             } else if (pin.kind == PinKind.ELEMENT) {
@@ -537,7 +583,7 @@ public final class ProgramNodeParser {
                 String id = pending.removeFirst();
                 if (!visited.add(id)) continue;
                 component.add(id);
-                Element element = network.elements.get(id);
+                ProgramNode.Element element = network.elements.get(id);
                 for (Connection edge : element.incoming) {
                     if (ProgramNode.POWER_RAIL_ID.equals(edge.fromElementId)) {
                         if (!rung.entryElementIds.contains(id)) rung.entryElementIds.add(id);
@@ -559,12 +605,30 @@ public final class ProgramNodeParser {
         }
     }
 
-    public static void bindAddresses(ProgramNode program, Collection<DBValue> values) {
+    public static void bindAddresses(ProgramNode program, Collection<DBValue> values, Collection<DataBlock> blocks) {
+        Map<String, String> reportedAddresses = new LinkedHashMap<>();
+        for (DataBlock block : blocks) {
+            DBValue root = new DBValue();
+            root.children = block.values;
+            for (DBValue value : DBValue.flattenChildren(root)) {
+                if (value.controllerArea || !value.readable || value.memAddress == null
+                        || value.reportedOffset.isEmpty() || scalarType(value.type.name()) == null) continue;
+                long bits = Long.parseLong(value.reportedOffset);
+                String address;
+                if (value.type == DBValue.DBValueType.BOOL) {
+                    address = "DB" + block.dbNumber + ".DBX" + (bits / 8) + "." + (bits % 8);
+                } else {
+                    if (bits % 8 != 0) continue;
+                    address = "DB" + block.dbNumber + ".DB" + sizePrefix(value.type) + (bits / 8);
+                }
+                reportedAddresses.put(value.memAddress, address);
+            }
+        }
         Map<String, String> addresses = new LinkedHashMap<>();
         Set<String> ambiguous = new HashSet<>();
         for (DBValue value : values) {
             if (!value.readable || scalarType(value.type == null ? null : value.type.name()) == null || value.memAddress == null) continue;
-            String address = value.offset;
+            String address = reportedAddresses.getOrDefault(value.memAddress, value.offset);
             if (value.controllerArea) {
                 String prefix = value.relationId == 82 ? "M" : value.relationId == 80 ? "I"
                         : value.relationId == 81 ? "Q" : "";

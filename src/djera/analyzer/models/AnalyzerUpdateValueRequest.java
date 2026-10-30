@@ -1,5 +1,8 @@
 package djera.analyzer.models;
 
+
+import djera.analyzer.models.DBValue.DBValueType;
+
 import java.math.BigInteger;
 import java.nio.charset.StandardCharsets;
 
@@ -20,7 +23,7 @@ public class AnalyzerUpdateValueRequest extends RealtimeSerializable {
 
     public AnalyzerUpdateValueRequest(String ip, DBValue dbValue, String value) {
         this.ip = ip;
-        this.DBValue = dbValue;
+        DBValue = dbValue;
         this.value = value;
         validate();
         this.parsedValue = parseValue();
@@ -30,19 +33,19 @@ public class AnalyzerUpdateValueRequest extends RealtimeSerializable {
     public S7CommPlusPacket.S7Value parseValue() {
         if (DBValue == null || DBValue.type == null)
             throw new IllegalArgumentException("A DBValue type is required");
-        if (DBValue.type == djera.analyzer.models.DBValue.DBValueType.BOOL) {
+        if (DBValue.type == DBValueType.BOOL) {
             if ("true".equals(value) || "false".equals(value))
                 return new S7CommPlusPacket.BoolValue(Boolean.parseBoolean(value));
             throw new IllegalArgumentException("BOOL requires true or false");
         }
-        if (DBValue.type == djera.analyzer.models.DBValue.DBValueType.REAL) {
+        if (DBValue.type == DBValueType.REAL) {
             if (value == null || !value.matches("[+-]?[0-9]+(\\.[0-9]+)?"))
                 throw new IllegalArgumentException("REAL requires a decimal number");
             float real = Float.parseFloat(value);
             if (!Float.isFinite(real)) throw new IllegalArgumentException("REAL value is out of range");
             return new S7CommPlusPacket.RealValue(real);
         }
-        if (DBValue.type == djera.analyzer.models.DBValue.DBValueType.STRING) {
+        if (DBValue.type == DBValueType.STRING) {
             if (value == null) throw new IllegalArgumentException("STRING requires a string value");
             Integer maximumLength = DBValue.stringMaxLength;
             if (maximumLength == null || maximumLength < 0 || maximumLength > 254)

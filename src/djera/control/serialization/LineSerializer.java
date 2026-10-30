@@ -1,5 +1,7 @@
 package djera.control.serialization;
 
+import java.io.Serializable;
+
 import java.io.ByteArrayOutputStream;
 
 
@@ -9,7 +11,7 @@ import java.lang.reflect.Field;
 
 import djera.session.manager.SessionManager;
 
-public class LineSerializer implements java.io.Serializable {
+public class LineSerializer implements Serializable {
 	/**
 	 * 
 	 */

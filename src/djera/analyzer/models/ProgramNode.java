@@ -58,6 +58,8 @@ public final class ProgramNode implements Serializable {
         public final ArrayList<Wire> wires = new ArrayList<>();
         public final ArrayList<Rung> rungs = new ArrayList<>();
         public final ArrayList<String> issues = new ArrayList<>();
+        public final ArrayList<String> signalNames = new ArrayList<>();
+        public final ArrayList<String> executionOrder = new ArrayList<>();
     }
 
     public static final class Element implements Serializable {

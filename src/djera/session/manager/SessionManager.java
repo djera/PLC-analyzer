@@ -1,5 +1,11 @@
 package djera.session.manager;
 
+import com.fasterxml.jackson.databind.node.MissingNode;
+import djera.analyzer.models.TraceSignalsRequest;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+
 import java.io.Serializable;
 import java.sql.SQLException;
 import java.lang.reflect.Field;
@@ -100,7 +106,7 @@ public class SessionManager extends RealtimeSerializable implements Serializable
 
 	private int calculateCurrentSchema(Collection<String> hashes) {
 		try {
-			byte[] combined = java.security.MessageDigest.getInstance("SHA-256").digest(instanceUUID.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+			byte[] combined = MessageDigest.getInstance("SHA-256").digest(instanceUUID.getBytes(StandardCharsets.UTF_8));
 			for (String hash : hashes) {
 				if (hash == null || hash.length() != combined.length * 2) {
 					throw new IllegalStateException("Invalid session schema hash");
@@ -114,7 +120,7 @@ public class SessionManager extends RealtimeSerializable implements Serializable
 				result ^= (combined[i] & 255) << (24 - (i % 4) * 8);
 			}
 			return result;
-		} catch (java.security.NoSuchAlgorithmException e) {
+		} catch (NoSuchAlgorithmException e) {
 			throw new IllegalStateException("SHA-256 unavailable", e);
 		}
 	}
@@ -326,7 +332,7 @@ public class SessionManager extends RealtimeSerializable implements Serializable
 						}
 					}
 					ProgramNodeParser.resolveCalls(programNodes);
-					for (ProgramNode program : programNodes) ProgramNodeParser.bindAddresses(program, flatList.values());
+					for (ProgramNode program : programNodes) ProgramNodeParser.bindAddresses(program, flatList.values(), entireList);
 					s.updateProgramNodes(programNodes);
 					s.updateDbList(entireList);
 					s.updateHashMap(flatList);
@@ -449,7 +455,7 @@ public class SessionManager extends RealtimeSerializable implements Serializable
         JsonNode offsets = layout.path("Offsets").path("o");
         for (int i = 0; i < values.size(); i++) {
             JsonNode offset = offsets.isArray() ? offsets.path(i)
-                    : i == 0 ? offsets : com.fasterxml.jackson.databind.node.MissingNode.getInstance();
+                    : i == 0 ? offsets : MissingNode.getInstance();
             String reported = memberAttribute(offset, "o");
             if (!reported.isEmpty()) values.get(i).reportedOffset = reported;
         }
@@ -651,6 +657,12 @@ public class SessionManager extends RealtimeSerializable implements Serializable
 	public void readAdressBook(AnalyzerFrontendRequest ifr) {
 		this.openSession(ifr.ip, ifr.ip, (short) DEFAULT_IBA_THREAD_TICK);
 	}
+
+    public synchronized void handleTraceSignals(TraceSignalsRequest request) {
+        if (request == null || request.ip == null || request.ip.trim().isEmpty() || request.memAddresses == null)
+            throw new IllegalArgumentException("traceSignals requires data.ip and data.memAddresses");
+        requireSession(request.ip.trim()).enqueueTraceSignals(request.memAddresses);
+    }
 
     public synchronized void handlePeekItem(PeekItemRequest request) {
         if (request == null) throw new IllegalArgumentException("peek-item requires data");

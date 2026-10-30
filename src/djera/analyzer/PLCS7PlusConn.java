@@ -1,5 +1,8 @@
 package djera.analyzer;
 
+import java.util.ArrayDeque;
+import java.util.Locale;
+
 import java.io.ByteArrayOutputStream;
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
@@ -105,7 +108,7 @@ public class PLCS7PlusConn implements Runnable {
 	private DataOutputStream outStream;
 	private ByteBuffer byteBuffer = ByteBuffer.allocate(16384 * 1024);
 	private S7TlsTransport tlsTransport;
-	private final java.util.ArrayDeque<byte[]> tlsResponses = new java.util.ArrayDeque<>();
+	private final ArrayDeque<byte[]> tlsResponses = new ArrayDeque<>();
 	private final String communicationMode;
 	private boolean tlsRequested;
 	private long secureHandshakeDeadline;
@@ -121,11 +124,11 @@ public class PLCS7PlusConn implements Runnable {
 	
 	public PLCS7PlusConn(Session owner, String name, String ip, short refreshTime) {
 		this.owner = Objects.requireNonNull(owner, "owner");
-		this.PLCName = name;
-		this.PLCIp = ip;
+		PLCName = name;
+		PLCIp = ip;
 		this.readDelay = refreshTime;
 		this.communicationMode = System.getProperty("plcanalyzer.communication." + ip,
-		        System.getProperty("plcanalyzer.communication", "auto")).toLowerCase(java.util.Locale.ROOT);
+		        System.getProperty("plcanalyzer.communication", "auto")).toLowerCase(Locale.ROOT);
 		if (!Arrays.asList("auto", "tls", "legacy").contains(communicationMode)) {
 			throw new IllegalArgumentException("PLC communication mode must be auto, tls or legacy");
 		}
@@ -145,7 +148,7 @@ public class PLCS7PlusConn implements Runnable {
         sequenceNumber = 0;
         waitingOnResponses = 0;
         byteBuffer.clear();
-        SocketAddress sockaddr = new InetSocketAddress(this.PLCIp, 102);
+        SocketAddress sockaddr = new InetSocketAddress(PLCIp, 102);
         this.lastError=0;
         try {                       
 	        	Socket socket = new Socket();
@@ -572,9 +575,9 @@ public class PLCS7PlusConn implements Runnable {
 		try {
 		while(running && !Thread.currentThread().isInterrupted()) {
 			if (!this.connected) {
-				int error = this.TCPConnect();
+				int error = TCPConnect();
 				if (error > 0) {
-					System.out.println("PLC.java - error - " + this.PLCName);
+					System.out.println("PLC.java - error - " + PLCName);
 					try { Thread.sleep(1000); }
                     catch (InterruptedException interrupted) {
                         Thread.currentThread().interrupt();
@@ -693,6 +696,7 @@ public class PLCS7PlusConn implements Runnable {
 						case DELETE_OBJECT:
 							break;
 						case WAIT_FOR_COMMAND:
+                            this.owner.prepareTracePeek();
 							if (this.currentVarSetObject != null) {
 								SetMultiVariablesRequest getRequestObject = this.currentVarSetObject.getRequestObject(S7CommPlusRequests.getDefaultObject(), this.authData.writeIntegritySequence);
 								S7CommPlusPacket packet =  S7CommPlusRequests.v3SetMultiVariables(this.authData, this.sequenceNumber, getRequestObject);
@@ -704,6 +708,7 @@ public class PLCS7PlusConn implements Runnable {
 								DBValue value = this.owner.getFromFlatList(this.owner.peekItem);
 								if (value != null) {
 									this.owner.peekItem = value;
+                                    this.owner.activePeekItem = value;
 									ArrayList<DBValue> items = new ArrayList<>(Collections.singletonList(value));
 									ItemAddress[] addresses = this.getItemAddressArr(items, true);
 									if (addresses.length == 0) break;
@@ -945,13 +950,16 @@ public class PLCS7PlusConn implements Runnable {
 				switch (this.connectionState) {
 					case V3_GET_MULTIVARIABLE_PEEK_SENT:
 						try {
-							ArrayList<DBValue> flatten = DBValue.flattenChildren(this.owner.peekItem);
-							this.owner.updatePackedVariables(this.rootObject, v3p, flatten);
+                            if (this.owner.activePeekItem.type == DBValue.DBValueType.STRUCT || this.owner.activePeekItem.type == DBValue.DBValueType.ARRAY) {
+                                ArrayList<DBValue> flatten = DBValue.flattenChildren(this.owner.activePeekItem);
+                                this.owner.updatePackedVariables(this.rootObject, v3p, flatten);
+                            } else this.owner.updateScalarPeek(v3p, this.owner.activePeekItem);
 						} catch (Exception e) {
 							if (running) owner.lastException = e.toString();
 							e.printStackTrace();
 						}
-						this.owner.peekItem = null;
+						if (this.owner.peekItem == this.owner.activePeekItem) this.owner.peekItem = null;
+                        this.owner.activePeekItem = null;
 						break;						
 					default:
 						this.updateActualValues(this.rootObject, v3p);

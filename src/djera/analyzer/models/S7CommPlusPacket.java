@@ -1,5 +1,8 @@
 package djera.analyzer.models;
 
+import java.io.Serializable;
+import java.util.Collections;
+
 import java.io.ByteArrayOutputStream;
 import java.math.BigInteger;
 import java.nio.ByteBuffer;
@@ -436,7 +439,7 @@ public final class S7CommPlusPacket extends RealtimeSerializable {
         protected abstract void encodePayload(ByteArrayOutputStream out);
     }
     
-    public static final class StructField implements java.io.Serializable {
+    public static final class StructField implements Serializable {
         private static final long serialVersionUID = 1L;
         private final long id;
         private final S7Value value;
@@ -927,7 +930,7 @@ public final class S7CommPlusPacket extends RealtimeSerializable {
         
         public long getStructId() { return structId; }
 
-        public List<S7Value> getValues() { return java.util.Collections.unmodifiableList(value); }
+        public List<S7Value> getValues() { return Collections.unmodifiableList(value); }
 
 		@Override
 		protected void encodePayload(ByteArrayOutputStream out) {
@@ -983,7 +986,7 @@ public final class S7CommPlusPacket extends RealtimeSerializable {
     }
 
     /** Symbolic address: DB access area, value subarea, and the member LID path. */
-    public static final class ItemAddress implements java.io.Serializable {
+    public static final class ItemAddress implements Serializable {
         private static final long serialVersionUID = 1L;
     	public final long symbolCrc;
         public final long accessArea;

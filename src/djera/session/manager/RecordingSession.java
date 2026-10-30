@@ -1,5 +1,7 @@
 package djera.session.manager;
 
+import com.google.gson.Gson;
+
 import java.io.IOException;
 import java.io.ObjectInputStream;
 import java.io.Serializable;
@@ -78,7 +80,7 @@ public final class RecordingSession implements Serializable {
         metadata.put("rid", signal.rid);
         metadata.put("stdO", signal.stdO);
         metadata.put("controllerArea", signal.controllerArea);
-        return new com.google.gson.Gson().toJson(metadata);
+        return new Gson().toJson(metadata);
     }
 
     public static final class Boundary {

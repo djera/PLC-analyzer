@@ -79,7 +79,7 @@ public final class Transform7 {
         TransformMonoliths.m6(work, 0x2e8, 0x258, work, 0x330, work, 0xa8, work, 0x60);
         TransformMonoliths.m6(work, 0x378, 0x408, work, 0x528, work, 0x2e8, work, 0x258);
         byte[] result = new byte[72];
-        djera.analyzer.monolith.Monolith4.withCopy(result, TransformSupport.slice(work, 0x378, 72), TransformSupport.slice(work, 0x408, 72));
+        Monolith4.withCopy(result, TransformSupport.slice(work, 0x378, 72), TransformSupport.slice(work, 0x408, 72));
         System.arraycopy(result, 0, destination, 0, 72);
     }
 

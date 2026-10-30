@@ -1,5 +1,7 @@
 package djera.analyzer.models;
 
+import java.io.Serializable;
+
 import java.io.ByteArrayOutputStream;
 import java.math.BigInteger;
 import java.util.ArrayList;
@@ -30,11 +32,11 @@ import djera.analyzer.models.S7CommPlusPacket.USIntValue;
 
 public class S7CommPlusRequests {
 	
-	interface RequestBody extends java.io.Serializable {
+	interface RequestBody extends Serializable {
         void encode(ByteArrayOutputStream out);
   	}
 	
-    public static final class ObjectQualifier implements java.io.Serializable {
+    public static final class ObjectQualifier implements Serializable {
         private static final long serialVersionUID = 1L;
         private final long id;
         private final List<StructField> fields = new ArrayList<StructField>();
