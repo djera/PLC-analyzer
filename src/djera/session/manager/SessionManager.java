@@ -286,8 +286,8 @@ public class SessionManager extends RealtimeSerializable implements Serializable
 				ArrayList<S7AddressList> addressBook = s.rootObject != null ? s.rootObject.addressBookList : null;
 				boolean addressBookFinished = s.rootObject != null ? s.rootObject.addressBookFinished : false;
 				boolean addressBookCompiled = s.rootObject != null ? s.rootObject.addressBookCompiled : false;
-	//			addressBookCompiled = false;
-				
+//				addressBookCompiled = false;
+
 				HashMap<String, DBValue> flatList = new HashMap<>();
 				if ((addressBook != null && addressBookFinished && !addressBookCompiled) || firstPass) {
 					ArrayList<DataBlock> entireList = new ArrayList<>();
@@ -296,31 +296,28 @@ public class SessionManager extends RealtimeSerializable implements Serializable
 						for (S7AddressList item : addressBook) {
 							int dbNumber = item.fetchDBNum();
 							long relationId = item.relationId;
-						
+
 							if (item.isDataBlock() || relationId < IQMAREA) {
 								ArrayList<JsonNode> jsonObjects = item.getJsonValues();
 								ArrayList<DBValue> dbValues = parseFromJson(jsonObjects, dbNumber, item.relationId, flatList);
 								String name = item.fetchName();
-							
+
 								if (dbValues.size() > 0) {
 									DataBlock dataBlock = new DataBlock(dbNumber, name, dbValues, item.relationId);
 									entireList.add(dataBlock);
 		                            indexBlockRoot(dataBlock, flatList);
 								}
 							}
-						
+
 							if (item.isProgramBlock() || hasNetworkContent(item.getJsonValues())) {
 								ArrayList<JsonNode> jsonObjects = item.getJsonValues();
-								for (JsonNode xml : jsonObjects) {
-		//							System.out.println(xml.toPrettyString());
-		//							System.out.println("----");
-								}
-								rawDump.writeProgram(jsonObjects, item.fetchName(), dbNumber);
+//								rawDump.writeProgram(jsonObjects, item.fetchName(), dbNumber);
 								programNodes.add(ProgramNodeParser.parse(jsonObjects, item.fetchName(), dbNumber, relationId));
 							}
 
 						}
 					}
+					ProgramNodeParser.resolveCalls(programNodes);
 					for (ProgramNode program : programNodes) ProgramNodeParser.bindAddresses(program, flatList.values());
 					s.updateProgramNodes(programNodes);
 					s.updateDbList(entireList);
