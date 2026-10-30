@@ -13,6 +13,8 @@ import javax.servlet.http.HttpServletRequest;
 import javax.servlet.http.HttpServletResponse;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
+import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParseException;
 import djera.analyzer.models.DataBlock;
@@ -86,16 +88,31 @@ public final class ApiServlet extends HttpServlet {
     protected void doPost(HttpServletRequest request, HttpServletResponse response) throws IOException {
         prepareJsonResponse(response);
         if ("/traceSignal".equals(request.getPathInfo())) {
+            JsonArray traces = new JsonArray();
             try {
                 JsonObject payload = gson.fromJson(request.getReader(), JsonObject.class);
-                if (payload == null || !payload.has("plc_signal") || !payload.get("plc_signal").isJsonObject()) {
+                if (payload == null || !payload.has("plc_signal") || !payload.get("plc_signal").isJsonArray()) {
                     throw new IllegalArgumentException();
                 }
+                for (JsonElement signal : payload.getAsJsonArray("plc_signal")) {
+                    if (!signal.isJsonObject()) throw new IllegalArgumentException();
+                    JsonObject entry = new JsonObject();
+                    JsonObject source = signal.getAsJsonObject();
+                    for (String field : new String[] { "ip", "db", "type", "offset", "bit" }) {
+                        if (!source.has(field) || source.get(field).isJsonNull()) throw new IllegalArgumentException();
+                        entry.add(field, source.get(field));
+                    }
+                    entry.addProperty("value", false);
+                    entry.addProperty("status", "ok");
+                    traces.add(entry);
+                }
             } catch (JsonParseException | IllegalArgumentException e) {
-                error(response, HttpServletResponse.SC_BAD_REQUEST, "Expected JSON with a plc_signal object");
+                error(response, HttpServletResponse.SC_BAD_REQUEST, "Expected plc_signal array with ip, db, type, offset and bit in each object");
                 return;
             }
-            response.getWriter().write("{\"trace\":false}");
+            JsonObject result = new JsonObject();
+            result.add("trace", traces);
+            gson.toJson(result, response.getWriter());
             return;
         }
 //        if ("/traceSignals".equals(request.getPathInfo())) {
