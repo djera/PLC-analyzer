@@ -40,10 +40,10 @@ public final class ProgramNodeParser {
     private ProgramNodeParser() { }
 
     public static ProgramNode parse(List<JsonNode> documents, String name, int blockNumber, long relationId) {
-        System.out.printf("------------ FC: %d (%s) ----------%n", blockNumber, name);
-        System.out.println("------------ FC SOURCE JSON BEGIN ----------");
-        for (JsonNode document : documents) System.out.println(document.toPrettyString());
-        System.out.println("------------ FC SOURCE JSON END ----------");
+//        System.out.printf("------------ FC: %d (%s) ----------%n", blockNumber, name);
+//        System.out.println("------------ FC SOURCE JSON BEGIN ----------");
+//        for (JsonNode document : documents) System.out.println(document.toPrettyString());
+//        System.out.println("------------ FC SOURCE JSON END ----------");
         ProgramNode program = new ProgramNode();
         program.name = name;
         program.blockNumber = blockNumber;
