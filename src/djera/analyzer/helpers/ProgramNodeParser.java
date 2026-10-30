@@ -50,6 +50,9 @@ public final class ProgramNodeParser {
         program.relationId = relationId;
         Map<String, LinkedHashMap<String, String>> titles = new LinkedHashMap<>();
         for (JsonNode document : documents) {
+            JsonNode block = document.path("BlockInterface").path("Part");
+            if (block.has("@BlockRID")) program.blockRid = rid(attribute(block, "BlockRID"));
+            readSections(block, program);
             for (JsonNode ident : entries(document.path("IdentContainer").path("Ident"))) {
                 Symbol symbol = parseSymbol(ident);
                 program.symbols.put(symbol.refId, symbol);
@@ -77,12 +80,100 @@ public final class ProgramNodeParser {
         return program;
     }
 
+    private static Long rid(String value) {
+        if (value == null || value.isEmpty()) return null;
+        try { return Long.decode(value) & 0xffffffffL; }
+        catch (NumberFormatException e) { return null; }
+    }
+
+    private static String sectionDirection(String section) {
+        switch (section) {
+            case "Input": case "InputSection": return "INPUT";
+            case "Output": case "OutputSection": return "OUTPUT";
+            case "InOut": case "InOutSection": return "IN_OUT";
+            case "Return": case "ReturnSection": return "RETURN";
+            default: return null;
+        }
+    }
+
+    private static void readSections(JsonNode node, ProgramNode program) {
+        String direction = sectionDirection(attribute(node, "Kind"));
+        if (direction != null) {
+            for (JsonNode member : entries(node.path("Payload").path("Member").path("Member"))) {
+                if ("0x02000000".equals(attribute(member, "RID"))) continue;
+                String name = decodeName(attribute(member, "Name"));
+                program.parameterDirections.put(name, direction);
+                program.parameterTypes.put(name, attribute(member, "RID"));
+            }
+        }
+        if (node.isContainerNode()) for (JsonNode child : node) readSections(child, program);
+    }
+
+    public static void resolveCalls(List<ProgramNode> programs) {
+        Map<Long, ProgramNode> byRid = new LinkedHashMap<>();
+        Set<Long> ambiguous = new HashSet<>();
+        for (ProgramNode program : programs) {
+            long key = program.blockRid != null ? program.blockRid : program.relationId & 0xffffffffL;
+            if (byRid.put(key, program) != null) ambiguous.add(key);
+        }
+        for (ProgramNode program : programs) for (Network network : program.networks) {
+            for (Element element : network.elements.values()) {
+                if (element.kind != ElementKind.CALL) continue;
+                ProgramNode callee = ambiguous.contains(element.calleeBlockRid) ? null : byRid.get(element.calleeBlockRid);
+                if (callee == null) {
+                    network.issues.add("Unresolved call " + element.id + ": symbol " + element.calleeSymbolRefId
+                            + ", RID " + element.calleeBlockRid);
+                    continue;
+                }
+                element.calleeResolved = true;
+                element.calleeRelationId = callee.relationId;
+                element.calleeBlockNumber = callee.blockNumber;
+                for (Map.Entry<String, String> pin : callee.parameterDirections.entrySet())
+                    element.pinDirections.putIfAbsent(pin.getKey(), pin.getValue());
+                for (Map.Entry<String, String> pin : callee.parameterTypes.entrySet())
+                    element.pinTypes.putIfAbsent(pin.getKey(), pin.getValue());
+            }
+            // Reconnect after missing call interfaces have been filled from the target blocks.
+            for (Element element : network.elements.values()) {
+                element.incoming.clear(); element.outgoing.clear(); element.operandRefs.clear();
+            }
+            network.rungs.clear();
+            network.issues.removeIf(issue -> issue.startsWith("Wire "));
+            for (Wire wire : network.wires) {
+                for (Pin pin : wire.pins) {
+                    Element element = network.elements.get(pin.nodeId);
+                    if (pin.kind == PinKind.ELEMENT && element != null) pin.name = canonicalPin(element, pin.name);
+                }
+                connect(network, wire);
+            }
+            groupRungs(network);
+        }
+    }
+
     private static Symbol parseSymbol(JsonNode source) {
         Symbol symbol = new Symbol();
         symbol.refId = attribute(source, "RefId");
         symbol.name = decodeName(attribute(source, "Name"));
         symbol.scope = attribute(source, "Scope");
         JsonNode access = source.path("Access");
+        if (access.has("BlockInterfaceInfo")) {
+            symbol.accessKind = "BlockInterfaceInfo";
+            JsonNode info = access.path("BlockInterfaceInfo");
+            symbol.interfaceBlockRefId = attribute(info.path("Ident"), "RefId");
+            for (JsonNode parameter : entries(info.path("Parameter"))) {
+                String direction = sectionDirection(attribute(parameter, "Section"));
+                String name = decodeName(attribute(parameter, "Name"));
+                if (direction != null) {
+                    symbol.parameterDirections.put(name, direction);
+                    symbol.parameterTypes.put(name, attribute(parameter, "Type"));
+                }
+            }
+            Symbol target = parseSymbol(info.path("Ident"));
+            symbol.calleeBlockRid = target.calleeBlockRid;
+            symbol.calleeBlockNumber = target.calleeBlockNumber;
+            symbol.calleeBlockType = target.calleeBlockType;
+            return symbol;
+        }
         if (access.has("SimpleAccess")) symbol.accessKind = "SimpleAccess";
         else if (access.has("GlobalAccess")) symbol.accessKind = "GlobalAccess";
         else if (access.has("DepDBBlock")) symbol.accessKind = "DepDBBlock";
@@ -102,6 +193,7 @@ public final class ProgramNodeParser {
         if (symbol.accessKind.endsWith("Block") && !"DepDBBlock".equals(symbol.accessKind)) {
             symbol.calleeBlockNumber = details.path("@BlockNumber").asInt();
             symbol.calleeBlockType = attribute(details, "BlockType");
+            symbol.calleeBlockRid = rid(attribute(details, "RId"));
             return symbol;
         }
         symbol.type = attribute(details, "Type");
@@ -196,11 +288,25 @@ public final class ProgramNodeParser {
             Element element = new Element();
             element.id = attribute(call, "UId");
             element.calleeSymbolRefId = attribute(call.path("CodeBlock"), "RefId");
+            element.interfaceSymbolRefId = attribute(call, "RefId");
+            Symbol info = symbols.get(element.interfaceSymbolRefId);
+            if (element.calleeSymbolRefId.isEmpty() && info != null) element.calleeSymbolRefId = info.interfaceBlockRefId;
             Symbol callee = symbols.get(element.calleeSymbolRefId);
+            if (callee == null) callee = info;
+            if (callee != null) {
+                element.calleeBlockRid = callee.calleeBlockRid;
+                element.calleeBlockNumber = callee.calleeBlockNumber;
+            }
             element.gate = callee != null ? callee.name : "CALL";
             element.kind = ElementKind.CALL;
             element.pinDirections.put("en", "INPUT");
             element.pinDirections.put("eno", "OUTPUT");
+            element.powerInputs.add("en");
+            element.powerOutputs.add("eno");
+            if (info != null) {
+                element.pinDirections.putAll(info.parameterDirections);
+                element.pinTypes.putAll(info.parameterTypes);
+            }
             network.elements.put(element.id, element);
         }
         for (JsonNode reference : entries(diagram.path("Parts").path("ORef"))) {
