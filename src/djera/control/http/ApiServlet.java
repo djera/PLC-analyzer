@@ -1,6 +1,6 @@
 package djera.control.http;
 
-import djera.analyzer.models.TraceSignalsRequest;
+//import djera.analyzer.models.TraceSignalsRequest;
 
 import java.io.IOException;
 import java.sql.SQLException;
@@ -85,22 +85,35 @@ public final class ApiServlet extends HttpServlet {
     @Override
     protected void doPost(HttpServletRequest request, HttpServletResponse response) throws IOException {
         prepareJsonResponse(response);
-        if ("/traceSignals".equals(request.getPathInfo())) {
-            SessionManager manager = managerSupplier.get();
-            if (manager == null) {
-                error(response, HttpServletResponse.SC_SERVICE_UNAVAILABLE, "Session manager is not ready");
+        if ("/traceSignal".equals(request.getPathInfo())) {
+            try {
+                JsonObject payload = gson.fromJson(request.getReader(), JsonObject.class);
+                if (payload == null || !payload.has("plc_signal") || !payload.get("plc_signal").isJsonObject()) {
+                    throw new IllegalArgumentException();
+                }
+            } catch (JsonParseException | IllegalArgumentException e) {
+                error(response, HttpServletResponse.SC_BAD_REQUEST, "Expected JSON with a plc_signal object");
                 return;
             }
-            try {
-                TraceSignalsRequest payload = gson.fromJson(request.getReader(), TraceSignalsRequest.class);
-                manager.handleTraceSignals(payload);
-                response.setStatus(HttpServletResponse.SC_ACCEPTED);
-                response.getWriter().write("{\"accepted\":true}");
-            } catch (JsonParseException | IllegalArgumentException e) {
-                error(response, HttpServletResponse.SC_BAD_REQUEST, e.getMessage());
-            }
+            response.getWriter().write("{\"trace\":false}");
             return;
         }
+//        if ("/traceSignals".equals(request.getPathInfo())) {
+//            SessionManager manager = managerSupplier.get();
+//            if (manager == null) {
+//                error(response, HttpServletResponse.SC_SERVICE_UNAVAILABLE, "Session manager is not ready");
+//                return;
+//            }
+//            try {
+//                TraceSignalsRequest payload = gson.fromJson(request.getReader(), TraceSignalsRequest.class);
+//                manager.handleTraceSignals(payload);
+//                response.setStatus(HttpServletResponse.SC_ACCEPTED);
+//                response.getWriter().write("{\"accepted\":true}");
+//            } catch (JsonParseException | IllegalArgumentException e) {
+//                error(response, HttpServletResponse.SC_BAD_REQUEST, e.getMessage());
+//            }
+//            return;
+//        }
         if (!"/getDB".equals(request.getPathInfo())) {
             error(response, HttpServletResponse.SC_NOT_FOUND, "Unknown API endpoint");
             return;
@@ -150,7 +163,8 @@ public final class ApiServlet extends HttpServlet {
 
     @Override
     protected void doOptions(HttpServletRequest request, HttpServletResponse response) throws ServletException, IOException {
-        if (!"/getDB".equals(request.getPathInfo()) && !"/traceSignals".equals(request.getPathInfo())) {
+        if (!"/getDB".equals(request.getPathInfo()) && !"/traceSignals".equals(request.getPathInfo())
+                && !"/traceSignal".equals(request.getPathInfo())) {
             super.doOptions(request, response);
             return;
         }

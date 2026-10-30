@@ -1,7 +1,6 @@
 package djera.session.manager;
 
 import com.fasterxml.jackson.databind.node.MissingNode;
-import djera.analyzer.models.TraceSignalsRequest;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -658,11 +657,11 @@ public class SessionManager extends RealtimeSerializable implements Serializable
 		this.openSession(ifr.ip, ifr.ip, (short) DEFAULT_IBA_THREAD_TICK);
 	}
 
-    public synchronized void handleTraceSignals(TraceSignalsRequest request) {
-        if (request == null || request.ip == null || request.ip.trim().isEmpty() || request.memAddresses == null)
-            throw new IllegalArgumentException("traceSignals requires data.ip and data.memAddresses");
-        requireSession(request.ip.trim()).enqueueTraceSignals(request.memAddresses);
-    }
+//    public synchronized void handleTraceSignals(TraceSignalsRequest request) {
+//        if (request == null || request.ip == null || request.ip.trim().isEmpty() || request.memAddresses == null)
+//            throw new IllegalArgumentException("traceSignals requires data.ip and data.memAddresses");
+//        requireSession(request.ip.trim()).enqueueTraceSignals(request.memAddresses);
+//    }
 
     public synchronized void handlePeekItem(PeekItemRequest request) {
         if (request == null) throw new IllegalArgumentException("peek-item requires data");
