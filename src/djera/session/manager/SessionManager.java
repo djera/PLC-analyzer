@@ -286,7 +286,7 @@ public class SessionManager extends RealtimeSerializable implements Serializable
 				ArrayList<S7AddressList> addressBook = s.rootObject != null ? s.rootObject.addressBookList : null;
 				boolean addressBookFinished = s.rootObject != null ? s.rootObject.addressBookFinished : false;
 				boolean addressBookCompiled = s.rootObject != null ? s.rootObject.addressBookCompiled : false;
-				addressBookCompiled = false;
+//				addressBookCompiled = false;
 				
 				HashMap<String, DBValue> flatList = new HashMap<>();
 				if ((addressBook != null && addressBookFinished && !addressBookCompiled) || firstPass) {
@@ -297,30 +297,30 @@ public class SessionManager extends RealtimeSerializable implements Serializable
 							int dbNumber = item.fetchDBNum();
 							long relationId = item.relationId;
 							
-//							if (item.isDataBlock() || relationId < IQMAREA) {
-//								ArrayList<JsonNode> jsonObjects = item.getJsonValues();
-//								ArrayList<DBValue> dbValues = parseFromJson(jsonObjects, dbNumber, item.relationId, flatList);
-//								String name = item.fetchName();
-//							
-//								if (dbValues.size() > 0) {
-//									DataBlock dataBlock = new DataBlock(dbNumber, name, dbValues, item.relationId);
-//									entireList.add(dataBlock);
-//		                            indexBlockRoot(dataBlock, flatList);
-//								}
-//							}
-						
-							if (item.isProgramBlock() && item.fetchDBNum() == 4) {
+							if (item.isDataBlock() || relationId < IQMAREA) {
 								ArrayList<JsonNode> jsonObjects = item.getJsonValues();
-								for (JsonNode xml : jsonObjects) {
-									String xmlString = xml.toPrettyString();
-									if (xmlString.contains("IdentContainer")) {
-										rawDump.writeProgram(Collections.singletonList(xml), item.fetchName(), dbNumber);
-										System.out.println(xml.toPrettyString());
-										System.out.println("----");
-									}
+								ArrayList<DBValue> dbValues = parseFromJson(jsonObjects, dbNumber, item.relationId, flatList);
+								String name = item.fetchName();
+							
+								if (dbValues.size() > 0) {
+									DataBlock dataBlock = new DataBlock(dbNumber, name, dbValues, item.relationId);
+									entireList.add(dataBlock);
+		                            indexBlockRoot(dataBlock, flatList);
 								}
-//								rawDump.writeProgram(jsonObjects, item.fetchName(), dbNumber);
-//								programNodes.add(ProgramNodeParser.parse(jsonObjects, item.fetchName(), dbNumber, relationId));
+							}
+						
+							if (item.isProgramBlock()) {
+								ArrayList<JsonNode> jsonObjects = item.getJsonValues();
+//								for (JsonNode xml : jsonObjects) {
+//									String xmlString = xml.toPrettyString();
+//									if (xmlString.contains("IdentContainer")) {
+//										rawDump.writeProgram(Collections.singletonList(xml), item.fetchName(), dbNumber);
+//										System.out.println(xml.toPrettyString());
+//										System.out.println("----");
+//									}
+//								}
+								rawDump.writeProgram(jsonObjects, item.fetchName(), dbNumber);
+								programNodes.add(ProgramNodeParser.parse(jsonObjects, item.fetchName(), dbNumber, relationId));
 							}
 						
 						}
