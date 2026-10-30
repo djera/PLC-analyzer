@@ -255,11 +255,11 @@ public final class ProgramNodeParser {
         network.refId = attribute(source, "RefID");
         network.position = source.path("@NetPos").asInt(Integer.MAX_VALUE);
         network.language = attribute(source, "Lang");
-        System.out.printf("------------ RAW NETWORK BEGIN: FC=%d program=%s network=%d refId=%s ----------%n",
-                blockNumber, programName, network.position, network.refId);
-        System.out.println(source.toPrettyString());
-        System.out.printf("------------ RAW NETWORK END: FC=%d network=%d refId=%s ----------%n",
-                blockNumber, network.position, network.refId);
+//        System.out.printf("------------ RAW NETWORK BEGIN: FC=%d program=%s network=%d refId=%s ----------%n",
+//                blockNumber, programName, network.position, network.refId);
+//        System.out.println(source.toPrettyString());
+//        System.out.printf("------------ RAW NETWORK END: FC=%d network=%d refId=%s ----------%n",
+//                blockNumber, network.position, network.refId);
         JsonNode diagram = source.path("FlgNet");
         if (!"LAD_CLASSIC".equals(network.language) || !diagram.isObject())
             network.issues.add("Unsupported diagram language: " + network.language);
