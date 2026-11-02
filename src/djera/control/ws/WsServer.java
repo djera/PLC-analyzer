@@ -1,5 +1,10 @@
 package djera.control.ws;
 
+import djera.control.http.ApiServlet;
+import djera.control.models.WebStatusMap;
+import java.net.InetSocketAddress;
+import org.eclipse.jetty.servlet.ServletHolder;
+
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.ByteBuffer;
@@ -53,7 +58,7 @@ public final class WsServer implements Runnable, AutoCloseable {
     private final Gson gson = new Gson();
     private final ConcurrentHashMap<String, BiConsumer<Session, IncomingMessage>> handlers = new ConcurrentHashMap<>();
     private volatile BiConsumer<Session, String> messageHandler = this::dispatchMessage;
-	private volatile WebStatusSnapshot latestSnapshot = new WebStatusSnapshot(new djera.control.models.WebStatusMap());
+	private volatile WebStatusSnapshot latestSnapshot = new WebStatusSnapshot(new WebStatusMap());
 	
     public static final class IncomingMessage {
         public String identifier;
@@ -87,12 +92,12 @@ public final class WsServer implements Runnable, AutoCloseable {
             session.getUserProperties().put("sessionUUID", sessionUUID.getAsString());
             System.out.println("iba-subscribe clientUUID: " + message.clientUUID + ", sessionUUID: " + sessionUUID.getAsString());
         });
-        server = new Server(new java.net.InetSocketAddress("0.0.0.0", port));
+        server = new Server(new InetSocketAddress("0.0.0.0", port));
         server.setStopTimeout(5000);
         ServletContextHandler context = new ServletContextHandler(ServletContextHandler.SESSIONS);
         context.setContextPath("/");
-        context.addServlet(new org.eclipse.jetty.servlet.ServletHolder(
-                new djera.control.http.ApiServlet(() -> sessionManager)), "/api/*");
+        context.addServlet(new ServletHolder(
+                new ApiServlet(() -> sessionManager)), "/api/*");
         server.setHandler(context);
         try {
             ServerContainer container = WebSocketServerContainerInitializer.configureContext(context);
@@ -189,7 +194,7 @@ public final class WsServer implements Runnable, AutoCloseable {
                 throw new IllegalArgumentException("request-data requires ip");
             }
             if ("recordings".equals(request.type)) {
-                com.google.gson.JsonObject response = new com.google.gson.JsonObject();
+                JsonObject response = new JsonObject();
                 response.addProperty("identifier", "request-data");
                 response.addProperty("type", "request-data");
                 response.addProperty("dataType", "recordings");
@@ -210,7 +215,7 @@ public final class WsServer implements Runnable, AutoCloseable {
             JsonElement snapshot = "programs".equals(request.type)
                     ? gson.toJsonTree(requestedSession.programNodes)
                     : gson.toJsonTree(requestedSession.createWebStatusSnapshot());
-            com.google.gson.JsonObject response = new com.google.gson.JsonObject();
+            JsonObject response = new JsonObject();
             response.addProperty("identifier", "request-data");
             response.addProperty("type", "request-data");
             response.addProperty("dataType", request.type);
@@ -323,7 +328,7 @@ public final class WsServer implements Runnable, AutoCloseable {
         try {
             SessionManager manager = sessionManager;
             if (manager == null || clients.isEmpty()) return;
-            com.google.gson.JsonObject message = new JsonObject();
+            JsonObject message = new JsonObject();
             message.addProperty("identifier", "current-state");
             message.add("data", gson.toJsonTree(manager.getCurrentState()));
             broadcast(gson.toJson(message));

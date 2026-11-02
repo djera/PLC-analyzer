@@ -1,5 +1,7 @@
 package djera.analyzer.program.elements.instructions;
 
+import java.math.BigInteger;
+
 import djera.analyzer.program.elements.Element;
 import djera.analyzer.program.elements.PinDefinition;
 import djera.analyzer.program.elements.Port;
@@ -22,7 +24,7 @@ public final class DecElement extends Element {
     @Override
     public TickResult tick() {
         return execute(() -> {
-            writeInteger("IN/OUT", integer("IN/OUT").subtract(java.math.BigInteger.ONE));
+            writeInteger("IN/OUT", integer("IN/OUT").subtract(BigInteger.ONE));
         });
     }
 }

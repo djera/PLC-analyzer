@@ -97,6 +97,16 @@ HTTP and WebSocket share the Jetty listener configured by `ws-port` (default `90
 
 The API is currently accessible to network clients without authentication, on all interfaces (`0.0.0.0`). No clientUUID or WebSocket connection is required. Cross-origin browser access is not configured; use the same origin or a reverse proxy for browser clients.
 
+### POST /api/traceSignal
+
+Accepts a single signal request:
+
+```json
+{"plc_signal":{"ip":"10.9.250.88","db":216,"type":"BOOL","offset":0,"bit":0,"name":"exitTestState"}}
+```
+
+Currently returns HTTP 200 with `{"trace":false}` as a placeholder. No PLC read is performed. A missing or non-object `plc_signal`, or malformed JSON, returns HTTP 400.
+
 ### GET /api/getSessionList
 
 Returns recorded-session history, not the list of currently connected PLC sessions.

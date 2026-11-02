@@ -1,12 +1,14 @@
 package djera.analyzer.monolith;
 
+import djera.analyzer.monolith.MonolithBufferSizes;
+
 public final class Monolith5 {
     private Monolith5() { }
 
     public static void withCopy(byte[] destination1, byte[] destination2,
             byte[] source1, byte[] source2, byte[] source3) {
         byte[] source = MonolithSupport.join(5, source1, 0x48, source2, 0x48, source3, 0x48);
-        byte[] destination = new byte[djera.analyzer.monolith.MonolithBufferSizes.getDestinationBufferSize(5)];
+        byte[] destination = new byte[MonolithBufferSizes.getDestinationBufferSize(5)];
         execute(destination, source);
         MonolithSupport.copy(destination, 0, destination1, 0x18, "destination1");
         MonolithSupport.copy(destination, 0x18, destination2, 0x18, "destination2");

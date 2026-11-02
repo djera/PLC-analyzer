@@ -1,5 +1,7 @@
 package djera.analyzer.zlib;
 
+import java.io.ByteArrayInputStream;
+
 import java.io.ByteArrayOutputStream;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -115,7 +117,7 @@ public class Zlib {
             factory.setAttribute(XMLConstants.ACCESS_EXTERNAL_SCHEMA, "");
 
             Element root = factory.newDocumentBuilder()
-                    .parse(new java.io.ByteArrayInputStream(xml))
+                    .parse(new ByteArrayInputStream(xml))
                     .getDocumentElement();
 
             Map<String, Object> document = new LinkedHashMap<String, Object>();

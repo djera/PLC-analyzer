@@ -25,7 +25,7 @@ public class Line implements Runnable {
 	public WsServer wsServer;
 	public PostgresDatabase database;
 	public SessionStore sessionStore;
-    public djera.control.dbstorage.RecordingWriter recordingWriter;
+    public RecordingWriter recordingWriter;
 	public Object lock = new Object();
 	public WebStatusMap wsMap;
 	public String apiServer;

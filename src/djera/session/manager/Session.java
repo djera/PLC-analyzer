@@ -1,5 +1,8 @@
 package djera.session.manager;
 
+import djera.control.serialization.WebStatusSnapshotProvider;
+import djera.control.serialization.WebStatusSnapshots;
+
 import java.io.IOException;
 import java.io.ObjectInputStream;
 import java.io.Serializable;
@@ -30,7 +33,7 @@ import djera.analyzer.models.S7CommPlusPacket.ItemAddress;
 import djera.analyzer.models.S7CommPlusPacket.MultiVarStructValue;
 import djera.control.serialization.RealtimeSerializable;
 
-public class Session extends RealtimeSerializable implements Serializable, djera.control.serialization.WebStatusSnapshotProvider {
+public class Session extends RealtimeSerializable implements Serializable, WebStatusSnapshotProvider {
 
 	/**
 	 * 
@@ -56,6 +59,35 @@ public class Session extends RealtimeSerializable implements Serializable, djera
 	public volatile String observingHash = SessionSchemaHash.calculateObserving(observingList);
 	public transient volatile S7CommPlusPacket rootObject;
     public transient volatile DBValue peekItem;
+    public transient volatile DBValue activePeekItem;
+    private transient LinkedHashMap<String, DBValue> tracePeekQueue;
+
+    public synchronized void enqueueTraceSignals(List<String> addresses) {
+        LinkedHashMap<String, DBValue> resolved = new LinkedHashMap<>();
+        for (String address : addresses) {
+            DBValue value = flatList.get(address);
+            if (value == null || !value.readable || value.lid == null || value.lid.length == 0)
+                throw new IllegalArgumentException("Unknown or unreadable trace signal: " + address);
+            resolved.put(address, value);
+        }
+        if (tracePeekQueue == null) tracePeekQueue = new LinkedHashMap<>();
+        tracePeekQueue.putAll(resolved);
+    }
+
+    public synchronized void prepareTracePeek() {
+        if (peekItem != null || tracePeekQueue == null || tracePeekQueue.isEmpty()) return;
+        String address = tracePeekQueue.keySet().iterator().next();
+        peekItem = tracePeekQueue.remove(address);
+    }
+
+    public void updateScalarPeek(S7CommPlusPacket response, DBValue value) {
+        if (response.rootObject == null || response.rootObject.attributes.isEmpty())
+            throw new IllegalArgumentException("Empty trace signal response");
+        value.actualValue = response.rootObject.attributes.get(0).getString();
+        value.lastUpdateTime = System.currentTimeMillis();
+        updateObservingValue(value);
+    }
+
 	transient PLCS7PlusConn connection;
 	private transient Thread workerThread;
 
@@ -260,7 +292,7 @@ public class Session extends RealtimeSerializable implements Serializable, djera
 			captured.put("recordingSession", recordingSession);
 		}
 		// Both lists are built before publication and replaced, never edited in place.
-		return djera.control.serialization.WebStatusSnapshots.snapshot(captured);
+		return WebStatusSnapshots.snapshot(captured);
 	}
 
 	public void updateHashMap(HashMap<String, DBValue> flatList) {

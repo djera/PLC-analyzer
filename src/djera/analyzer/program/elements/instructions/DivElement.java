@@ -1,5 +1,7 @@
 package djera.analyzer.program.elements.instructions;
 
+import java.math.BigInteger;
+
 import djera.analyzer.program.elements.Element;
 import djera.analyzer.program.elements.PinDefinition;
 import djera.analyzer.program.elements.Port;
@@ -25,7 +27,7 @@ public final class DivElement extends Element {
     public TickResult tick() {
         return execute(() -> {
             if (integerOperation("OUT", "IN1", "IN2")) {
-                java.math.BigInteger divisor = integer("IN2");
+                BigInteger divisor = integer("IN2");
                 if (divisor.signum() == 0) throw new UnsupportedOperationException("Division by zero needs CPU/type-specific semantics");
                 writeInteger("OUT", integer("IN1").divide(divisor));
             } else {

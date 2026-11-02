@@ -1,5 +1,8 @@
 package djera.control.dbstorage;
 
+import com.google.gson.Gson;
+import com.google.gson.JsonObject;
+
 import java.sql.*;
 import java.math.BigDecimal;
 import java.util.*;
@@ -134,7 +137,7 @@ public final class RecordingWriter implements AutoCloseable {
         signal.put("identifier", rows.getString(1) + "-" + rows.getString(2));
         signal.put("recordingId", rows.getString(1));
         signal.put("memAddress", rows.getString(2));
-        signal.put("definition", new com.google.gson.Gson().fromJson(rows.getString(3), com.google.gson.JsonObject.class));
+        signal.put("definition", new Gson().fromJson(rows.getString(3), JsonObject.class));
         signal.put("minValue", rows.getBigDecimal(4));
         signal.put("maxValue", rows.getBigDecimal(5));
         return Collections.unmodifiableMap(signal);

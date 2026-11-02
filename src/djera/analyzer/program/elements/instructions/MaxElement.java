@@ -1,5 +1,8 @@
 package djera.analyzer.program.elements.instructions;
 
+import java.math.BigInteger;
+import java.util.List;
+
 import djera.analyzer.program.elements.Element;
 import djera.analyzer.program.elements.PinDefinition;
 import djera.analyzer.program.elements.Port;
@@ -24,9 +27,9 @@ public final class MaxElement extends Element {
     @Override
     public TickResult tick() {
         return execute(() -> {
-            java.util.List<String> names = numberedInputs();
+            List<String> names = numberedInputs();
             if (integerOperation("OUT", names.toArray(new String[0]))) {
-                java.math.BigInteger value = integer(names.get(0));
+                BigInteger value = integer(names.get(0));
                 for (String name : names.subList(1, names.size())) value = value.max(integer(name));
                 writeInteger("OUT", value);
             } else {
