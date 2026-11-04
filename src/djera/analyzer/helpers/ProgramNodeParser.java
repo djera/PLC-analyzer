@@ -352,6 +352,11 @@ public final class ProgramNodeParser {
             StringBuilder scl = new StringBuilder();
             appendSclText(source.path("SCLSource").path("RootStatements"), scl);
             network.sclText = scl.toString();
+            ProgramNode.Element rail = new ProgramNode.Element();
+            rail.id = ProgramNode.POWER_RAIL_ID;
+            rail.gate = "Powerrail";
+            rail.kind = ElementKind.POWER_RAIL;
+            network.elements.put(rail.id, rail);
             return network;
         }
         System.out.printf("------------ RAW NETWORK BEGIN: FC=%d program=%s network=%d refId=%s ----------%n",
