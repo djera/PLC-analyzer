@@ -504,7 +504,6 @@ const orBits = (first, second, width) => {
         else if (eq(text(element, "instruction"), "--|P|--") || eq(text(element, "gate"), "PContact")) { output = input; condition = "ON"; }
         else if (eq(kind, "CONTACT")) {
             condition = has(operand, "state") ? text(operand, "state") : "UNKNOWN";
-            if (eq(condition, "UNKNOWN")) { condition = "OFF"; defaultedToFalse = true; }
             if (negated) condition = invert(condition);
             let states = array(); add(states, input); add(states, condition); output = all(states);
         } else if (eq(kind, "COIL")) {
@@ -645,16 +644,16 @@ const orBits = (first, second, width) => {
 
     export function color(id, snapshot) {
         if (eq(id, "$power")) return "#32e600";
-        if (!has(snapshot, "nodes")) return "#2455ff";
+        if (!has(snapshot, "nodes")) return stateColor("UNKNOWN");
         let nodes = child(snapshot, "nodes");
-        if (!has(nodes, id)) return "#2455ff";
+        if (!has(nodes, id)) return stateColor("UNKNOWN");
         let state = text(child(nodes, id), "output");
         return stateColor(state);
     }
 
-    export function stateColor(state) { return eq(state, "ON") ? "#32e600" : "#2455ff"; }
+    export function stateColor(state) { return eq(state, "ON") ? "#32e600" : eq(state, "OFF") ? "#e53935" : "#cbd0d8"; }
 
-    export function wireStyle(stroke) { return " stroke=\"" + stroke + "\" stroke-linecap=\"round\"" + (eq(stroke, "#2455ff") ? " stroke-dasharray=\"3 4\"" : ""); }
+    export function wireStyle(stroke) { return " stroke=\"" + stroke + "\" stroke-linecap=\"round\"" + (eq(stroke, "#cbd0d8") ? " stroke-dasharray=\"3 4\"" : ""); }
 
     export function wrapSignal(value) {
         let lines = array(); let line = ""; let offset = 0;
@@ -759,6 +758,7 @@ const orBits = (first, second, width) => {
         let result = object();
         put(result, "left", left); put(result, "right", right); put(result, "types", types); put(result, "halfWidth", half);
         put(result, "top", length(types) > 0 ? -42 : -28); put(result, "bottom", Math.max(Math.max(leftY, rightY), 28) - 14);
+        if (eq(text(element, "kind"), "CALL") && has(element, "calleeBlockNumber")) put(result, "top", number(result, "top") - 14);
         if (!eq(text(element, "equation"), "")) put(result, "top", number(result, "top") - 16);
         let instanceLines = Math.ceil(stringLength(text(element, "instanceName")) / 26.0) + (has(element, "instanceDbNumber") ? 1 : 0);
         put(result, "topExtent", Math.max(65, -number(result, "top") + 8 + Math.max(0, instanceLines - 1) * 12));
@@ -839,10 +839,12 @@ const orBits = (first, second, width) => {
                                 let chain = object(); incomingChain(source, elements, positions, chain);
                                 if (has(chain, source)) {
                                     let above = 0;
+                                    let outputY = number(position, "y") + value;
                                     for (const ancestor of keys(chain)) {
                                         let size = child(blocks, ancestor);
-                                        above = Math.max(above, has(size, "topExtent") ? number(size, "topExtent") : 60);
-                                        below = Math.max(below, (has(size, "bottom") ? number(size, "bottom") : 35) + 10);
+                                        let relativeY = number(child(positions, ancestor), "y") - outputY;
+                                        above = Math.max(above, (has(size, "topExtent") ? number(size, "topExtent") : 60) - relativeY);
+                                        below = Math.max(below, relativeY + (has(size, "bottom") ? number(size, "bottom") : 35) + 10);
                                     }
                                     let destination = Math.max(sourceY, nextY + above);
                                     let delta = destination - value;
@@ -897,8 +899,13 @@ const orBits = (first, second, width) => {
             let index = 0; for (const line of instances) { svg += svgText(0, top - 8 - (length(instances) - index - 1) * 12, "middle", index == 0 && has(element, "instanceDbNumber") ? "#1599aa" : "#155b8c", 10, string(line)); index++; }
             svg += "<rect x=\"" + numeric(-half) + "\" y=\"" + numeric(top) + "\" width=\"" + numeric(half * 2) + "\" height=\"" + numeric(bottom - top) + "\" fill=\"#e1e1e9\" stroke=\"#b9bcc8\"/>";
             svg += "<rect x=\"" + numeric(-half) + "\" y=\"" + numeric(top) + "\" width=\"" + numeric(half * 2) + "\" height=\"" + numeric(-14 - top) + "\" fill=\"#c8cad7\"/>";
-            svg += svgText(0, top + 12, "middle", "#15212b", 11, eq(text(element, "instruction"), "") ? text(element, "gate") : text(element, "instruction"));
-            if (length(list(block, "types")) > 0) svg += svgText(0, top + 26, "middle", "#205c70", 10, join(list(block, "types"), " / "));
+            let titleOffset = 0;
+            if (eq(text(element, "kind"), "CALL") && has(element, "calleeBlockNumber")) {
+                svg += svgText(0, top + 12, "middle", "#1599aa", 10, "%FC" + numeric(number(element, "calleeBlockNumber")));
+                titleOffset = 14;
+            }
+            svg += svgText(0, top + 12 + titleOffset, "middle", "#15212b", 11, eq(text(element, "instruction"), "") ? text(element, "gate") : text(element, "instruction"));
+            if (length(list(block, "types")) > 0) svg += svgText(0, top + 26 + titleOffset, "middle", "#205c70", 10, join(list(block, "types"), " / "));
             if (!eq(text(element, "equation"), "")) svg += svgText(0, -19, "middle", "#15212b", 10, text(element, "equation"));
             for (let side = -1; side <= 1; side += 2) for (const entry of list(block, side < 0 ? "left" : "right")) {
                 let pin = object(entry); let x = side * half; let y = number(pin, "y");
