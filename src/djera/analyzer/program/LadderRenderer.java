@@ -394,9 +394,18 @@ public final class LadderRenderer {
                 String id = string(item);
                 if (!has(rows, id)) place(id, number(state, "maxRow") + 1, elements, members, rows, state);
                 String row = numeric(number(rows, id));
-                put(heights, row, Math.max(has(heights, row) ? number(heights, row) : 105, (has(child(sizes, id), "height") ? number(child(sizes, id), "height") : 25) + 90));
+                put(heights, row, 100);
             }
-            for (int row = 0; row <= number(state, "maxRow"); row++) put(offsets, numeric(row + 1), number(offsets, numeric(row)) + (has(heights, numeric(row)) ? number(heights, numeric(row)) : 105));
+            for (int row = 1; row <= number(state, "maxRow"); row++) {
+                double offset = number(offsets, numeric(row - 1)) + 100;
+                for (JsonElement lowerEntry : ids) for (JsonElement upperEntry : ids) {
+                    String lower = string(lowerEntry); String upper = string(upperEntry);
+                    if (number(rows, lower) != row || number(rows, upper) >= row || number(ranks, lower) != number(ranks, upper)) continue;
+                    JsonObject upperSize = child(sizes, upper); JsonObject lowerSize = child(sizes, lower);
+                    offset = Math.max(offset, number(offsets, numeric(number(rows, upper))) + (has(upperSize, "height") ? number(upperSize, "height") : 30) + (has(lowerSize, "topExtent") ? number(lowerSize, "topExtent") : 60) + 10);
+                }
+                put(offsets, numeric(row), offset);
+            }
             for (JsonElement item : ids) {
                 String id = string(item);
                 if (!has(rows, id)) place(id, number(state, "maxRow") + 1, elements, members, rows, state);
@@ -407,7 +416,12 @@ public final class LadderRenderer {
                 put(point, "terminal", terminal);
                 put(positions, id, point);
             }
-            baseY += number(offsets, numeric(number(state, "maxRow") + 1)) + 45;
+            double rungBottom = baseY;
+            for (JsonElement item : ids) {
+                String id = string(item);
+                rungBottom = Math.max(rungBottom, number(child(positions, id), "y") + (has(child(sizes, id), "height") ? number(child(sizes, id), "height") : 35));
+            }
+            baseY = rungBottom + 100;
         }
         double width = 820;
         double height = 185;
@@ -505,12 +519,14 @@ public final class LadderRenderer {
         String condition = "UNKNOWN";
         String output = "UNKNOWN";
         String expected = "UNKNOWN";
+        boolean defaultedToFalse = false;
         JsonObject calculation = object();
         if (eq(kind, "POWER_RAIL")) output = "ON";
         else if (eq(kind, "NOT")) output = invert(input);
         else if (eq(text(element, "instruction"), "--|P|--") || eq(text(element, "gate"), "PContact")) { output = input; condition = "ON"; }
         else if (eq(kind, "CONTACT")) {
             condition = has(operand, "state") ? text(operand, "state") : "UNKNOWN";
+            if (eq(condition, "UNKNOWN")) { condition = "OFF"; defaultedToFalse = true; }
             if (negated) condition = invert(condition);
             JsonArray states = array(); add(states, input); add(states, condition); output = all(states);
         } else if (eq(kind, "COIL")) {
@@ -569,6 +585,7 @@ public final class LadderRenderer {
         put(node, "id", id); put(node, "kind", kind); put(node, "gate", text(element, "gate"));
         put(node, "input", input); put(node, "condition", condition); put(node, "output", output);
         put(node, "expectedValue", expected); put(node, "negated", negated);
+        put(node, "defaultedToFalse", defaultedToFalse);
         if (eq(kind, "FUNCTION") || eq(kind, "CALL")) put(node, "dataInputs", dataValues);
         if (eq(text(element, "instruction"), "CALCULATE") || eq(text(element, "instruction"), "OR")) {
             put(node, "calculation", calculation); JsonObject dataOutputs = object();
@@ -765,6 +782,8 @@ public final class LadderRenderer {
         put(result, "left", left); put(result, "right", right); put(result, "types", types); put(result, "halfWidth", half);
         put(result, "top", length(types) > 0 ? -42 : -28); put(result, "bottom", Math.max(Math.max(leftY, rightY), 28) - 14);
         if (!eq(text(element, "equation"), "")) put(result, "top", number(result, "top") - 16);
+        double instanceLines = Math.ceil(stringLength(text(element, "instanceName")) / 26.0) + (has(element, "instanceDbNumber") ? 1 : 0);
+        put(result, "topExtent", Math.max(65, -number(result, "top") + 8 + Math.max(0, instanceLines - 1) * 12));
         String cmp = comparison(title);
         if (!eq(cmp, "")) {
             double extent = 0; half = Math.max(18, Math.max(Math.ceil(measure(join(types, " / "), 10) / 2) + 5, Math.ceil(measure(cmp, 11) / 2) + 5));
@@ -806,6 +825,17 @@ public final class LadderRenderer {
         put(result, "x", x); put(result, "y", y); return result;
     }
 
+    public static boolean railAnchored(JsonObject element) {
+        for (JsonElement entry : list(element, "incoming")) if (eq(text(object(entry), "fromElementId"), "$power") && eq(pinName(text(object(entry), "toPin")), "en")) return true;
+        return false;
+    }
+
+    public static void incomingChain(String id, JsonObject elements, JsonObject positions, JsonObject chain) {
+        if (eq(id, "$power") || !has(positions, id) || has(chain, id) || railAnchored(child(elements, id))) return;
+        put(chain, id, true);
+        for (JsonElement entry : list(child(elements, id), "incoming")) incomingChain(text(object(entry), "fromElementId"), elements, positions, chain);
+    }
+
     public static JsonObject scene(JsonObject program, JsonObject network) {
         JsonObject blocks = object(); JsonObject elements = child(network, "elements");
         for (String id : keys(elements)) if (eq(text(child(elements, id), "kind"), "FUNCTION") || eq(text(child(elements, id), "kind"), "CALL")) put(blocks, id, instructionGeometry(program, network, id));
@@ -822,20 +852,47 @@ public final class LadderRenderer {
                     double nextY = 0;
                     for (JsonElement pinEntry : list(block, "left")) {
                         JsonObject pin = object(pinEntry); double sourceY = number(pin, "y"); boolean found = false;
+                        double below = number(pin, "rowHeight");
                         for (JsonElement edgeEntry : list(child(elements, id), "incoming")) {
                             JsonObject edge = object(edgeEntry); String source = text(edge, "fromElementId");
                             if (!eq(pinName(text(edge, "toPin")), pinName(text(pin, "name"))) || !has(positions, source)) continue;
                             double value = number(child(positions, source), "y") + (has(blocks, source) ? number(pinPoint(child(blocks, source), text(edge, "fromPin"), true), "y") : 0) - number(position, "y");
+                            if (railAnchored(child(elements, id))) {
+                                JsonObject chain = object(); incomingChain(source, elements, positions, chain);
+                                if (has(chain, source)) {
+                                    double above = 0;
+                                    for (String ancestor : keys(chain)) {
+                                        JsonObject size = child(blocks, ancestor);
+                                        above = Math.max(above, has(size, "topExtent") ? number(size, "topExtent") : 60);
+                                        below = Math.max(below, (has(size, "bottom") ? number(size, "bottom") : 35) + 10);
+                                    }
+                                    double destination = Math.max(sourceY, nextY + above);
+                                    double delta = destination - value;
+                                    for (String ancestor : keys(chain)) put(child(positions, ancestor), "y", number(child(positions, ancestor), "y") + delta);
+                                    value = destination;
+                                }
+                            }
                             sourceY = found ? Math.max(sourceY, value) : value; found = true;
                         }
-                        double y = Math.max(nextY, sourceY); put(pin, "y", y); nextY = y + number(pin, "rowHeight");
+                        double y = Math.max(nextY, sourceY); put(pin, "y", y); nextY = y + below;
                     }
                     put(block, "bottom", Math.max(number(block, "bottom"), nextY - 14));
                 }
-                nextTop = Math.max(nextTop, number(position, "y") + (has(blocks, id) ? number(block, "bottom") : 35) + 70);
-                put(layout, "height", Math.max(number(layout, "height"), number(position, "y") + (has(blocks, id) ? number(block, "bottom") : 35) + 30));
+            }
+            double finalTop = nextTop; boolean firstPosition = true;
+            for (String id : byX(ids, positions)) {
+                JsonObject block = child(blocks, id);
+                double value = number(child(positions, id), "y") - (has(block, "topExtent") ? number(block, "topExtent") : 60);
+                finalTop = firstPosition ? value : Math.min(finalTop, value); firstPosition = false;
+            }
+            double compactShift = nextTop - finalTop;
+            for (String id : byX(ids, positions)) {
+                JsonObject position = child(positions, id); JsonObject block = child(blocks, id);
+                put(position, "y", number(position, "y") + compactShift);
+                nextTop = Math.max(nextTop, number(position, "y") + (has(blocks, id) ? number(block, "bottom") : 35) + 35);
             }
         }
+        put(layout, "height", nextTop);
         JsonObject result = object(); put(result, "layout", layout); put(result, "blocks", blocks); return result;
     }
 
@@ -889,6 +946,15 @@ public final class LadderRenderer {
     public static double halfWidth(JsonObject element) { return eq(text(element, "kind"), "OR") || eq(text(element, "kind"), "CONTACT") || eq(text(element, "kind"), "COIL") || eq(text(element, "kind"), "NOT") ? 70 : 18; }
 
     public static String renderSvg(JsonObject program, JsonObject network, JsonObject snapshot) {
+        if (eq(text(network, "language"), "SCL")) {
+            JsonArray lines = array(); for (String line : parts(text(network, "sclText"), "\n")) add(lines, line);
+            double width = 820;
+            for (JsonElement line : lines) width = Math.max(width, measure(string(line), 12) + 60);
+            String svg = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"" + numeric(width) + "\" height=\"" + numeric(Math.max(60, length(lines) * 18 + 30)) + "\"><rect width=\"100%\" height=\"100%\" fill=\"white\"/><g font-family=\"monospace\" xml:space=\"preserve\">";
+            int index = 0;
+            for (JsonElement line : lines) { svg += svgText(16, 24 + index * 18, "start", "#15212b", 12, string(line)); index++; }
+            return svg + "</g></svg>";
+        }
         JsonObject drawing = scene(program, network); JsonObject layout = child(drawing, "layout"); JsonObject blocks = child(drawing, "blocks");
         JsonObject positions = child(layout, "positions"); JsonObject elements = child(network, "elements");
         double width = number(layout, "width"); double height = number(layout, "height");
@@ -920,7 +986,7 @@ public final class LadderRenderer {
             boolean negated = contains(list(element, "negatedPins"), "operand");
             String label = text(symbol, "name"); if (eq(label, "")) label = eq(kind, "OR") ? "" : text(element, "gate");
             String stroke = color(id, snapshot); JsonObject node = child(child(snapshot, "nodes"), id);
-            String symbolStroke = stateColor(has(node, "operand") ? text(child(node, "operand"), "state") : coil ? text(node, "expectedValue") : "UNKNOWN");
+            String symbolStroke = stateColor(has(node, "operand") ? text(child(node, "operand"), "state") : "UNKNOWN");
             boolean pContact = eq(text(element, "instruction"), "--|P|--") || eq(text(element, "gate"), "PContact");
             if (pContact) symbolStroke = stroke;
             svg += "<g data-element-id=\"" + escape(id) + "\" transform=\"translate(" + numeric(number(point, "x")) + "," + numeric(number(point, "y")) + ")\"";
@@ -953,7 +1019,8 @@ public final class LadderRenderer {
                 svg += "</g>";
             }
             if (has(node, "operand") || coil) {
-                svg += "<text y=\"30\" text-anchor=\"middle\" fill=\"#5b6778\" font-size=\"10\">Value: " + escape(coil ? text(node, "expectedValue") : text(child(node, "operand"), "state"));
+                svg += "<text y=\"30\" text-anchor=\"middle\" fill=\"#5b6778\" font-size=\"10\">Value: " + escape(text(child(node, "operand"), "state"));
+                if (coil && !eq(text(child(node, "operand"), "state"), text(node, "expectedValue"))) svg += " · expected: " + escape(text(node, "expectedValue"));
                 svg += "</text>";
             }
             if (flag(point, "terminal")) svg += "<line x1=\"" + numeric(has(blocks, id) ? number(child(blocks, id), "halfWidth") : halfWidth(element)) + "\" x2=\"" + numeric(has(blocks, id) ? number(child(blocks, id), "halfWidth") + 28 : width - 30 - number(point, "x")) + "\"" + wireStyle(stroke) + " stroke-width=\"2\"/>";

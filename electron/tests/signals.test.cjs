@@ -52,6 +52,8 @@ test.before(async () => {
     'src/djera/analyzer/program/elements/instructions/CalculateElement.java',
     'src/djera/analyzer/program/elements/instructions/OrElement.java',
     'src/djera/analyzer/program/elements/instructions/PositiveEdgeContactElement.java',
+    'src/djera/analyzer/program/elements/instructions/NormallyOpenContactElement.java',
+    'src/djera/analyzer/program/elements/instructions/NormallyClosedContactElement.java',
     'src/djera/analyzer/PLCS7PlusConn.java', 'src/djera/control/ws/WsServer.java', 'tools/SignalApiTest.java']);
 });
 
@@ -209,7 +211,7 @@ test('Gt, Lt, Ge and Le evaluate REAL comparisons including equality and incomin
   // Both values round to the same IEEE-754 REAL before comparison.
   assert.equal(compare(input).snapshot.nodes['10'].expectedValue, 'OFF');
 });
-test('PContact draws a normal-weight P and temporarily passes ON, OFF and UNKNOWN rung power', () => {
+test('PContact draws a normal-weight P and temporarily passes incoming rung power', () => {
   const input = fixture(); const contact = input.network.elements['20'];
   contact.gate = 'PContact'; contact.instruction = '--|P|--';
   const enable = { id: 'enable', kind: 'CONTACT', gate: 'Contact', operandRefs: { operand: 'enable' }, incoming: [], outgoing: [], negatedPins: [] };
@@ -232,9 +234,23 @@ test('PContact draws a normal-weight P and temporarily passes ON, OFF and UNKNOW
   assert.equal(compare(input).snapshot.nodes['20'].output, 'OFF');
   delete input.readings.enable;
   result = compare(input);
-  assert.equal(result.snapshot.nodes['20'].output, 'UNKNOWN');
+  assert.equal(result.snapshot.nodes['20'].output, 'OFF');
   assert.equal(renderer.stateColor('UNKNOWN'), renderer.stateColor('OFF'));
   assert.ok(result.svg.includes('stroke="#2455ff" stroke-linecap="round" stroke-dasharray="3 4"'));
+});
+
+test('unknown contact operands default to false before negation while retaining the unknown reading', () => {
+  const input = fixture(); delete input.readings.a;
+  let result = compare(input);
+  assert.equal(result.snapshot.nodes['20'].operand.state, 'UNKNOWN');
+  assert.equal(result.snapshot.nodes['20'].condition, 'OFF');
+  assert.equal(result.snapshot.nodes['20'].defaultedToFalse, true);
+  assert.equal(result.snapshot.nodes['10'].expectedValue, 'OFF');
+  input.network.elements['20'].negatedPins.push('operand');
+  result = compare(input);
+  assert.equal(result.snapshot.nodes['20'].operand.state, 'UNKNOWN');
+  assert.equal(result.snapshot.nodes['20'].condition, 'ON');
+  assert.equal(result.snapshot.nodes['10'].expectedValue, 'ON');
 });
 
 test('SCoil and RCoil retain values while disabled and update subsequent contacts without PLC writes', () => {
@@ -252,7 +268,7 @@ test('SCoil and RCoil retain values while disabled and update subsequent contact
     result = compare(input);
     assert.equal(result.snapshot.nodes['10'].expectedValue, mode === 'S' ? 'OFF' : 'ON');
     delete input.readings.a;
-    assert.equal(compare(input).snapshot.nodes['10'].expectedValue, 'UNKNOWN');
+    assert.equal(compare(input).snapshot.nodes['10'].expectedValue, mode === 'S' ? 'OFF' : 'ON');
     input.readings.out.actualValue = mode === 'S' ? 'true' : 'false';
     assert.equal(compare(input).snapshot.nodes['10'].expectedValue, mode === 'S' ? 'ON' : 'OFF');
   }
@@ -391,7 +407,7 @@ test('Or is a typed instruction block, while Not is an inline inversion of prece
   input.readings.a.actualValue = 'false';
   assert.equal(compare(input).snapshot.nodes['10'].expectedValue, 'ON');
   delete input.readings.a;
-  assert.equal(compare(input).snapshot.nodes['10'].expectedValue, 'UNKNOWN');
+  assert.equal(compare(input).snapshot.nodes['10'].expectedValue, 'ON');
 });
 test('latest known readings are accepted regardless of age or connection, and missing readings remain explicit', () => {
   const input = fixture(); input.readings.a.lastUpdateTime = 1;

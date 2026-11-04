@@ -296,16 +296,69 @@ public final class ProgramNodeParser {
         return symbol;
     }
 
+    private static void readSclBlocks(JsonNode node, Network network) {
+        if (node.isArray()) {
+            for (JsonNode entry : node) readSclBlocks(entry, network);
+        } else if (node.isObject()) {
+            Iterator<Map.Entry<String, JsonNode>> fields = node.fields();
+            while (fields.hasNext()) {
+                Map.Entry<String, JsonNode> field = fields.next();
+                if ("BC".equals(field.getKey())) {
+                    ProgramNode.SclBlock block = new ProgramNode.SclBlock();
+                    for (JsonNode entry : entries(field.getValue())) {
+                        JsonNode foldSource = entry.path("Fold");
+                        if (foldSource.isMissingNode()) continue;
+                        ProgramNode.SclFold fold = new ProgramNode.SclFold();
+                        for (JsonNode line : entries(foldSource.path("BCL")))
+                            if (line.has("@TE")) fold.lines.add(decodeName(line.path("@TE").asText()));
+                        block.folds.add(fold);
+                    }
+                    network.sclBlocks.add(block);
+                } else if (!field.getKey().startsWith("@") && !"NL".equals(field.getKey())) readSclBlocks(field.getValue(), network);
+            }
+        }
+    }
+
+    private static void appendSclText(JsonNode node, StringBuilder result) {
+        if (node.isArray()) {
+            for (JsonNode entry : node) appendSclText(entry, result);
+        } else if (node.isObject()) {
+            Iterator<Map.Entry<String, JsonNode>> fields = node.fields();
+            while (fields.hasNext()) {
+                Map.Entry<String, JsonNode> field = fields.next();
+                String key = field.getKey(); JsonNode value = field.getValue();
+                if ("@TE".equals(key)) result.append(decodeName(value.asText()));
+                else if ("BC".equals(key)) {
+                    for (JsonNode comment : entries(value)) {
+                        JsonNode fold = comment.path("Fold");
+                        result.append("(*");
+                        for (JsonNode line : entries(fold.path("BCL"))) {
+                            appendSclText(line, result); result.append('\n');
+                        }
+                        result.append("*)\n");
+                    }
+                } else if (!key.startsWith("@") && !"NL".equals(key)) appendSclText(value, result);
+            }
+        }
+    }
+
     private static Network parseNetwork(JsonNode source, Map<String, Symbol> symbols, String programName, int blockNumber) {
         Network network = new Network();
         network.refId = attribute(source, "RefID");
         network.position = source.path("@NetPos").asInt(Integer.MAX_VALUE);
         network.language = attribute(source, "Lang");
-//        System.out.printf("------------ RAW NETWORK BEGIN: FC=%d program=%s network=%d refId=%s ----------%n",
-//                blockNumber, programName, network.position, network.refId);
-//        System.out.println(source.toPrettyString());
-//        System.out.printf("------------ RAW NETWORK END: FC=%d network=%d refId=%s ----------%n",
-//                blockNumber, network.position, network.refId);
+        if ("SCL".equals(network.language)) {
+            readSclBlocks(source.path("SCLSource").path("RootStatements"), network);
+            StringBuilder scl = new StringBuilder();
+            appendSclText(source.path("SCLSource").path("RootStatements"), scl);
+            network.sclText = scl.toString();
+            return network;
+        }
+        System.out.printf("------------ RAW NETWORK BEGIN: FC=%d program=%s network=%d refId=%s ----------%n",
+                blockNumber, programName, network.position, network.refId);
+        System.out.println(source.toPrettyString());
+        System.out.printf("------------ RAW NETWORK END: FC=%d network=%d refId=%s ----------%n",
+                blockNumber, network.position, network.refId);
         JsonNode diagram = source.path("FlgNet");
         if (!"LAD_CLASSIC".equals(network.language) || !diagram.isObject())
             network.issues.add("Unsupported diagram language: " + network.language);

@@ -22,7 +22,9 @@ public final class NormallyOpenContactElement extends Element {
     @Override
     public TickResult tick() {
         return execute(() -> {
-            write("out", bool("in") & bool("<Operand>"));
+            Object value = input("<Operand>").value;
+            boolean operand = value != null && value != Unknown.VALUE && bool("<Operand>");
+            write("out", bool("in") & operand);
         });
     }
 }

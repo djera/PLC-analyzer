@@ -50,6 +50,8 @@ public final class ProgramNode implements Serializable {
         public String refId;
         public int position;
         public String language;
+        public String sclText = "";
+        public final ArrayList<SclBlock> sclBlocks = new ArrayList<>();
         public String title = "";
         public final LinkedHashMap<String, String> titles = new LinkedHashMap<>();
         // Element and operand IDs are local to this network.
@@ -60,6 +62,16 @@ public final class ProgramNode implements Serializable {
         public final ArrayList<String> issues = new ArrayList<>();
         public final ArrayList<String> signalNames = new ArrayList<>();
         public final ArrayList<String> executionOrder = new ArrayList<>();
+    }
+
+    public static final class SclBlock implements Serializable {
+        private static final long serialVersionUID = 1L;
+        public final ArrayList<SclFold> folds = new ArrayList<>();
+    }
+
+    public static final class SclFold implements Serializable {
+        private static final long serialVersionUID = 1L;
+        public final ArrayList<String> lines = new ArrayList<>();
     }
 
     public static final class Element implements Serializable {

@@ -107,6 +107,11 @@ public final class SignalApiTest {
         djera.analyzer.program.elements.Element pRuntime = ElementRegistry.create("PContact");
         pRuntime.setInput("in", true); pRuntime.tick(); check(Boolean.TRUE.equals(pRuntime.getOutput("out")), "PContact temporary ON pass-through");
         pRuntime.setInput("in", false); pRuntime.tick(); check(Boolean.FALSE.equals(pRuntime.getOutput("out")), "PContact temporary OFF pass-through");
+        for (String name : new String[] { "---| |---", "---| / |---" }) {
+            djera.analyzer.program.elements.Element contact = ElementRegistry.create(name); contact.setInput("in", true);
+            check(contact.tick().status == djera.analyzer.program.elements.TickResult.Status.OK, "Unknown operand defaults to false at runtime");
+            check(Boolean.valueOf(name.equals("---| / |---")).equals(contact.getOutput("out")), "Contact default is applied before negation");
+        }
     }
 
     private static DBValue value(String address, long lid, String offset) {
