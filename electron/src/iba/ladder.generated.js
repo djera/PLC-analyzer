@@ -930,7 +930,7 @@ const orBits = (first, second, width) => {
         return svg + "</g>";
     }
 
-    export function halfWidth(element) { return eq(text(element, "kind"), "OR") || eq(text(element, "kind"), "CONTACT") || eq(text(element, "kind"), "COIL") || eq(text(element, "kind"), "NOT") ? 70 : 18; }
+    export function halfWidth(element) { return eq(text(element, "kind"), "OR") ? 0 : eq(text(element, "kind"), "CONTACT") || eq(text(element, "kind"), "COIL") || eq(text(element, "kind"), "NOT") ? 70 : 18; }
 
     export function renderSvg(program, network, snapshot) {
         if (eq(text(network, "language"), "SCL")) {
@@ -970,6 +970,7 @@ const orBits = (first, second, width) => {
             let point = child(positions, id); let element = child(elements, id);
             let symbol = child(child(program, "symbols"), text(child(element, "operandRefs"), "operand"));
             let kind = text(element, "kind"); let coil = eq(kind, "COIL");
+            if (eq(kind, "OR")) continue;
             let negated = contains(list(element, "negatedPins"), "operand");
             let label = text(symbol, "name"); if (eq(label, "")) label = eq(kind, "OR") ? "" : text(element, "gate");
             let stroke = color(id, snapshot); let node = child(child(snapshot, "nodes"), id);

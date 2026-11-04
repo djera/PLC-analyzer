@@ -952,7 +952,7 @@ public final class LadderRenderer {
         return svg + "</g>";
     }
 
-    public static double halfWidth(JsonObject element) { return eq(text(element, "kind"), "OR") || eq(text(element, "kind"), "CONTACT") || eq(text(element, "kind"), "COIL") || eq(text(element, "kind"), "NOT") ? 70 : 18; }
+    public static double halfWidth(JsonObject element) { return eq(text(element, "kind"), "OR") ? 0 : eq(text(element, "kind"), "CONTACT") || eq(text(element, "kind"), "COIL") || eq(text(element, "kind"), "NOT") ? 70 : 18; }
 
     public static String renderSvg(JsonObject program, JsonObject network, JsonObject snapshot) {
         if (eq(text(network, "language"), "SCL")) {
@@ -992,6 +992,7 @@ public final class LadderRenderer {
             JsonObject point = child(positions, id); JsonObject element = child(elements, id);
             JsonObject symbol = child(child(program, "symbols"), text(child(element, "operandRefs"), "operand"));
             String kind = text(element, "kind"); boolean coil = eq(kind, "COIL");
+            if (eq(kind, "OR")) continue;
             boolean negated = contains(list(element, "negatedPins"), "operand");
             String label = text(symbol, "name"); if (eq(label, "")) label = eq(kind, "OR") ? "" : text(element, "gate");
             String stroke = color(id, snapshot); JsonObject node = child(child(snapshot, "nodes"), id);
