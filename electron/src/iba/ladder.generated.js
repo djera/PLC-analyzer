@@ -909,7 +909,7 @@ const orBits = (first, second, width) => {
                 let leads = coil ? "M -18 0 H -12 M 12 0 H 18" : "M -18 0 H -6 M 6 0 H 18";
                 svg += "<g stroke=\"" + symbolStroke + "\" stroke-width=\"2\" fill=\"none\"><path d=\"" + leads + "\"" + wireStyle(symbolStroke) + "/><path d=\"" + path + "\"/>";
                 if (negated) svg += "<path d=\"M -10 12 L 10 -12\"/>";
-                if (coil && !eq(coilMode(element), "")) svg += svgText(0, 4, "middle", symbolStroke, 11, coilMode(element));
+                if (coil && !eq(coilMode(element), "")) svg += "<text x=\"0\" y=\"4\" text-anchor=\"middle\" font-size=\"11\" font-weight=\"normal\" stroke=\"none\" fill=\"" + symbolStroke + "\">" + coilMode(element) + "</text>";
                 svg += "</g>";
             } else if (eq(kind, "OR")) svg += "<line x1=\"-70\" x2=\"0\"" + wireStyle(stateColor(text(node, "input"))) + " stroke-width=\"2\"/><line x1=\"0\" x2=\"70\"" + wireStyle(stroke) + " stroke-width=\"2\"/><circle r=\"3\" fill=\"" + stroke + "\"/>";
             else if (eq(kind, "NOT")) {
