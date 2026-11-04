@@ -13,3 +13,10 @@ await writeFile('renderer/index.html', `<!doctype html>
 <title>PLC analyzer</title><link rel="stylesheet" href="./app.css"></head>
 <body><div id="root"></div><script src="./app.js"></script></body></html>`);
 
+
+await build({
+  entryPoints: ['src/exploreSignal.jsx'], bundle: true, minify: true,
+  outfile: 'renderer/exploreSignal.cjs', platform: 'node', target: 'node18',
+  loader: { '.js': 'jsx' }, jsx: 'automatic',
+  define: { 'process.env.NODE_ENV': '"production"' }
+});

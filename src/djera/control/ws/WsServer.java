@@ -96,8 +96,9 @@ public final class WsServer implements Runnable, AutoCloseable {
         server.setStopTimeout(5000);
         ServletContextHandler context = new ServletContextHandler(ServletContextHandler.SESSIONS);
         context.setContextPath("/");
-        context.addServlet(new ServletHolder(
-                new ApiServlet(() -> sessionManager)), "/api/*");
+        ServletHolder api = new ServletHolder(new ApiServlet(() -> sessionManager));
+        api.setAsyncSupported(true);
+        context.addServlet(api, "/api/*");
         server.setHandler(context);
         try {
             ServerContainer container = WebSocketServerContainerInitializer.configureContext(context);

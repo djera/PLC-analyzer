@@ -62,8 +62,7 @@ export function layoutNetwork(network) {
   };
 }
 
-export function captureCoilSnapshot(program, network, coilId, readSymbol, connected) {
-  const capturedAt = Date.now();
+export function captureCoilSnapshot(program, network, coilId, readSymbol, connected, capturedAt = Date.now()) {
   const nodes = {};
   const samples = {};
   const visiting = new Set();

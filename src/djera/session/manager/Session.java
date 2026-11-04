@@ -56,6 +56,83 @@ public class Session extends RealtimeSerializable implements Serializable, WebSt
 	public ConcurrentMap<String, ActualValue> actualValues = new ConcurrentHashMap<>();
 	public volatile RecordingSession recordingSession = new RecordingSession();
 	private transient volatile HashMap<String, DBValue> flatList = new HashMap<>();
+    private transient volatile Map<String, List<SignalExplorer.Reference>> signalWriters = new LinkedHashMap<>();
+    private transient java.util.ArrayDeque<SignalRead> signalReads = new java.util.ArrayDeque<>();
+    private transient SignalRead activeSignalRead;
+
+    private static final class SignalRead {
+        final DBValue value;
+        final java.util.concurrent.CompletableFuture<Object> result = new java.util.concurrent.CompletableFuture<>();
+        SignalRead(DBValue value) { this.value = value; }
+    }
+
+    public DBValue findSignal(String address) { return flatList.get(address); }
+
+    public synchronized java.util.concurrent.CompletableFuture<Object> readSignal(DBValue value) {
+        if (!connected) throw new IllegalStateException("PLC is disconnected");
+        if (!value.readable || value.lid.length == 0 || value.type == DBValue.DBValueType.STRUCT
+                || value.type == DBValue.DBValueType.ARRAY)
+            throw new IllegalArgumentException("traceSignal requires a readable scalar signal");
+        if (signalReads == null) signalReads = new java.util.ArrayDeque<>();
+        SignalRead read = new SignalRead(value);
+        signalReads.add(read);
+        return read.result;
+    }
+
+    public synchronized DBValue beginSignalRead() {
+        if (activeSignalRead != null) return null;
+        if (signalReads == null) return null;
+        while (!signalReads.isEmpty()) {
+            SignalRead read = signalReads.remove();
+            if (read.result.isDone()) continue;
+            activeSignalRead = read;
+            return read.value;
+        }
+        return null;
+    }
+
+    public synchronized void failSignalReads(String reason) {
+        IllegalStateException failure = new IllegalStateException(reason);
+        if (activeSignalRead != null) activeSignalRead.result.completeExceptionally(failure);
+        activeSignalRead = null;
+        if (signalReads != null) {
+            for (SignalRead read : signalReads) read.result.completeExceptionally(failure);
+            signalReads.clear();
+        }
+    }
+
+    public synchronized void finishSignalRead(S7CommPlusPacket response, Exception failure) {
+        SignalRead read = activeSignalRead;
+        activeSignalRead = null;
+        if (read == null) return;
+        if (failure != null) { read.result.completeExceptionally(failure); return; }
+        try {
+            updateScalarPeek(response, read.value);
+            Map<String, Object> result = new LinkedHashMap<>();
+            result.put("ip", ip); result.put("memAddress", read.value.memAddress);
+            result.put("value", read.value.actualValue); result.put("lastUpdateTime", read.value.lastUpdateTime);
+            read.result.complete(result);
+        } catch (Exception e) { read.result.completeExceptionally(e); }
+    }
+
+    public synchronized Map<String, Object> exploreSignal(DBValue value) {
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("ip", ip); result.put("memAddress", value.memAddress);
+        result.put("connected", connected); result.put("capturedAt", System.currentTimeMillis());
+        List<SignalExplorer.Reference> writers = signalWriters == null ? null : signalWriters.get(value.memAddress);
+        result.put("writers", writers == null ? Collections.emptyList() : writers);
+        Map<String, Object> readings = new LinkedHashMap<>();
+        for (DBValue member : flatList.values()) {
+            Map<String, Object> sample = new LinkedHashMap<>();
+            ActualValue actual = actualValues.get(member.memAddress);
+            boolean newer = actual != null && actual.lastUpdateTime > member.lastUpdateTime;
+            sample.put("actualValue", newer ? actual.value : member.actualValue);
+            sample.put("lastUpdateTime", newer ? actual.lastUpdateTime : member.lastUpdateTime);
+            readings.put(member.memAddress, sample);
+        }
+        result.put("readings", readings);
+        return result;
+    }
 	public volatile String observingHash = SessionSchemaHash.calculateObserving(observingList);
 	public transient volatile S7CommPlusPacket rootObject;
     public transient volatile DBValue peekItem;
@@ -156,6 +233,7 @@ public class Session extends RealtimeSerializable implements Serializable, WebSt
 	}
 
 	public synchronized void close() {
+        failSignalReads("PLC session closed");
 		PLCS7PlusConn currentConnection = connection;
 		Thread currentThread = workerThread;
 
@@ -269,6 +347,7 @@ public class Session extends RealtimeSerializable implements Serializable, WebSt
 
 	public synchronized void updateProgramNodes(ArrayList<ProgramNode> values) {
 		programNodes = new ArrayList<>(values);
+        signalWriters = SignalExplorer.index(values);
 	}
 
 	@Override

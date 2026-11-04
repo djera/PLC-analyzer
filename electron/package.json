@@ -49,6 +49,7 @@
       "package.json"
     ],
     "extraResources": [
+      { "from": "renderer/exploreSignal.cjs", "to": "core/exploreSignal.cjs" },
       {
         "from": "resources/core",
         "to": "core",

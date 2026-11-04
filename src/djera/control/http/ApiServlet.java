@@ -13,11 +13,17 @@ import javax.servlet.http.HttpServletRequest;
 import javax.servlet.http.HttpServletResponse;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
-import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParseException;
 import djera.analyzer.models.DataBlock;
+import djera.analyzer.models.DBValue;
+import djera.session.manager.SignalExplorer;
+import javax.servlet.AsyncContext;
+import javax.servlet.AsyncEvent;
+import javax.servlet.AsyncListener;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.atomic.AtomicBoolean;
 import djera.session.manager.Session;
 import djera.session.manager.SessionManager;
 
@@ -87,32 +93,8 @@ public final class ApiServlet extends HttpServlet {
     @Override
     protected void doPost(HttpServletRequest request, HttpServletResponse response) throws IOException {
         prepareJsonResponse(response);
-        if ("/traceSignal".equals(request.getPathInfo())) {
-            JsonArray traces = new JsonArray();
-            try {
-                JsonObject payload = gson.fromJson(request.getReader(), JsonObject.class);
-                if (payload == null || !payload.has("plc_signal") || !payload.get("plc_signal").isJsonArray()) {
-                    throw new IllegalArgumentException();
-                }
-                for (JsonElement signal : payload.getAsJsonArray("plc_signal")) {
-                    if (!signal.isJsonObject()) throw new IllegalArgumentException();
-                    JsonObject entry = new JsonObject();
-                    JsonObject source = signal.getAsJsonObject();
-                    for (String field : new String[] { "ip", "db", "type", "offset", "bit" }) {
-                        if (!source.has(field) || source.get(field).isJsonNull()) throw new IllegalArgumentException();
-                        entry.add(field, source.get(field));
-                    }
-                    entry.addProperty("value", false);
-                    entry.addProperty("status", "ok");
-                    traces.add(entry);
-                }
-            } catch (JsonParseException | IllegalArgumentException e) {
-                error(response, HttpServletResponse.SC_BAD_REQUEST, "Expected plc_signal array with ip, db, type, offset and bit in each object");
-                return;
-            }
-            JsonObject result = new JsonObject();
-            result.add("trace", traces);
-            gson.toJson(result, response.getWriter());
+        if ("/traceSignal".equals(request.getPathInfo()) || "/exploreSignal".equals(request.getPathInfo())) {
+            handleSignal(request, response, "/exploreSignal".equals(request.getPathInfo()));
             return;
         }
 //        if ("/traceSignals".equals(request.getPathInfo())) {
@@ -178,10 +160,104 @@ public final class ApiServlet extends HttpServlet {
         error(response, HttpServletResponse.SC_NOT_FOUND, "no such DB present");
     }
 
+    private void handleSignal(HttpServletRequest request, HttpServletResponse response, boolean explore) throws IOException {
+        SessionManager manager = managerSupplier.get();
+        if (manager == null) { error(response, 503, "Session manager is not ready"); return; }
+        Session session;
+        DBValue value;
+        try {
+            JsonObject payload = gson.fromJson(request.getReader(), JsonObject.class);
+            if (payload == null) throw new IllegalArgumentException();
+            JsonElement signal = payload.has("plc_signal") ? payload.get("plc_signal") : payload;
+            if (signal.isJsonArray()) {
+                if (signal.getAsJsonArray().size() != 1) throw new IllegalArgumentException();
+                signal = signal.getAsJsonArray().get(0);
+            }
+            JsonObject source = signal.getAsJsonObject();
+            String ip = source.get("ip").getAsString().trim();
+            session = manager.getSession(ip);
+            if (session == null) { error(response, 404, "Unknown PLC session"); return; }
+            value = resolveSignal(session, source);
+            if (value == null) { error(response, 404, "No matching readable signal"); return; }
+        } catch (RuntimeException e) {
+            error(response, 400, "Expected ip and memAddress, or ip, db, type, offset and bit for one plc_signal"); return;
+        }
+        if (explore) {
+            java.util.Map<String, Object> captured = session.exploreSignal(value);
+            AsyncContext async = request.startAsync();
+            async.setTimeout(20000);
+            async.start(() -> {
+                try { gson.toJson(SignalExplorer.render(captured), response.getWriter()); }
+                catch (Exception e) {
+                    try { error(response, 503, e.getMessage()); } catch (IOException ignored) { }
+                } finally { async.complete(); }
+            });
+            return;
+        }
+        CompletableFuture<Object> read;
+        try { read = session.readSignal(value); }
+        catch (IllegalArgumentException e) { error(response, 400, e.getMessage()); return; }
+        catch (IllegalStateException e) { error(response, 503, e.getMessage()); return; }
+        AsyncContext async = request.startAsync();
+        AtomicBoolean finished = new AtomicBoolean();
+        async.setTimeout(10000);
+        async.addListener(new AsyncListener() {
+            public void onTimeout(AsyncEvent event) throws IOException {
+                if (finished.compareAndSet(false, true)) {
+                    read.cancel(false);
+                    try { error(response, 504, "PLC signal read timed out"); } finally { async.complete(); }
+                }
+            }
+            public void onError(AsyncEvent event) { finished.set(true); read.cancel(false); }
+            public void onComplete(AsyncEvent event) { read.cancel(false); }
+            public void onStartAsync(AsyncEvent event) { }
+        });
+        read.whenComplete((result, failure) -> {
+            if (!finished.compareAndSet(false, true)) return;
+            try {
+                if (failure != null) error(response, 503, "PLC signal read failed: " + failure.getMessage());
+                else {
+                    JsonObject body = new JsonObject();
+                    body.add("trace", gson.toJsonTree(result));
+                    gson.toJson(body, response.getWriter());
+                }
+            } catch (IOException ignored) { }
+            finally { async.complete(); }
+        });
+    }
+
+    private DBValue resolveSignal(Session session, JsonObject source) {
+        if (source.has("memAddress")) return session.findSignal(source.get("memAddress").getAsString());
+        int db = source.get("db").getAsInt();
+        int offset = source.get("offset").getAsInt();
+        int bit = source.get("bit").getAsInt();
+        DBValue.DBValueType type = DBValue.DBValueType.valueOf(source.get("type").getAsString().toUpperCase(java.util.Locale.ROOT));
+        if (db < 0 || offset < 0 || bit < 0 || bit > 7) throw new IllegalArgumentException();
+        DBValue match = null;
+        for (DataBlock block : session.dbList) {
+            if (block.dbNumber != db) continue;
+            DBValue root = new DBValue(); root.children = block.values;
+            for (DBValue member : DBValue.flattenChildren(root)) {
+                if (member.type != type || !member.readable) continue;
+                String address = "DB" + db + ".DB";
+                boolean matches = !member.reportedOffset.isEmpty()
+                    ? Long.parseLong(member.reportedOffset) == offset * 8L + bit
+                    : type == DBValue.DBValueType.BOOL
+                        ? member.offset.equals(address + "X" + offset + "." + bit)
+                        : bit == 0 && member.offset.matches(java.util.regex.Pattern.quote(address) + "[BWD]" + offset);
+                if (!matches) continue;
+                DBValue candidate = session.findSignal(member.memAddress);
+                if (match != null && match != candidate) throw new IllegalArgumentException("Ambiguous signal");
+                match = candidate;
+            }
+        }
+        return match;
+    }
+
     @Override
     protected void doOptions(HttpServletRequest request, HttpServletResponse response) throws ServletException, IOException {
         if (!"/getDB".equals(request.getPathInfo()) && !"/traceSignals".equals(request.getPathInfo())
-                && !"/traceSignal".equals(request.getPathInfo())) {
+                && !"/traceSignal".equals(request.getPathInfo()) && !"/exploreSignal".equals(request.getPathInfo())) {
             super.doOptions(request, response);
             return;
         }

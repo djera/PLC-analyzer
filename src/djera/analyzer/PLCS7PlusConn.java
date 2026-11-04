@@ -62,6 +62,7 @@ public class PLCS7PlusConn implements Runnable {
 	   V3_FETCH_ADDRESS_BOOK,
 	   V3_DB_3_INIT,
 	   V3_GET_MULTIVARIABLE_PEEK_SENT,
+       V3_GET_MULTIVARIABLE_SIGNAL_SENT,
 	   V3_GET_MULTIVARIABLE_SENT,
 	   V3_GET_MULTIVARIABLE_RECEIVED,
 	   V3_SET_MULTIVARIABLE_SENT,
@@ -696,6 +697,20 @@ public class PLCS7PlusConn implements Runnable {
 						case DELETE_OBJECT:
 							break;
 						case WAIT_FOR_COMMAND:
+                            DBValue signalValue = this.owner.beginSignalRead();
+                            if (signalValue != null) {
+                                try {
+                                    ItemAddress[] addresses = this.getItemAddressArr(new ArrayList<>(Collections.singletonList(signalValue)), true);
+                                    if (addresses.length == 0) throw new IllegalArgumentException("Signal has no readable address");
+                                    GetMultiVariablesRequest read = new S7CommPlusRequests.GetMultiVariablesRequest(0, addresses,
+                                        S7CommPlusRequests.getDefaultObject(), this.authData.readIntegritySequence);
+                                    this.sendPacket(S7CommPlusRequests.v3GetMultiVariables(this.authData, this.sequenceNumber, read).encodeTcpPayload());
+                                    this.connectionState = ConnectionState.V3_GET_MULTIVARIABLE_SIGNAL_SENT;
+                                    this.authData.readIntegritySequence++;
+                                    this.sequenceNumber++;
+                                } catch (Exception e) { this.owner.finishSignalRead(null, e); }
+                                break;
+                            }
                             this.owner.prepareTracePeek();
 							if (this.currentVarSetObject != null) {
 								SetMultiVariablesRequest getRequestObject = this.currentVarSetObject.getRequestObject(S7CommPlusRequests.getDefaultObject(), this.authData.writeIntegritySequence);
@@ -736,6 +751,7 @@ public class PLCS7PlusConn implements Runnable {
 			}
 			
 			if (!connected) {
+                this.owner.failSignalReads("PLC disconnected");
                 connectionState = ConnectionState.NO_CONNECTION;
                 actionState = Action.READ_ADDRESS_BOOK;
                 continue;
@@ -948,6 +964,9 @@ public class PLCS7PlusConn implements Runnable {
 			case GET_MULTIVARIABLES:
 //				S7UtilsTests.printOutValues(v3p);
 				switch (this.connectionState) {
+                    case V3_GET_MULTIVARIABLE_SIGNAL_SENT:
+                        this.owner.finishSignalRead(v3p, null);
+                        break;
 					case V3_GET_MULTIVARIABLE_PEEK_SENT:
 						try {
                             if (this.owner.activePeekItem.type == DBValue.DBValueType.STRUCT || this.owner.activePeekItem.type == DBValue.DBValueType.ARRAY) {
