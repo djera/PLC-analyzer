@@ -66,8 +66,22 @@ public final class SignalApiTest {
             }
             program.networks.add(network);
         }
+        ProgramNode.Symbol local = new ProgramNode.Symbol(); local.name = "#smb";
+        program.symbols.put("tmp", local);
+        ProgramNode.Network firstNetwork = program.networks.get(0);
+        firstNetwork.elements.get("contact").operandRefs.put("operand", "tmp");
+        ProgramNode.Element source = new ProgramNode.Element(); source.id = "source";
+        source.kind = ProgramNode.ElementKind.CONTACT; source.gate = "Contact"; source.operandRefs.put("operand", "input");
+        ProgramNode.Element localCoil = new ProgramNode.Element(); localCoil.id = "localCoil";
+        localCoil.kind = ProgramNode.ElementKind.COIL; localCoil.gate = "Coil"; localCoil.operandRefs.put("operand", "tmp");
+        ProgramNode.Connection localEdge = new ProgramNode.Connection("localWire", source.id, "out", localCoil.id, "in");
+        localCoil.incoming.add(localEdge); source.outgoing.add(localEdge);
+        firstNetwork.elements.put(source.id, source); firstNetwork.elements.put(localCoil.id, localCoil);
+        firstNetwork.executionOrder.addAll(Arrays.asList("source", "localCoil", "contact", "coil0", "coil1"));
         session.updateProgramNodes(new ArrayList<>(Collections.singletonList(program)));
         check(SignalExplorer.index(session.programNodes).get("target").size() == 4, "all writer locations indexed");
+        check(SignalExplorer.dependencies(Collections.singletonList(SignalExplorer.index(session.programNodes).get("target").get(0))).contains("second"),
+            "acquisition includes earlier local-writer branch inputs");
         SessionManager manager = new SessionManager(null) {
             @Override public synchronized Session getSession(String ip) { return "test-plc".equals(ip) ? session : null; }
         };

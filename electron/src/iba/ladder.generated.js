@@ -1,5 +1,6 @@
 // Generated from src/djera/analyzer/program/LadderRenderer.java. Do not edit.
 const object = value => value && typeof value === 'object' && !Array.isArray(value) ? value : {};
+const copy = value => ({ ...value });
 const array = () => [];
 const child = (value, key) => object(value[key]);
 const list = (value, key) => Array.isArray(value[key]) ? value[key] : [];
@@ -20,6 +21,50 @@ const escape = value => value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').r
 const stringLength = value => value.length;
 const slice = (value, from, to) => value.substring(from, Math.min(to, value.length));
 const lastDot = value => value.lastIndexOf('.', 30);
+
+    export function localKey(program, refId) {
+        let symbol = child(child(program, "symbols"), refId);
+        let name = text(symbol, "name");
+        return eq(text(symbol, "memAddress"), "") && name.startsWith("#") ? name : "";
+    }
+
+    export function writesOperand(element, pin) {
+        let direction = text(child(element, "pinDirections"), pin);
+        return (eq(text(element, "kind"), "COIL") && eq(pin, "operand")) || eq(direction, "OUTPUT") || eq(direction, "IN_OUT") || eq(direction, "RETURN");
+    }
+
+    export function precedingWriter(program, network, consumer, key) {
+        let writer = "";
+        for (const entry of list(network, "executionOrder")) {
+            let id = string(entry);
+            if (eq(id, consumer)) return writer;
+            let element = child(child(network, "elements"), id);
+            for (const pin of keys(child(element, "operandRefs"))) {
+                if (writesOperand(element, pin) && eq(localKey(program, text(child(element, "operandRefs"), pin)), key)) writer = id;
+            }
+        }
+        return "";
+    }
+
+    export function requireElement(id, program, network, required) {
+        if (has(required, id)) return;
+        put(required, id, true);
+        let element = child(child(network, "elements"), id);
+        for (const entry of list(element, "incoming")) requireElement(text(object(entry), "fromElementId"), program, network, required);
+        for (const pin of keys(child(element, "operandRefs"))) {
+            if (writesOperand(element, pin) && !eq(text(child(element, "pinDirections"), pin), "IN_OUT")) continue;
+            let key = localKey(program, text(child(element, "operandRefs"), pin));
+            if (eq(key, "")) continue;
+            let writer = precedingWriter(program, network, id, key);
+            if (!eq(writer, "")) requireElement(writer, program, network, required);
+        }
+    }
+
+    export function requiredElements(program, network, writerIds) {
+        let required = object();
+        for (const entry of writerIds) requireElement(string(entry), program, network, required);
+        return required;
+    }
 
     export function invert(state) {
         return eq(state, "ON") ? "OFF" : eq(state, "OFF") ? "ON" : "UNKNOWN";
@@ -148,7 +193,7 @@ const lastDot = value => value.lastIndexOf('.', 30);
         return result;
     }
 
-    export function evaluate(id, program, network, readings, connected, capturedAt, nodes, samples, visiting, issues) {
+    export function evaluate(id, program, network, readings, connected, capturedAt, nodes, samples, visiting, issues, memory, ordered) {
         if (has(nodes, id)) return text(child(nodes, id), "output");
         if (flag(visiting, id)) { add(issues, "Connection cycle at element " + id + "; its state is unknown."); return "UNKNOWN"; }
         let elements = child(network, "elements");
@@ -160,7 +205,11 @@ const lastDot = value => value.lastIndexOf('.', 30);
             let edge = object(entry);
             let pin = text(edge, "toPin");
             if (!has(pinStates, pin)) put(pinStates, pin, array());
-            add(list(pinStates, pin), evaluate(text(edge, "fromElementId"), program, network, readings, connected, capturedAt, nodes, samples, visiting, issues));
+            let parent = text(edge, "fromElementId");
+            if (ordered) {
+                if (!has(nodes, parent)) add(issues, "Upstream element " + parent + " was not evaluated before " + id);
+                add(list(pinStates, pin), has(nodes, parent) ? text(child(nodes, parent), "output") : "UNKNOWN");
+            } else add(list(pinStates, pin), evaluate(parent, program, network, readings, connected, capturedAt, nodes, samples, visiting, issues, memory, false));
         }
         let inputs = array();
         for (const pin of keys(pinStates)) {
@@ -172,7 +221,14 @@ const lastDot = value => value.lastIndexOf('.', 30);
         let input = any(inputs);
         let refId = text(child(element, "operandRefs"), "operand");
         let operand = object();
-        if (!eq(refId, "")) operand = sample(refId, program, readings, connected, capturedAt, samples);
+        if (!eq(refId, "")) operand = copy(sample(refId, program, readings, connected, capturedAt, samples));
+        let key = localKey(program, refId);
+        if (!eq(key, "") && has(memory, key)) {
+            let stored = child(memory, key);
+            put(operand, "state", text(stored, "state")); put(operand, "value", stored["value"]);
+            put(operand, "reason", "Computed from preceding write"); put(operand, "sourceElementId", text(stored, "sourceElementId"));
+            put(operand, "lastUpdateTime", capturedAt);
+        }
         for (const pin of keys(child(element, "operandRefs"))) sample(text(child(element, "operandRefs"), pin), program, readings, connected, capturedAt, samples);
         let negated = contains(list(element, "negatedPins"), "operand");
         let condition = "UNKNOWN";
@@ -187,11 +243,27 @@ const lastDot = value => value.lastIndexOf('.', 30);
         else if (eq(kind, "OR")) output = any(inputs);
         else add(issues, "Unsupported element " + id + ": " + text(element, "gate"));
         if (contains(list(element, "negatedPins"), "out")) output = invert(output);
+        for (const pin of keys(child(element, "operandRefs"))) {
+            if (!writesOperand(element, pin)) continue;
+            let writtenKey = localKey(program, text(child(element, "operandRefs"), pin));
+            if (eq(writtenKey, "")) continue;
+            let stored = object();
+            let state = eq(kind, "COIL") ? expected : "UNKNOWN";
+            put(stored, "state", state); put(stored, "sourceElementId", id);
+            if (!eq(state, "UNKNOWN")) put(stored, "value", eq(state, "ON"));
+            put(memory, writtenKey, stored);
+            if (eq(pin, "operand")) {
+                put(operand, "state", state); put(operand, "value", stored["value"]);
+                put(operand, "reason", "Computed local write"); put(operand, "lastUpdateTime", capturedAt);
+                put(operand, "sourceElementId", "");
+            }
+        }
         let node = object();
         put(node, "id", id); put(node, "kind", kind); put(node, "gate", text(element, "gate"));
         put(node, "input", input); put(node, "condition", condition); put(node, "output", output);
         put(node, "expectedValue", expected); put(node, "negated", negated);
         if (!eq(refId, "")) put(node, "operand", operand);
+        if (!eq(refId, "") && !eq(key, "")) put(samples, refId, copy(operand));
         put(nodes, id, node); put(visiting, id, false);
         return output;
     }
@@ -201,17 +273,33 @@ const lastDot = value => value.lastIndexOf('.', 30);
         put(visited, id, true);
         let node = child(nodes, id);
         if (eq(text(node, "kind"), "CONTACT") && eq(text(node, "condition"), "OFF")) add(blockers, id);
+        let source = text(child(node, "operand"), "sourceElementId");
+        if (!eq(source, "")) traceOff(source, network, nodes, visited, blockers);
         for (const edge of list(child(child(network, "elements"), id), "incoming")) traceOff(text(object(edge), "fromElementId"), network, nodes, visited, blockers);
     }
 
     export function captureSnapshot(program, network, writerIds, readings, connected, capturedAt) {
         let nodes = object(); let samples = object(); let issues = array();
         let blockers = array(); let explained = object(); let connections = array();
+        let memory = object();
+        let required = requiredElements(program, network, writerIds);
+        let executionOrder = array();
+        let ordered = length(list(network, "executionOrder")) > 0;
+        if (ordered) {
+            for (const entry of list(network, "executionOrder")) {
+                let id = string(entry);
+                if (has(required, id)) {
+                    evaluate(id, program, network, readings, connected, capturedAt, nodes, samples, object(), issues, memory, true);
+                    add(executionOrder, id);
+                }
+            }
+        } else add(issues, "Execution order unavailable; local write dependencies cannot be resolved.");
         let coilId = "";
         for (const entry of writerIds) {
             let id = string(entry);
             if (eq(coilId, "")) coilId = id;
-            evaluate(id, program, network, readings, connected, capturedAt, nodes, samples, object(), issues);
+            if (!ordered) evaluate(id, program, network, readings, connected, capturedAt, nodes, samples, object(), issues, memory, false);
+            else if (!has(nodes, id)) add(issues, "Writer " + id + " is missing from execution order");
             if (eq(text(child(nodes, id), "expectedValue"), "OFF")) traceOff(id, network, nodes, explained, blockers);
         }
         for (const id of keys(nodes)) {
@@ -223,6 +311,7 @@ const lastDot = value => value.lastIndexOf('.', 30);
         put(result, "capturedAt", capturedAt); put(result, "programName", text(program, "name"));
         put(result, "relationId", program["relationId"]); put(result, "networkRefId", text(network, "refId"));
         put(result, "coilId", coilId); put(result, "writerIds", writerIds); put(result, "nodes", nodes); put(result, "samples", samples);
+        put(result, "executionOrder", executionOrder);
         put(result, "blockingContactIds", blockers); put(result, "issues", issues); put(result, "connections", connections);
         return result;
     }

@@ -7,6 +7,7 @@ public final class LadderRenderer {
     private LadderRenderer() { }
 
     private static JsonObject object() { return new JsonObject(); }
+    private static JsonObject copy(JsonObject value) { return value.deepCopy(); }
     private static JsonObject object(JsonElement value) { return value != null && value.isJsonObject() ? value.getAsJsonObject() : object(); }
     private static JsonArray array() { return new JsonArray(); }
     private static JsonObject child(JsonObject value, String key) { return object(value.get(key)); }
@@ -45,6 +46,50 @@ public final class LadderRenderer {
     private static int lastDot(String value) { return value.lastIndexOf('.', 30); }
 
     // @js-begin
+    public static String localKey(JsonObject program, String refId) {
+        JsonObject symbol = child(child(program, "symbols"), refId);
+        String name = text(symbol, "name");
+        return eq(text(symbol, "memAddress"), "") && name.startsWith("#") ? name : "";
+    }
+
+    public static boolean writesOperand(JsonObject element, String pin) {
+        String direction = text(child(element, "pinDirections"), pin);
+        return (eq(text(element, "kind"), "COIL") && eq(pin, "operand")) || eq(direction, "OUTPUT") || eq(direction, "IN_OUT") || eq(direction, "RETURN");
+    }
+
+    public static String precedingWriter(JsonObject program, JsonObject network, String consumer, String key) {
+        String writer = "";
+        for (JsonElement entry : list(network, "executionOrder")) {
+            String id = string(entry);
+            if (eq(id, consumer)) return writer;
+            JsonObject element = child(child(network, "elements"), id);
+            for (String pin : keys(child(element, "operandRefs"))) {
+                if (writesOperand(element, pin) && eq(localKey(program, text(child(element, "operandRefs"), pin)), key)) writer = id;
+            }
+        }
+        return "";
+    }
+
+    public static void requireElement(String id, JsonObject program, JsonObject network, JsonObject required) {
+        if (has(required, id)) return;
+        put(required, id, true);
+        JsonObject element = child(child(network, "elements"), id);
+        for (JsonElement entry : list(element, "incoming")) requireElement(text(object(entry), "fromElementId"), program, network, required);
+        for (String pin : keys(child(element, "operandRefs"))) {
+            if (writesOperand(element, pin) && !eq(text(child(element, "pinDirections"), pin), "IN_OUT")) continue;
+            String key = localKey(program, text(child(element, "operandRefs"), pin));
+            if (eq(key, "")) continue;
+            String writer = precedingWriter(program, network, id, key);
+            if (!eq(writer, "")) requireElement(writer, program, network, required);
+        }
+    }
+
+    public static JsonObject requiredElements(JsonObject program, JsonObject network, JsonArray writerIds) {
+        JsonObject required = object();
+        for (JsonElement entry : writerIds) requireElement(string(entry), program, network, required);
+        return required;
+    }
+
     public static String invert(String state) {
         return eq(state, "ON") ? "OFF" : eq(state, "OFF") ? "ON" : "UNKNOWN";
     }
@@ -172,7 +217,7 @@ public final class LadderRenderer {
         return result;
     }
 
-    public static String evaluate(String id, JsonObject program, JsonObject network, JsonObject readings, boolean connected, double capturedAt, JsonObject nodes, JsonObject samples, JsonObject visiting, JsonArray issues) {
+    public static String evaluate(String id, JsonObject program, JsonObject network, JsonObject readings, boolean connected, double capturedAt, JsonObject nodes, JsonObject samples, JsonObject visiting, JsonArray issues, JsonObject memory, boolean ordered) {
         if (has(nodes, id)) return text(child(nodes, id), "output");
         if (flag(visiting, id)) { add(issues, "Connection cycle at element " + id + "; its state is unknown."); return "UNKNOWN"; }
         JsonObject elements = child(network, "elements");
@@ -184,7 +229,11 @@ public final class LadderRenderer {
             JsonObject edge = object(entry);
             String pin = text(edge, "toPin");
             if (!has(pinStates, pin)) put(pinStates, pin, array());
-            add(list(pinStates, pin), evaluate(text(edge, "fromElementId"), program, network, readings, connected, capturedAt, nodes, samples, visiting, issues));
+            String parent = text(edge, "fromElementId");
+            if (ordered) {
+                if (!has(nodes, parent)) add(issues, "Upstream element " + parent + " was not evaluated before " + id);
+                add(list(pinStates, pin), has(nodes, parent) ? text(child(nodes, parent), "output") : "UNKNOWN");
+            } else add(list(pinStates, pin), evaluate(parent, program, network, readings, connected, capturedAt, nodes, samples, visiting, issues, memory, false));
         }
         JsonArray inputs = array();
         for (String pin : keys(pinStates)) {
@@ -196,7 +245,14 @@ public final class LadderRenderer {
         String input = any(inputs);
         String refId = text(child(element, "operandRefs"), "operand");
         JsonObject operand = object();
-        if (!eq(refId, "")) operand = sample(refId, program, readings, connected, capturedAt, samples);
+        if (!eq(refId, "")) operand = copy(sample(refId, program, readings, connected, capturedAt, samples));
+        String key = localKey(program, refId);
+        if (!eq(key, "") && has(memory, key)) {
+            JsonObject stored = child(memory, key);
+            put(operand, "state", text(stored, "state")); put(operand, "value", stored.get("value"));
+            put(operand, "reason", "Computed from preceding write"); put(operand, "sourceElementId", text(stored, "sourceElementId"));
+            put(operand, "lastUpdateTime", capturedAt);
+        }
         for (String pin : keys(child(element, "operandRefs"))) sample(text(child(element, "operandRefs"), pin), program, readings, connected, capturedAt, samples);
         boolean negated = contains(list(element, "negatedPins"), "operand");
         String condition = "UNKNOWN";
@@ -211,11 +267,27 @@ public final class LadderRenderer {
         else if (eq(kind, "OR")) output = any(inputs);
         else add(issues, "Unsupported element " + id + ": " + text(element, "gate"));
         if (contains(list(element, "negatedPins"), "out")) output = invert(output);
+        for (String pin : keys(child(element, "operandRefs"))) {
+            if (!writesOperand(element, pin)) continue;
+            String writtenKey = localKey(program, text(child(element, "operandRefs"), pin));
+            if (eq(writtenKey, "")) continue;
+            JsonObject stored = object();
+            String state = eq(kind, "COIL") ? expected : "UNKNOWN";
+            put(stored, "state", state); put(stored, "sourceElementId", id);
+            if (!eq(state, "UNKNOWN")) put(stored, "value", eq(state, "ON"));
+            put(memory, writtenKey, stored);
+            if (eq(pin, "operand")) {
+                put(operand, "state", state); put(operand, "value", stored.get("value"));
+                put(operand, "reason", "Computed local write"); put(operand, "lastUpdateTime", capturedAt);
+                put(operand, "sourceElementId", "");
+            }
+        }
         JsonObject node = object();
         put(node, "id", id); put(node, "kind", kind); put(node, "gate", text(element, "gate"));
         put(node, "input", input); put(node, "condition", condition); put(node, "output", output);
         put(node, "expectedValue", expected); put(node, "negated", negated);
         if (!eq(refId, "")) put(node, "operand", operand);
+        if (!eq(refId, "") && !eq(key, "")) put(samples, refId, copy(operand));
         put(nodes, id, node); put(visiting, id, false);
         return output;
     }
@@ -225,17 +297,33 @@ public final class LadderRenderer {
         put(visited, id, true);
         JsonObject node = child(nodes, id);
         if (eq(text(node, "kind"), "CONTACT") && eq(text(node, "condition"), "OFF")) add(blockers, id);
+        String source = text(child(node, "operand"), "sourceElementId");
+        if (!eq(source, "")) traceOff(source, network, nodes, visited, blockers);
         for (JsonElement edge : list(child(child(network, "elements"), id), "incoming")) traceOff(text(object(edge), "fromElementId"), network, nodes, visited, blockers);
     }
 
     public static JsonObject captureSnapshot(JsonObject program, JsonObject network, JsonArray writerIds, JsonObject readings, boolean connected, double capturedAt) {
         JsonObject nodes = object(); JsonObject samples = object(); JsonArray issues = array();
         JsonArray blockers = array(); JsonObject explained = object(); JsonArray connections = array();
+        JsonObject memory = object();
+        JsonObject required = requiredElements(program, network, writerIds);
+        JsonArray executionOrder = array();
+        boolean ordered = length(list(network, "executionOrder")) > 0;
+        if (ordered) {
+            for (JsonElement entry : list(network, "executionOrder")) {
+                String id = string(entry);
+                if (has(required, id)) {
+                    evaluate(id, program, network, readings, connected, capturedAt, nodes, samples, object(), issues, memory, true);
+                    add(executionOrder, id);
+                }
+            }
+        } else add(issues, "Execution order unavailable; local write dependencies cannot be resolved.");
         String coilId = "";
         for (JsonElement entry : writerIds) {
             String id = string(entry);
             if (eq(coilId, "")) coilId = id;
-            evaluate(id, program, network, readings, connected, capturedAt, nodes, samples, object(), issues);
+            if (!ordered) evaluate(id, program, network, readings, connected, capturedAt, nodes, samples, object(), issues, memory, false);
+            else if (!has(nodes, id)) add(issues, "Writer " + id + " is missing from execution order");
             if (eq(text(child(nodes, id), "expectedValue"), "OFF")) traceOff(id, network, nodes, explained, blockers);
         }
         for (String id : keys(nodes)) {
@@ -247,6 +335,7 @@ public final class LadderRenderer {
         put(result, "capturedAt", capturedAt); put(result, "programName", text(program, "name"));
         put(result, "relationId", program.get("relationId")); put(result, "networkRefId", text(network, "refId"));
         put(result, "coilId", coilId); put(result, "writerIds", writerIds); put(result, "nodes", nodes); put(result, "samples", samples);
+        put(result, "executionOrder", executionOrder);
         put(result, "blockingContactIds", blockers); put(result, "issues", issues); put(result, "connections", connections);
         return result;
     }

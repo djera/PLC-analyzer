@@ -112,6 +112,48 @@ test('addressless operands 1 and 0 resolve as constants without PLC readings', (
   assert.equal(result.snapshot.samples.a.value, false);
   assert.equal(result.snapshot.nodes['10'].expectedValue, 'OFF');
 });
+test('execution order resolves successive local coils before lower-row contacts', () => {
+  const input = fixture();
+  input.program.symbols.local = { name: '#smb', address: '' };
+  input.program.symbols.alias = { name: '#smb', address: '' };
+  const elements = {};
+  const node = (id, kind, ref) => elements[id] = { id, kind, gate: kind, incoming: [], outgoing: [],
+    operandRefs: ref ? { operand: ref } : {}, negatedPins: [] };
+  const wire = (from, to) => {
+    const edge = { wireId: `${from}-${to}`, fromElementId: from, fromPin: 'out', toElementId: to, toPin: 'in' };
+    elements[from].outgoing.push(edge); elements[to].incoming.push(edge);
+  };
+  node('$power', 'POWER_RAIL');
+  node('90', 'CONTACT', 'a'); node('80', 'COIL', 'local');
+  node('70', 'CONTACT', 'alias'); node('60', 'CONTACT', 'b'); node('50', 'COIL', 'local');
+  node('40', 'CONTACT', 'local'); node('10', 'COIL', 'out');
+  node('later', 'COIL', 'local');
+  wire('$power', '90'); wire('90', '80');
+  wire('$power', '70'); wire('70', '60'); wire('60', '50');
+  wire('$power', '40'); wire('40', '10'); wire('$power', 'later');
+  input.network.elements = elements;
+  input.network.executionOrder = ['$power', '90', '80', '70', '60', '50', '40', '10', 'later'];
+  input.network.rungs = [['90', '80'], ['70', '60', '50'], ['40', '10'], ['later']].map(elementIds => ({ elementIds }));
+  let result = compare(input);
+  assert.equal(result.snapshot.nodes['70'].operand.state, 'ON');
+  assert.equal(result.snapshot.nodes['70'].operand.sourceElementId, '80');
+  assert.equal(result.snapshot.nodes['40'].operand.state, 'OFF');
+  assert.equal(result.snapshot.nodes['40'].operand.sourceElementId, '50');
+  assert.equal(result.snapshot.nodes['10'].expectedValue, 'OFF');
+  assert.ok(result.snapshot.blockingContactIds.includes('60'));
+  assert.ok(!result.snapshot.nodes.later);
+  assert.deepEqual(result.snapshot.executionOrder, ['$power', '90', '80', '70', '60', '50', '40', '10']);
+  input.readings.b.actualValue = 'true';
+  result = compare(input);
+  assert.equal(result.snapshot.nodes['10'].expectedValue, 'ON');
+  assert.equal(result.snapshot.nodes['70'].operand.state, 'ON');
+  // A later reassignment may not retroactively change a contact's earlier value.
+  input.writerIds.push('later');
+  input.network.elements.later.negatedPins.push('operand');
+  result = compare(input);
+  assert.equal(result.snapshot.nodes.later.expectedValue, 'OFF');
+  assert.equal(result.snapshot.nodes['40'].operand.state, 'ON');
+});
 test('stale, disconnected, missing, and numeric readings remain explicit', () => {
   const input = fixture(); input.readings.a.lastUpdateTime = 1;
   assert.equal(compare(input).snapshot.samples.a.reason, 'Reading outside the 2-second snapshot window');

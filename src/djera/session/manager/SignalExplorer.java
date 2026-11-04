@@ -40,20 +40,19 @@ public final class SignalExplorer {
 
     public static Set<String> dependencies(List<Reference> writers) {
         Set<String> addresses = new LinkedHashSet<>();
+        Gson gson = new Gson();
         for (Reference writer : writers) {
-            Set<String> visited = new HashSet<>();
-            Deque<String> pending = new ArrayDeque<>();
-            pending.push(writer.elementId);
-            while (!pending.isEmpty()) {
-                String id = pending.pop();
-                if (!visited.add(id)) continue;
+            JsonObject program = gson.toJsonTree(writer.program).getAsJsonObject();
+            JsonObject network = gson.toJsonTree(writer.network).getAsJsonObject();
+            JsonArray ids = new JsonArray(); ids.add(writer.elementId);
+            JsonObject required = LadderRenderer.requiredElements(program, network, ids);
+            for (String id : required.keySet()) {
                 ProgramNode.Element element = writer.network.elements.get(id);
                 if (element == null) continue;
                 for (String refId : element.operandRefs.values()) {
                     ProgramNode.Symbol symbol = writer.program.symbols.get(refId);
                     if (symbol != null && symbol.memAddress != null && !symbol.memAddress.isEmpty()) addresses.add(symbol.memAddress);
                 }
-                for (ProgramNode.Connection edge : element.incoming) pending.push(edge.fromElementId);
             }
         }
         return addresses;

@@ -7,7 +7,7 @@ if (!portable) throw new Error('LadderRenderer.java is missing its portable-meth
 
 // Only this small Java subset is used in the portable methods. String literals are
 // preserved verbatim so SVG attributes and user-facing messages cannot be rewritten.
-let methods = portable.replace(/public static (?:String|double|void|JsonObject) (\w+)\(([^)]*)\)/g,
+let methods = portable.replace(/public static (?:String|double|void|boolean|JsonObject) (\w+)\(([^)]*)\)/g,
   (_, name, args) => `export function ${name}(${args.replace(/\b(?:String|double|boolean|JsonObject|JsonArray)\s+/g, '')})`);
 methods = methods.replace(/([A-Za-z_]\w*)\.get\(("(?:[^"\\]|\\.)*")\)/g, '$1[$2]');
 methods = methods.split(/("(?:[^"\\]|\\.)*"|\/\/[^\n]*)/g).map((part, index) => index % 2 ? part : part
@@ -17,6 +17,7 @@ methods = methods.split(/("(?:[^"\\]|\\.)*"|\/\/[^\n]*)/g).map((part, index) => 
 
 const bridge = `// Generated from src/djera/analyzer/program/LadderRenderer.java. Do not edit.
 const object = value => value && typeof value === 'object' && !Array.isArray(value) ? value : {};
+const copy = value => ({ ...value });
 const array = () => [];
 const child = (value, key) => object(value[key]);
 const list = (value, key) => Array.isArray(value[key]) ? value[key] : [];
