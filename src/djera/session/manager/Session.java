@@ -14,6 +14,7 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 
@@ -61,32 +62,39 @@ public class Session extends RealtimeSerializable implements Serializable, WebSt
     private transient SignalRead activeSignalRead;
 
     private static final class SignalRead {
-        final DBValue value;
+        final ArrayList<DBValue> values;
+        final boolean snapshot;
         final java.util.concurrent.CompletableFuture<Object> result = new java.util.concurrent.CompletableFuture<>();
-        SignalRead(DBValue value) { this.value = value; }
+        SignalRead(ArrayList<DBValue> values, boolean snapshot) { this.values = values; this.snapshot = snapshot; }
     }
 
     public DBValue findSignal(String address) { return flatList.get(address); }
 
     public synchronized java.util.concurrent.CompletableFuture<Object> readSignal(DBValue value) {
+        return enqueueSignalRead(new ArrayList<>(Collections.singletonList(value)), false);
+    }
+
+    private java.util.concurrent.CompletableFuture<Object> enqueueSignalRead(ArrayList<DBValue> values, boolean snapshot) {
         if (!connected) throw new IllegalStateException("PLC is disconnected");
-        if (!value.readable || value.lid.length == 0 || value.type == DBValue.DBValueType.STRUCT
-                || value.type == DBValue.DBValueType.ARRAY)
-            throw new IllegalArgumentException("traceSignal requires a readable scalar signal");
+        for (DBValue value : values) {
+            if (!value.readable || value.lid == null || value.lid.length == 0 || value.type == DBValue.DBValueType.STRUCT
+                    || value.type == DBValue.DBValueType.ARRAY || value.type == DBValue.DBValueType.UNKNOWN)
+                throw new IllegalArgumentException("Signal read requires a readable scalar signal: " + value.memAddress);
+        }
         if (signalReads == null) signalReads = new java.util.ArrayDeque<>();
-        SignalRead read = new SignalRead(value);
+        SignalRead read = new SignalRead(values, snapshot);
         signalReads.add(read);
         return read.result;
     }
 
-    public synchronized DBValue beginSignalRead() {
+    public synchronized ArrayList<DBValue> beginSignalRead() {
         if (activeSignalRead != null) return null;
         if (signalReads == null) return null;
         while (!signalReads.isEmpty()) {
             SignalRead read = signalReads.remove();
             if (read.result.isDone()) continue;
             activeSignalRead = read;
-            return read.value;
+            return read.values;
         }
         return null;
     }
@@ -107,31 +115,52 @@ public class Session extends RealtimeSerializable implements Serializable, WebSt
         if (read == null) return;
         if (failure != null) { read.result.completeExceptionally(failure); return; }
         try {
-            updateScalarPeek(response, read.value);
-            Map<String, Object> result = new LinkedHashMap<>();
-            result.put("ip", ip); result.put("memAddress", read.value.memAddress);
-            result.put("value", read.value.actualValue); result.put("lastUpdateTime", read.value.lastUpdateTime);
-            read.result.complete(result);
+            if (response == null || response.rootObject == null || response.rootObject.attributes.size() != read.values.size())
+                throw new IllegalArgumentException("Incomplete signal snapshot response");
+            ArrayList<String> decoded = new ArrayList<>();
+            for (Attribute attribute : response.rootObject.attributes) decoded.add(attribute.getString());
+            long capturedAt = System.currentTimeMillis();
+            Map<String, Object> readings = new LinkedHashMap<>();
+            for (int i = 0; i < read.values.size(); i++) {
+                DBValue value = read.values.get(i);
+                value.actualValue = decoded.get(i); value.lastUpdateTime = capturedAt;
+                updateObservingValue(value);
+                Map<String, Object> sample = new LinkedHashMap<>();
+                sample.put("actualValue", decoded.get(i)); sample.put("lastUpdateTime", capturedAt);
+                readings.put(value.memAddress, sample);
+            }
+            if (read.snapshot) read.result.complete(readings);
+            else {
+                DBValue value = read.values.get(0);
+                Map<String, Object> result = new LinkedHashMap<>();
+                result.put("ip", ip); result.put("memAddress", value.memAddress);
+                result.put("value", decoded.get(0)); result.put("lastUpdateTime", capturedAt);
+                read.result.complete(result);
+            }
         } catch (Exception e) { read.result.completeExceptionally(e); }
     }
 
-    public synchronized Map<String, Object> exploreSignal(DBValue value) {
+    public synchronized java.util.concurrent.CompletableFuture<Object> exploreSignal(DBValue value) {
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("ip", ip); result.put("memAddress", value.memAddress);
-        result.put("connected", connected); result.put("capturedAt", System.currentTimeMillis());
         List<SignalExplorer.Reference> writers = signalWriters == null ? null : signalWriters.get(value.memAddress);
-        result.put("writers", writers == null ? Collections.emptyList() : writers);
-        Map<String, Object> readings = new LinkedHashMap<>();
-        for (DBValue member : flatList.values()) {
-            Map<String, Object> sample = new LinkedHashMap<>();
-            ActualValue actual = actualValues.get(member.memAddress);
-            boolean newer = actual != null && actual.lastUpdateTime > member.lastUpdateTime;
-            sample.put("actualValue", newer ? actual.value : member.actualValue);
-            sample.put("lastUpdateTime", newer ? actual.lastUpdateTime : member.lastUpdateTime);
-            readings.put(member.memAddress, sample);
+        List<SignalExplorer.Reference> capturedWriters = writers == null ? Collections.emptyList() : new ArrayList<>(writers);
+        result.put("writers", capturedWriters);
+        Set<String> addresses = SignalExplorer.dependencies(capturedWriters);
+        addresses.add(value.memAddress);
+        ArrayList<DBValue> values = new ArrayList<>();
+        for (String address : addresses) {
+            DBValue member = flatList.get(address);
+            if (member != null) values.add(member);
         }
-        result.put("readings", readings);
-        return result;
+        java.util.concurrent.CompletableFuture<Object> read = enqueueSignalRead(values, true);
+        java.util.concurrent.CompletableFuture<Object> snapshot = read.thenApply(readings -> {
+            result.put("connected", true); result.put("capturedAt", System.currentTimeMillis());
+            result.put("readings", readings);
+            return result;
+        });
+        snapshot.whenComplete((ignored, failure) -> { if (snapshot.isCancelled()) read.cancel(false); });
+        return snapshot;
     }
 	public volatile String observingHash = SessionSchemaHash.calculateObserving(observingList);
 	public transient volatile S7CommPlusPacket rootObject;

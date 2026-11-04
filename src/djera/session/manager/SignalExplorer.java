@@ -38,6 +38,27 @@ public final class SignalExplorer {
         return result;
     }
 
+    public static Set<String> dependencies(List<Reference> writers) {
+        Set<String> addresses = new LinkedHashSet<>();
+        for (Reference writer : writers) {
+            Set<String> visited = new HashSet<>();
+            Deque<String> pending = new ArrayDeque<>();
+            pending.push(writer.elementId);
+            while (!pending.isEmpty()) {
+                String id = pending.pop();
+                if (!visited.add(id)) continue;
+                ProgramNode.Element element = writer.network.elements.get(id);
+                if (element == null) continue;
+                for (String refId : element.operandRefs.values()) {
+                    ProgramNode.Symbol symbol = writer.program.symbols.get(refId);
+                    if (symbol != null && symbol.memAddress != null && !symbol.memAddress.isEmpty()) addresses.add(symbol.memAddress);
+                }
+                for (ProgramNode.Connection edge : element.incoming) pending.push(edge.fromElementId);
+            }
+        }
+        return addresses;
+    }
+
     @SuppressWarnings("unchecked")
     public static JsonElement render(Map<String, Object> payload) {
         Gson gson = new Gson();
@@ -67,7 +88,7 @@ public final class SignalExplorer {
             JsonArray issues = snapshot.getAsJsonArray("issues");
             for (String issue : first.network.issues) issues.add(issue);
             for (JsonElement issue : LadderRenderer.layoutNetwork(network).getAsJsonArray("issues")) issues.add(issue);
-            issues.add("Latest observed readings may span PLC scans; cross-call and instance context are not traced.");
+            issues.add("Values were acquired for this request and may span PLC scans; cross-call and instance context are not traced.");
             JsonObject image = new JsonObject();
             image.addProperty("blockName", first.program.name); image.addProperty("blockNumber", first.program.blockNumber);
             image.addProperty("relationId", first.program.relationId); image.addProperty("networkRefId", first.network.refId);

@@ -697,10 +697,10 @@ public class PLCS7PlusConn implements Runnable {
 						case DELETE_OBJECT:
 							break;
 						case WAIT_FOR_COMMAND:
-                            DBValue signalValue = this.owner.beginSignalRead();
-                            if (signalValue != null) {
+                            ArrayList<DBValue> signalValues = this.owner.beginSignalRead();
+                            if (signalValues != null) {
                                 try {
-                                    ItemAddress[] addresses = this.getItemAddressArr(new ArrayList<>(Collections.singletonList(signalValue)), true);
+                                    ItemAddress[] addresses = this.getItemAddressArr(signalValues, true);
                                     if (addresses.length == 0) throw new IllegalArgumentException("Signal has no readable address");
                                     GetMultiVariablesRequest read = new S7CommPlusRequests.GetMultiVariablesRequest(0, addresses,
                                         S7CommPlusRequests.getDefaultObject(), this.authData.readIntegritySequence);

@@ -49,11 +49,18 @@ public final class SignalApiTest {
         ProgramNode program = new ProgramNode(); program.name = "FC1"; program.relationId = 100;
         ProgramNode.Symbol symbol = new ProgramNode.Symbol(); symbol.memAddress = "target"; symbol.name = "out";
         program.symbols.put("ref", symbol);
+        ProgramNode.Symbol input = new ProgramNode.Symbol(); input.memAddress = "second"; input.name = "in";
+        program.symbols.put("input", input);
         for (int i = 0; i < 2; i++) {
             ProgramNode.Network network = new ProgramNode.Network(); network.refId = "n" + i; network.position = i;
+            ProgramNode.Element contact = new ProgramNode.Element(); contact.id = "contact";
+            contact.kind = ProgramNode.ElementKind.CONTACT; contact.gate = "Contact";
+            contact.operandRefs.put("operand", "input"); network.elements.put(contact.id, contact);
             for (int j = 0; j < 2; j++) {
                 ProgramNode.Element element = new ProgramNode.Element(); element.id = "coil" + j;
                 element.kind = ProgramNode.ElementKind.COIL; element.gate = "Coil"; element.operandRefs.put("operand", "ref");
+                ProgramNode.Connection edge = new ProgramNode.Connection("wire" + j, contact.id, "out", element.id, "in");
+                element.incoming.add(edge); contact.outgoing.add(edge);
                 network.elements.put(element.id, element);
                 ProgramNode.Rung rung = new ProgramNode.Rung(); rung.elementIds.add(element.id); network.rungs.add(rung);
             }
@@ -67,25 +74,33 @@ public final class SignalApiTest {
         ApiServlet servlet = new ApiServlet(() -> manager);
         String offsets = "{\"plc_signal\":{\"ip\":\"test-plc\",\"db\":17,\"type\":\"BOOL\",\"offset\":5,\"bit\":0}}";
         Exchange explored = call(servlet, "/exploreSignal", offsets);
+        check(!explored.completed && explored.body.toString().isEmpty(), "explore waits for fresh values");
+        ArrayList<DBValue> snapshotRead = session.beginSignalRead();
+        check(snapshotRead.size() == 2 && snapshotRead.get(0) == signal && snapshotRead.get(1) == second,
+            "target and upstream inputs deduplicated across all networks into one read");
+        session.finishSignalRead(response(true, false), null);
         check(explored.status == 200 && explored.completed, "explore route completes");
         JsonArray images = explored.json().getAsJsonArray("images");
         check(images.size() == 2, "one image per network");
         check(images.get(0).getAsJsonObject().getAsJsonArray("writers").size() == 2, "same-network writers grouped");
         check(images.get(0).getAsJsonObject().get("svg").getAsString().startsWith("<svg"), "Java returns SVG without JS runtime");
+        JsonObject snapshot = images.get(0).getAsJsonObject().getAsJsonObject("snapshot");
+        check(snapshot.getAsJsonObject("samples").getAsJsonObject("input").get("value").getAsString().equals("false"), "snapshot contains freshly read input");
+        check(snapshot.getAsJsonObject("samples").getAsJsonObject("input").get("lastUpdateTime").getAsLong() > 0, "fresh timestamp captured");
 
         Exchange traced = call(servlet, "/traceSignal", offsets);
         check(!traced.completed && traced.body.toString().isEmpty(), "trace waits instead of returning cached value");
-        check(session.beginSignalRead() == signal, "offsets resolved to original DBValue");
+        check(session.beginSignalRead().get(0) == signal, "offsets resolved to original DBValue");
         check(session.beginSignalRead() == null, "in-flight read cannot be overwritten");
         session.finishSignalRead(response(true), null);
         check(traced.completed && traced.json().getAsJsonObject("trace").get("value").getAsString().equals("true"), "fresh response completes HTTP trace");
 
         CompletableFuture<Object> cancelled = session.readSignal(signal); cancelled.cancel(false);
         CompletableFuture<Object> first = session.readSignal(signal), next = session.readSignal(second);
-        check(session.beginSignalRead() == signal, "cancelled queued request skipped");
+        check(session.beginSignalRead().get(0) == signal, "cancelled queued request skipped");
         session.finishSignalRead(response(false), null);
         check(first.isDone() && !next.isDone(), "only corresponding read completed");
-        check(session.beginSignalRead() == second, "next request preserved");
+        check(session.beginSignalRead().get(0) == second, "next request preserved");
         session.failSignalReads("disconnect");
         check(next.isCompletedExceptionally(), "disconnect fails pending read");
 
@@ -93,6 +108,13 @@ public final class SignalApiTest {
         timeout.listener.onTimeout(new AsyncEvent(timeout.async));
         check(timeout.status == 504 && timeout.completed, "timeout returns 504");
         check(session.beginSignalRead() == null, "timed-out queued request skipped");
+        Exchange snapshotTimeout = call(servlet, "/exploreSignal", offsets);
+        snapshotTimeout.listener.onTimeout(new AsyncEvent(snapshotTimeout.async));
+        check(snapshotTimeout.status == 504 && snapshotTimeout.completed, "snapshot timeout returns 504");
+        check(session.beginSignalRead() == null, "snapshot timeout cancels underlying read");
+        Exchange failedSnapshot = call(servlet, "/exploreSignal", offsets);
+        session.beginSignalRead(); session.finishSignalRead(response(true), null);
+        check(failedSnapshot.status == 503 && failedSnapshot.completed, "partial snapshot response fails instead of using cached values");
         Exchange invalid = call(servlet, "/exploreSignal", "{}");
         check(invalid.status == 400, "invalid body returns 400");
         check(call(servlet, "/exploreSignal", "{\"ip\":\"test-plc\",\"memAddress\":\"missing\"}").status == 404, "missing signal returns 404");
@@ -100,11 +122,12 @@ public final class SignalApiTest {
         session.failSignalReads("end test");
         session.connected = false;
         check(call(servlet, "/traceSignal", offsets).status == 503, "disconnected trace returns 503");
+        check(call(servlet, "/exploreSignal", offsets).status == 503, "disconnected snapshot returns 503");
     }
 
-    private static S7CommPlusPacket response(boolean value) {
+    private static S7CommPlusPacket response(boolean... values) {
         S7CommPlusPacket.S7Object root = new S7CommPlusPacket.S7Object(0, 0, 0, 0);
-        root.add(new S7CommPlusPacket.Attribute(0, new S7CommPlusPacket.BoolValue(value)));
+        for (boolean value : values) root.add(new S7CommPlusPacket.Attribute(0, new S7CommPlusPacket.BoolValue(value)));
         S7CommPlusPacket response = new S7CommPlusPacket(null, null, 0, 0, 0, 0, null, 0, root, new byte[0]);
         response.rootObject = root; return response;
     }

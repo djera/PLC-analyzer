@@ -98,6 +98,20 @@ test('blocking contacts and negated operands', () => {
   result = compare(input);
   assert.equal(result.snapshot.nodes['10'].expectedValue, 'ON');
 });
+test('addressless operands 1 and 0 resolve as constants without PLC readings', () => {
+  const input = fixture();
+  input.program.symbols.a = { name: '1', address: '' };
+  delete input.readings.a;
+  let result = compare(input);
+  assert.equal(result.snapshot.samples.a.state, 'ON');
+  assert.equal(result.snapshot.samples.a.value, true);
+  assert.equal(result.snapshot.nodes['10'].expectedValue, 'ON');
+  input.program.symbols.a.name = '0';
+  result = compare(input);
+  assert.equal(result.snapshot.samples.a.state, 'OFF');
+  assert.equal(result.snapshot.samples.a.value, false);
+  assert.equal(result.snapshot.nodes['10'].expectedValue, 'OFF');
+});
 test('stale, disconnected, missing, and numeric readings remain explicit', () => {
   const input = fixture(); input.readings.a.lastUpdateTime = 1;
   assert.equal(compare(input).snapshot.samples.a.reason, 'Reading outside the 2-second snapshot window');

@@ -138,6 +138,12 @@ const lastDot = value => value.lastIndexOf('.', 30);
         put(result, "refId", refId); put(result, "name", eq(text(symbol, "name"), "") ? refId : text(symbol, "name"));
         put(result, "address", text(symbol, "address")); put(result, "state", state); put(result, "reason", reason);
         put(result, "lastUpdateTime", reading["lastUpdateTime"]); put(result, "value", reading["actualValue"]);
+        let literal = normalized(text(symbol, "name"));
+        if (eq(address, "") && eq(text(symbol, "address"), "") && (eq(literal, "1") || eq(literal, "0"))) {
+            let value = eq(literal, "1");
+            put(result, "state", value ? "ON" : "OFF"); put(result, "reason", "");
+            put(result, "value", value);
+        }
         put(samples, refId, result);
         return result;
     }

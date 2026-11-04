@@ -182,30 +182,18 @@ public final class ApiServlet extends HttpServlet {
         } catch (RuntimeException e) {
             error(response, 400, "Expected ip and memAddress, or ip, db, type, offset and bit for one plc_signal"); return;
         }
-        if (explore) {
-            java.util.Map<String, Object> captured = session.exploreSignal(value);
-            AsyncContext async = request.startAsync();
-            async.setTimeout(20000);
-            async.start(() -> {
-                try { gson.toJson(SignalExplorer.render(captured), response.getWriter()); }
-                catch (Exception e) {
-                    try { error(response, 503, e.getMessage()); } catch (IOException ignored) { }
-                } finally { async.complete(); }
-            });
-            return;
-        }
         CompletableFuture<Object> read;
-        try { read = session.readSignal(value); }
+        try { read = explore ? session.exploreSignal(value) : session.readSignal(value); }
         catch (IllegalArgumentException e) { error(response, 400, e.getMessage()); return; }
         catch (IllegalStateException e) { error(response, 503, e.getMessage()); return; }
         AsyncContext async = request.startAsync();
         AtomicBoolean finished = new AtomicBoolean();
-        async.setTimeout(10000);
+        async.setTimeout(explore ? 20000 : 10000);
         async.addListener(new AsyncListener() {
             public void onTimeout(AsyncEvent event) throws IOException {
                 if (finished.compareAndSet(false, true)) {
                     read.cancel(false);
-                    try { error(response, 504, "PLC signal read timed out"); } finally { async.complete(); }
+                    try { error(response, 504, explore ? "PLC signal snapshot timed out" : "PLC signal read timed out"); } finally { async.complete(); }
                 }
             }
             public void onError(AsyncEvent event) { finished.set(true); read.cancel(false); }
@@ -214,15 +202,21 @@ public final class ApiServlet extends HttpServlet {
         });
         read.whenComplete((result, failure) -> {
             if (!finished.compareAndSet(false, true)) return;
+            async.start(() -> {
             try {
                 if (failure != null) error(response, 503, "PLC signal read failed: " + failure.getMessage());
-                else {
+                else if (explore) {
+                    @SuppressWarnings("unchecked")
+                    java.util.Map<String, Object> snapshot = (java.util.Map<String, Object>) result;
+                    gson.toJson(SignalExplorer.render(snapshot), response.getWriter());
+                } else {
                     JsonObject body = new JsonObject();
                     body.add("trace", gson.toJsonTree(result));
                     gson.toJson(body, response.getWriter());
                 }
             } catch (IOException ignored) { }
             finally { async.complete(); }
+            });
         });
     }
 

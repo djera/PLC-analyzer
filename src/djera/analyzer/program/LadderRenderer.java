@@ -162,6 +162,12 @@ public final class LadderRenderer {
         put(result, "refId", refId); put(result, "name", eq(text(symbol, "name"), "") ? refId : text(symbol, "name"));
         put(result, "address", text(symbol, "address")); put(result, "state", state); put(result, "reason", reason);
         put(result, "lastUpdateTime", reading.get("lastUpdateTime")); put(result, "value", reading.get("actualValue"));
+        String literal = normalized(text(symbol, "name"));
+        if (eq(address, "") && eq(text(symbol, "address"), "") && (eq(literal, "1") || eq(literal, "0"))) {
+            boolean value = eq(literal, "1");
+            put(result, "state", value ? "ON" : "OFF"); put(result, "reason", "");
+            put(result, "value", value);
+        }
         put(samples, refId, result);
         return result;
     }
