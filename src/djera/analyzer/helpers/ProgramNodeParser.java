@@ -329,7 +329,7 @@ public final class ProgramNodeParser {
                         element.kind = ElementKind.UNKNOWN;
                         network.issues.add("Unknown instruction " + element.id + ": " + element.gate);
                     } else {
-                        element.kind = "RCoil".equals(element.gate) || "SCoil".equals(element.gate) ? ElementKind.COIL : "--|NOT|--".equals(instruction.instruction) ? ElementKind.NOT : ElementKind.FUNCTION;
+                        element.kind = "RCoil".equals(element.gate) || "SCoil".equals(element.gate) ? ElementKind.COIL : "--|NOT|--".equals(instruction.instruction) ? ElementKind.NOT : "--|P|--".equals(instruction.instruction) ? ElementKind.CONTACT : ElementKind.FUNCTION;
                         element.instruction = instruction.instruction;
                         element.instructionClass = instruction.getClass().getName();
                         element.logicImplemented = instruction.isImplemented();

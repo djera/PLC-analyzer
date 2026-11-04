@@ -99,6 +99,14 @@ public final class SignalApiTest {
                 check(Boolean.FALSE.equals(runtime.getOutput("out")), "NOT negates incoming rung signal");
             }
         }
+        ObjectNode pDocument = mapper.createObjectNode();
+        ObjectNode pNetwork = pDocument.putObject("Network"); pNetwork.put("@Lang", "LAD_CLASSIC");
+        pNetwork.putObject("FlgNet").putObject("Parts").putObject("Part").put("@Gate", "PContact").put("@UId", "p");
+        ProgramNode.Element pContact = ProgramNodeParser.parse(Collections.singletonList(pDocument), "PContact", 1, 1).networks.get(0).elements.get("p");
+        check(pContact.kind == ProgramNode.ElementKind.CONTACT && "--|P|--".equals(pContact.instruction), "PContact contact alias");
+        djera.analyzer.program.elements.Element pRuntime = ElementRegistry.create("PContact");
+        pRuntime.setInput("in", true); pRuntime.tick(); check(Boolean.TRUE.equals(pRuntime.getOutput("out")), "PContact temporary ON pass-through");
+        pRuntime.setInput("in", false); pRuntime.tick(); check(Boolean.FALSE.equals(pRuntime.getOutput("out")), "PContact temporary OFF pass-through");
     }
 
     private static DBValue value(String address, long lid, String offset) {

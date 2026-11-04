@@ -26,6 +26,7 @@ public final class ElementRegistry {
         FACTORIES.put("SR", SrElement::new);
         FACTORIES.put("RS", RsElement::new);
         FACTORIES.put("--|P|--", PositiveEdgeContactElement::new);
+        FACTORIES.put("PContact", PositiveEdgeContactElement::new);
         FACTORIES.put("--|N|--", NegativeEdgeContactElement::new);
         FACTORIES.put("--(P)--", PositiveEdgeAssignmentElement::new);
         FACTORIES.put("--(N)--", NegativeEdgeAssignmentElement::new);

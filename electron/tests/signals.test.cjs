@@ -51,6 +51,7 @@ test.before(async () => {
     'src/djera/analyzer/models/ProgramNode.java', 'src/djera/analyzer/program/elements/ProgramElementFactory.java',
     'src/djera/analyzer/program/elements/instructions/CalculateElement.java',
     'src/djera/analyzer/program/elements/instructions/OrElement.java',
+    'src/djera/analyzer/program/elements/instructions/PositiveEdgeContactElement.java',
     'src/djera/analyzer/PLCS7PlusConn.java', 'src/djera/control/ws/WsServer.java', 'tools/SignalApiTest.java']);
 });
 
@@ -207,6 +208,33 @@ test('Gt, Lt, Ge and Le evaluate REAL comparisons including equality and incomin
   input.readings.a.actualValue = '1.00000001'; input.program.symbols.b.name = '1';
   // Both values round to the same IEEE-754 REAL before comparison.
   assert.equal(compare(input).snapshot.nodes['10'].expectedValue, 'OFF');
+});
+test('PContact draws a normal-weight P and temporarily passes ON, OFF and UNKNOWN rung power', () => {
+  const input = fixture(); const contact = input.network.elements['20'];
+  contact.gate = 'PContact'; contact.instruction = '--|P|--';
+  const enable = { id: 'enable', kind: 'CONTACT', gate: 'Contact', operandRefs: { operand: 'enable' }, incoming: [], outgoing: [], negatedPins: [] };
+  input.network.elements.enable = enable; input.program.symbols.enable = { name: 'Enable', memAddress: 'enable' };
+  input.network.elements.$power.outgoing = input.network.elements.$power.outgoing.filter(edge => edge.toElementId !== '20');
+  contact.incoming = [];
+  for (const [from, to] of [['$power', 'enable'], ['enable', '20']]) {
+    const edge = { wireId: `${from}-${to}`, fromElementId: from, fromPin: 'out', toElementId: to, toPin: 'in' };
+    input.network.elements[from].outgoing.push(edge); input.network.elements[to].incoming.push(edge);
+  }
+  input.network.executionOrder.splice(1, 0, 'enable'); input.network.rungs[0].elementIds.unshift('enable');
+  input.readings.a.actualValue = 'false'; input.readings.b.actualValue = 'false';
+  input.readings.enable = { actualValue: 'true', lastUpdateTime: 10000 };
+  let result = compare(input);
+  assert.equal(result.snapshot.nodes['20'].output, 'ON');
+  assert.equal(result.snapshot.nodes['10'].expectedValue, 'ON');
+  assert.ok(/font-weight="normal" stroke="none"[^>]*>P<\/text>/.test(result.svg));
+  assert.ok(result.svg.includes('M -12 -11 V 11 M 12 -11 V 11'));
+  input.readings.enable.actualValue = 'false';
+  assert.equal(compare(input).snapshot.nodes['20'].output, 'OFF');
+  delete input.readings.enable;
+  result = compare(input);
+  assert.equal(result.snapshot.nodes['20'].output, 'UNKNOWN');
+  assert.equal(renderer.stateColor('UNKNOWN'), renderer.stateColor('OFF'));
+  assert.ok(result.svg.includes('stroke="#2455ff" stroke-linecap="round" stroke-dasharray="3 4"'));
 });
 
 test('SCoil and RCoil retain values while disabled and update subsequent contacts without PLC writes', () => {

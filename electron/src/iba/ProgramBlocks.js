@@ -189,7 +189,7 @@ export default function ProgramBlocks({ ip, schemaHash, responses, connected, pl
         </DialogTitle>
         <DialogContent dividers sx={{ minHeight: '65vh' }}>
           <Typography color="text.secondary" sx={{ mb: 2, fontSize: 13 }}>
-            Click a coil to capture and trace its upstream signals. Gray means the reading is unavailable; it does not mean OFF.
+            Click a coil to capture and trace its upstream signals. Dotted blue indicates power OFF or an unavailable reading.
           </Typography>
           {selected && snapshot && (
             <SnapshotDetails

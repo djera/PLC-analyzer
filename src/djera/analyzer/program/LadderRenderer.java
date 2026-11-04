@@ -508,6 +508,7 @@ public final class LadderRenderer {
         JsonObject calculation = object();
         if (eq(kind, "POWER_RAIL")) output = "ON";
         else if (eq(kind, "NOT")) output = invert(input);
+        else if (eq(text(element, "instruction"), "--|P|--") || eq(text(element, "gate"), "PContact")) { output = input; condition = "ON"; }
         else if (eq(kind, "CONTACT")) {
             condition = has(operand, "state") ? text(operand, "state") : "UNKNOWN";
             if (negated) condition = invert(condition);
@@ -544,6 +545,7 @@ public final class LadderRenderer {
         else add(issues, "Unsupported element " + id + ": " + text(element, "gate"));
         if (contains(list(element, "negatedPins"), "out")) output = invert(output);
         for (String pin : keys(child(element, "operandRefs"))) {
+            if (eq(text(element, "instruction"), "--|P|--") || eq(text(element, "gate"), "PContact")) break;
             if (!writesOperand(element, pin)) continue;
             String writtenKey = localKey(program, text(child(element, "operandRefs"), pin));
             if (eq(writtenKey, "")) continue;
@@ -648,14 +650,14 @@ public final class LadderRenderer {
 
     public static String color(String id, JsonObject snapshot) {
         if (eq(id, "$power")) return "#32e600";
-        if (!has(snapshot, "nodes")) return "#c23636";
+        if (!has(snapshot, "nodes")) return "#2455ff";
         JsonObject nodes = child(snapshot, "nodes");
-        if (!has(nodes, id)) return "#c23636";
+        if (!has(nodes, id)) return "#2455ff";
         String state = text(child(nodes, id), "output");
         return stateColor(state);
     }
 
-    public static String stateColor(String state) { return eq(state, "ON") ? "#32e600" : eq(state, "OFF") ? "#2455ff" : "#c23636"; }
+    public static String stateColor(String state) { return eq(state, "ON") ? "#32e600" : "#2455ff"; }
 
     public static String wireStyle(String stroke) { return " stroke=\"" + stroke + "\" stroke-linecap=\"round\"" + (eq(stroke, "#2455ff") ? " stroke-dasharray=\"3 4\"" : ""); }
 
@@ -919,6 +921,8 @@ public final class LadderRenderer {
             String label = text(symbol, "name"); if (eq(label, "")) label = eq(kind, "OR") ? "" : text(element, "gate");
             String stroke = color(id, snapshot); JsonObject node = child(child(snapshot, "nodes"), id);
             String symbolStroke = stateColor(has(node, "operand") ? text(child(node, "operand"), "state") : coil ? text(node, "expectedValue") : "UNKNOWN");
+            boolean pContact = eq(text(element, "instruction"), "--|P|--") || eq(text(element, "gate"), "PContact");
+            if (pContact) symbolStroke = stroke;
             svg += "<g data-element-id=\"" + escape(id) + "\" transform=\"translate(" + numeric(number(point, "x")) + "," + numeric(number(point, "y")) + ")\"";
             if (coil) svg += " role=\"button\" tabindex=\"0\" aria-label=\"Explain coil " + escape(label) + "\" style=\"cursor:pointer\"";
             svg += "><title>" + escape(text(symbol, "address") + " " + label) + "</title>";
@@ -927,11 +931,12 @@ public final class LadderRenderer {
             if (contains(list(snapshot, "writerIds"), id) || eq(text(snapshot, "coilId"), id)) svg += "<rect x=\"-29\" y=\"-19\" width=\"58\" height=\"38\" rx=\"5\" fill=\"#eef3ff\" stroke=\"#497bcc\"/>";
             if (eq(kind, "CONTACT") || coil) {
                 svg += "<line x1=\"-70\" x2=\"-18\"" + wireStyle(stateColor(text(node, "input"))) + " stroke-width=\"2\"/><line x1=\"18\" x2=\"70\"" + wireStyle(stroke) + " stroke-width=\"2\"/>";
-                String path = coil ? "M -7 -12 Q -18 0 -7 12 M 7 -12 Q 18 0 7 12" : "M -6 -11 V 11 M 6 -11 V 11";
-                String leads = coil ? "M -18 0 H -12 M 12 0 H 18" : "M -18 0 H -6 M 6 0 H 18";
+                String path = coil ? "M -7 -12 Q -18 0 -7 12 M 7 -12 Q 18 0 7 12" : pContact ? "M -12 -11 V 11 M 12 -11 V 11" : "M -6 -11 V 11 M 6 -11 V 11";
+                String leads = coil || pContact ? "M -18 0 H -12 M 12 0 H 18" : "M -18 0 H -6 M 6 0 H 18";
                 svg += "<g stroke=\"" + symbolStroke + "\" stroke-width=\"2\" fill=\"none\"><path d=\"" + leads + "\"" + wireStyle(symbolStroke) + "/><path d=\"" + path + "\"/>";
                 if (negated) svg += "<path d=\"M -10 12 L 10 -12\"/>";
                 if (coil && !eq(coilMode(element), "")) svg += "<text x=\"0\" y=\"4\" text-anchor=\"middle\" font-size=\"11\" font-weight=\"normal\" stroke=\"none\" fill=\"" + symbolStroke + "\">" + coilMode(element) + "</text>";
+                if (pContact) svg += "<text x=\"0\" y=\"4\" text-anchor=\"middle\" font-size=\"11\" font-weight=\"normal\" stroke=\"none\" fill=\"" + symbolStroke + "\">P</text>";
                 svg += "</g>";
             } else if (eq(kind, "OR")) svg += "<line x1=\"-70\" x2=\"0\"" + wireStyle(stateColor(text(node, "input"))) + " stroke-width=\"2\"/><line x1=\"0\" x2=\"70\"" + wireStyle(stroke) + " stroke-width=\"2\"/><circle r=\"3\" fill=\"" + stroke + "\"/>";
             else if (eq(kind, "NOT")) {
