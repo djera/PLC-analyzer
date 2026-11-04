@@ -7,15 +7,16 @@ if (!portable) throw new Error('LadderRenderer.java is missing its portable-meth
 
 // Only this small Java subset is used in the portable methods. String literals are
 // preserved verbatim so SVG attributes and user-facing messages cannot be rewritten.
-let methods = portable.replace(/public static (?:String|double|void|boolean|JsonObject) (\w+)\(([^)]*)\)/g,
+let methods = portable.replace(/public static (?:String|double|void|boolean|JsonObject|JsonArray) (\w+)\(([^)]*)\)/g,
   (_, name, args) => `export function ${name}(${args.replace(/\b(?:String|double|boolean|JsonObject|JsonArray)\s+/g, '')})`);
 methods = methods.replace(/([A-Za-z_]\w*)\.get\(("(?:[^"\\]|\\.)*")\)/g, '$1[$2]');
 methods = methods.split(/("(?:[^"\\]|\\.)*"|\/\/[^\n]*)/g).map((part, index) => index % 2 ? part : part
   .replace(/for\s*\(\s*(?:String|JsonElement)\s+(\w+)\s*:/g, 'for (const $1 of')
   .replace(/\b(?:JsonObject|JsonArray|String|double|boolean|int)\s+(\w+)\s*=/g, 'let $1 =')
+  .replace(/\.contains\(/g, '.includes(')
 ).join('');
 
-const bridge = `// Generated from src/djera/analyzer/program/LadderRenderer.java. Do not edit.
+const bridge = String.raw`// Generated from src/djera/analyzer/program/LadderRenderer.java. Do not edit.
 const object = value => value && typeof value === 'object' && !Array.isArray(value) ? value : {};
 const copy = value => ({ ...value });
 const array = () => [];
@@ -38,6 +39,14 @@ const escape = value => value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').r
 const stringLength = value => value.length;
 const slice = (value, from, to) => value.substring(from, Math.min(to, value.length));
 const lastDot = value => value.lastIndexOf('.', 30);
+const pinName = value => normalized(value).replace(/[<>/]/g, '');
+const parts = (value, delimiter) => value.split(delimiter);
+const join = (values, delimiter) => values.join(delimiter);
+const measure = (value, size) => Math.ceil(value.length * size * 0.6);
+const comparison = value => /^CMP\s+(.+)$/i.exec(value)?.[1] || '';
+const visible = value => value.replace(/ \[[^\]]+\](?= · |$)/g, '');
+const head = value => value.split(' · ')[0];
+const byX = (ids, positions) => ids.filter(id => has(positions, id)).sort((a, b) => positions[a].x - positions[b].x);
 `;
 const output = new URL('../src/iba/ladder.generated.js', import.meta.url);
 await writeFile(output, bridge + methods);

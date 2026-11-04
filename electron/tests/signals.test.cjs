@@ -64,7 +64,7 @@ function fixture() {
       b: { name: 'Input.b', address: '%I0.1', memAddress: 'b' },
       out: { name: '<script>alert("x")</script>', address: 'DB17.DBX5.0', memAddress: 'out' }
     } },
-    network: { refId: 'n1', position: 1, title: 'A < B & C', elements, rungs: [{ elementIds: ['20', '3', 'merge', '10'] }] },
+    network: { refId: 'n1', position: 1, title: 'A < B & C', elements, executionOrder: ['$power', '20', '3', 'merge', '10'], rungs: [{ elementIds: ['20', '3', 'merge', '10'] }] },
     writerIds: ['10'], readings: {
       a: { actualValue: 'true', lastUpdateTime: 10000 }, b: { actualValue: 'false', lastUpdateTime: 10000 },
       out: { actualValue: 'false', lastUpdateTime: 10000 }
@@ -76,6 +76,7 @@ function compare(input) {
   const snapshot = renderer.captureSnapshot(input.program, input.network, input.writerIds, input.readings, input.connected, input.capturedAt);
   assert.deepEqual(actual.snapshot, snapshot);
   assert.deepEqual(actual.layout, renderer.layoutNetwork(input.network));
+  assert.deepEqual(actual.scene, renderer.scene(input.program, input.network));
   const svg = renderer.renderSvg(input.program, input.network, snapshot);
   const difference = [...actual.svg].findIndex((character, index) => character !== svg[index]);
   assert.ok(actual.svg === svg, `SVG differs at ${difference}: Java ${actual.svg.slice(difference, difference + 100)} / JS ${svg.slice(difference, difference + 100)}`);
@@ -154,11 +155,11 @@ test('execution order resolves successive local coils before lower-row contacts'
   assert.equal(result.snapshot.nodes.later.expectedValue, 'OFF');
   assert.equal(result.snapshot.nodes['40'].operand.state, 'ON');
 });
-test('stale, disconnected, missing, and numeric readings remain explicit', () => {
+test('latest known readings are accepted regardless of age or connection, and missing readings remain explicit', () => {
   const input = fixture(); input.readings.a.lastUpdateTime = 1;
-  assert.equal(compare(input).snapshot.samples.a.reason, 'Reading outside the 2-second snapshot window');
+  assert.equal(compare(input).snapshot.samples.a.state, 'ON');
   input.connected = false;
-  assert.equal(compare(input).snapshot.samples.a.reason, 'Disconnected');
+  assert.equal(compare(input).snapshot.samples.a.state, 'ON');
   input.connected = true; delete input.readings.a;
   assert.equal(compare(input).snapshot.samples.a.reason, 'Not observed');
   input.readings.a = { actualValue: '42', lastUpdateTime: 10000 };
@@ -169,17 +170,20 @@ test('stale, disconnected, missing, and numeric readings remain explicit', () =>
 test('cycles and unsupported instructions produce diagnostics without losing operand dependencies', () => {
   const input = fixture();
   input.network.elements.merge.kind = 'FUNCTION'; input.network.elements.merge.operandRefs = { IN: 'a' };
+  input.network.elements.merge.powerInputs = []; input.network.elements.merge.powerOutputs = [];
   const result = compare(input);
   assert.equal(result.snapshot.nodes.merge.output, 'UNKNOWN');
   assert.ok(result.snapshot.issues.some(issue => issue.includes('Unsupported element')));
+  input.network.elements.merge.kind = 'OR';
   const link = { fromElementId: '10', toElementId: '20', fromPin: 'out', toPin: 'in', wireId: 'cycle' };
   input.network.elements['10'].outgoing.push(link); input.network.elements['20'].incoming.push(link);
-  assert.ok(compare(input).snapshot.issues.some(issue => issue.includes('cycle')));
+  assert.ok(compare(input).layout.issues.some(issue => issue.includes('cycle')));
 });
 test('several writers and rungs preserve one frozen capture and highlight every writer', () => {
   const input = fixture();
   input.network.elements.other = { id: 'other', kind: 'COIL', gate: 'Coil', operandRefs: { operand: 'out' }, incoming: [], outgoing: [], negatedPins: [] };
   input.network.rungs.push({ elementIds: ['other'] }); input.writerIds.push('other');
+  input.network.executionOrder.push('other');
   const result = compare(input);
   assert.deepEqual(result.snapshot.writerIds, ['10', 'other']);
   assert.equal(result.snapshot.capturedAt, 10000);
@@ -204,9 +208,83 @@ test('frontend renders the generated SVG and captures readings through its exist
   const graph = load('programGraph.js');
   const snapshot = graph.captureCoilSnapshot(input.program, input.network, '10', address => input.readings[address], true, 10000);
   assert.equal(snapshot.nodes['10'].expectedValue, 'ON');
+  assert.equal(graph.captureCoilSnapshot(input.program, input.network, '10', address => input.readings[address], false, 10000).nodes['10'].expectedValue, 'ON');
   const LadderSvg = load('LadderSvg.js').default;
   const markup = renderToStaticMarkup(React.createElement(LadderSvg, { program: input.program, network: input.network, snapshot }));
   assert.ok(markup.startsWith('<div><svg'));
   assert.ok(markup.includes('data-element-id="10"'));
   assert.ok(!markup.includes('<script>'));
 });
+
+const ibaSource = JSON.parse(fs.readFileSync(path.join(root, 'electron/react-baseline.json'), 'utf8')).source;
+function referenceModule(name) {
+  const code = require('esbuild').buildSync({ entryPoints: [path.join(ibaSource, name)], bundle: true,
+    platform: 'node', format: 'cjs', write: false, loader: { '.js': 'jsx' }, external: ['react'] }).outputFiles[0].text;
+  const module = { exports: {} };
+  new Function('module', 'exports', 'require', code)(module, module.exports, require);
+  return module.exports;
+}
+test('matches current IBA layout, reading age, Constant scope, and address-backed preceding coil writes',
+  { skip: !fs.existsSync(path.join(ibaSource, 'programGraph.js')) }, () => {
+    const reference = referenceModule('programGraph.js');
+    const input = fixture();
+    assert.deepEqual(renderer.layoutNetwork(input.network), reference.layoutNetwork(input.network));
+    input.readings.a.lastUpdateTime = 1;
+    let result = compare(input);
+    let expected = reference.captureCoilSnapshot(input.program, input.network, '10', address => input.readings[address], true);
+    assert.equal(result.snapshot.nodes['10'].expectedValue, expected.nodes['10'].expectedValue);
+    input.program.symbols.a = { name: 'TRUE', scope: 'Constant' };
+    result = compare(input);
+    assert.equal(result.snapshot.samples.a.source, 'Constant');
+    assert.equal(result.snapshot.samples.a.state, 'ON');
+    input.program.symbols.alias = { name: 'Alias', memAddress: 'b', address: '%I0.1' };
+    const elements = input.network.elements;
+    elements['3'].kind = 'COIL'; elements['3'].operandRefs = { operand: 'b' };
+    elements.merge.kind = 'CONTACT'; elements.merge.operandRefs = { operand: 'alias' };
+    for (const node of Object.values(elements)) { node.incoming = []; node.outgoing = []; }
+    for (const [from, to] of [['$power', '20'], ['20', '3'], ['$power', 'merge'], ['merge', '10']]) {
+      const edge = { fromElementId: from, fromPin: 'out', toElementId: to, toPin: 'in', wireId: `${from}-${to}` };
+      elements[from].outgoing.push(edge); elements[to].incoming.push(edge);
+    }
+    input.network.rungs = [{ elementIds: ['20', '3'] }, { elementIds: ['merge', '10'] }];
+    result = compare(input);
+    expected = reference.captureCoilSnapshot(input.program, input.network, '10', address => input.readings[address], true);
+    assert.equal(result.snapshot.nodes.merge.operand.state, expected.nodes.merge.operand.state);
+    assert.equal(result.snapshot.nodes['10'].expectedValue, expected.nodes['10'].expectedValue);
+    assert.equal(result.snapshot.nodes['3'].expectedValue, 'ON');
+    assert.equal(result.snapshot.nodes['3'].operand.state, 'OFF');
+    assert.match(result.svg, /#32e600/);
+    assert.match(result.svg, /#2455ff/);
+    assert.match(result.svg, /stroke-dasharray="3 4"/);
+  });
+test('instruction geometry and layout match current IBA sizes and draw typed pins, operand cards, and comparisons',
+  { skip: !fs.existsSync(path.join(ibaSource, 'InstructionBlock.js')) }, () => {
+    const reference = referenceModule('programGraph.js');
+    const { networkPinDetails } = referenceModule('networkPinDetails.js');
+    const { instructionGeometry } = referenceModule('InstructionBlock.js');
+    const input = fixture();
+    const block = input.network.elements.merge;
+    block.kind = 'FUNCTION'; block.gate = 'ADD'; block.instruction = 'ADD';
+    block.powerInputs = ['EN']; block.powerOutputs = ['ENO'];
+    block.pinDirections = { EN: 'INPUT', IN1: 'INPUT', IN2: 'INPUT', ENO: 'OUTPUT', OUT: 'OUTPUT' };
+    block.operandRefs = { IN1: 'a', IN2: 'b', OUT: 'out' }; block.templateValues = { Type: 'REAL' };
+    for (const edge of block.incoming) edge.toPin = 'EN';
+    for (const edge of block.outgoing) edge.fromPin = 'ENO';
+    let groups = networkPinDetails(input.program, input.network);
+    let expected = instructionGeometry(block, groups.merge);
+    let actual = renderer.instructionGeometry(input.program, input.network, 'merge');
+    for (const field of ['halfWidth', 'top', 'bottom', 'leftExtent', 'rightExtent', 'width']) assert.equal(actual[field], expected[field], field);
+    const sizes = { merge: { width: expected.width, leftExtent: expected.leftExtent, rightExtent: expected.rightExtent, height: expected.bottom } };
+    assert.deepEqual(renderer.layoutSized(input.network, sizes), reference.layoutNetwork(input.network, sizes));
+    let result = compare(input);
+    assert.match(result.svg, /#e1e1e9/); assert.match(result.svg, /#f8fafc/);
+    assert.match(result.svg, />IN1<\/text>/); assert.match(result.svg, />REAL<\/text>/);
+    block.instruction = 'CMP >'; block.operandRefs = { operand1: 'a', operand2: 'b' };
+    block.pinDirections = { operand1: 'INPUT', operand2: 'INPUT', EN: 'INPUT', ENO: 'OUTPUT' };
+    groups = networkPinDetails(input.program, input.network);
+    expected = instructionGeometry(block, groups.merge);
+    actual = renderer.instructionGeometry(input.program, input.network, 'merge');
+    for (const field of ['comparison', 'halfWidth', 'top', 'bottom', 'topExtent', 'leftExtent', 'rightExtent', 'width']) assert.equal(actual[field], expected[field], field);
+    result = compare(input);
+    assert.match(result.svg, /&gt;<\/text>/);
+  });

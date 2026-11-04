@@ -26,6 +26,7 @@ public final class SignalApiTest {
             DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(new ByteArrayInputStream(svg.getBytes(StandardCharsets.UTF_8)));
             JsonObject result = new JsonObject(); result.add("layout", LadderRenderer.layoutNetwork(network));
             result.add("snapshot", snapshot); result.addProperty("svg", svg);
+            result.add("scene", LadderRenderer.scene(program, network));
             System.out.print(GSON.toJson(result));
             return;
         }

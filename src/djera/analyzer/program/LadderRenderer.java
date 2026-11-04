@@ -44,12 +44,21 @@ public final class LadderRenderer {
     private static int stringLength(String value) { return value.length(); }
     private static String slice(String value, int from, int to) { return value.substring(from, Math.min(to, value.length())); }
     private static int lastDot(String value) { return value.lastIndexOf('.', 30); }
+    private static String pinName(String value) { return normalized(value).replace("<", "").replace(">", "").replace("/", ""); }
+    private static String[] parts(String value, String delimiter) { return value.split(java.util.regex.Pattern.quote(delimiter), -1); }
+    private static String join(JsonArray values, String delimiter) { java.util.List<String> result = new java.util.ArrayList<>(); for (JsonElement value : values) result.add(value.getAsString()); return String.join(delimiter, result); }
+    private static double measure(String value, double size) { return Math.ceil(value.length() * size * 0.6); }
+    private static String comparison(String value) { return value.matches("(?i)^CMP\\s+.+") ? value.replaceFirst("(?i)^CMP\\s+", "") : ""; }
+    private static String visible(String value) { return value.replaceAll(" \\[[^\\]]+\\](?= · |$)", ""); }
+    private static String head(String value) { return parts(value, " · ")[0]; }
+    private static String[] byX(JsonArray ids, JsonObject positions) { java.util.List<String> result = new java.util.ArrayList<>(); for (JsonElement id : ids) if (positions.has(id.getAsString())) result.add(id.getAsString()); result.sort(java.util.Comparator.comparingDouble(id -> number(child(positions, id), "x"))); return result.toArray(new String[0]); }
 
     // @js-begin
     public static String localKey(JsonObject program, String refId) {
         JsonObject symbol = child(child(program, "symbols"), refId);
         String name = text(symbol, "name");
-        return eq(text(symbol, "memAddress"), "") && name.startsWith("#") ? name : "";
+        String address = text(symbol, "memAddress");
+        return !eq(address, "") ? "address:" + address : name.startsWith("#") ? "local:" + name : "symbol:" + refId;
     }
 
     public static boolean writesOperand(JsonObject element, String pin) {
@@ -76,7 +85,7 @@ public final class LadderRenderer {
         JsonObject element = child(child(network, "elements"), id);
         for (JsonElement entry : list(element, "incoming")) requireElement(text(object(entry), "fromElementId"), program, network, required);
         for (String pin : keys(child(element, "operandRefs"))) {
-            if (writesOperand(element, pin) && !eq(text(child(element, "pinDirections"), pin), "IN_OUT")) continue;
+            if (!eq(text(element, "kind"), "CONTACT") || !eq(pin, "operand")) continue;
             String key = localKey(program, text(child(element, "operandRefs"), pin));
             if (eq(key, "")) continue;
             String writer = precedingWriter(program, network, id, key);
@@ -138,10 +147,14 @@ public final class LadderRenderer {
     }
 
     public static JsonObject layoutNetwork(JsonObject network) {
+        return layoutSized(network, object());
+    }
+
+    public static JsonObject layoutSized(JsonObject network, JsonObject sizes) {
         JsonObject elements = child(network, "elements");
         JsonObject positions = object();
         JsonArray issues = array();
-        double baseRow = 0;
+        double baseY = 100;
         for (JsonElement entry : list(network, "rungs")) {
             JsonArray ids = list(object(entry), "elementIds");
             JsonObject members = object();
@@ -151,8 +164,22 @@ public final class LadderRenderer {
             JsonObject state = object();
             JsonArray terminals = array();
             for (JsonElement item : ids) put(members, string(item), true);
-            double lastColumn = 3;
+            double lastColumn = 0;
             for (JsonElement item : ids) lastColumn = Math.max(lastColumn, rank(string(item), elements, members, ranks, visiting, issues));
+            JsonObject columns = object(); JsonObject columnX = object();
+            for (JsonElement item : ids) {
+                String id = string(item); String column = numeric(number(ranks, id));
+                if (!has(columns, column)) put(columns, column, object());
+                JsonObject size = child(sizes, id); JsonObject extents = child(columns, column);
+                put(extents, "left", Math.max(number(extents, "left"), has(size, "leftExtent") ? number(size, "leftExtent") : has(size, "width") ? number(size, "width") / 2 : 70));
+                put(extents, "right", Math.max(number(extents, "right"), has(size, "rightExtent") ? number(size, "rightExtent") : has(size, "width") ? number(size, "width") / 2 : 70));
+            }
+            double nextLeft = 64;
+            for (int column = 1; column <= lastColumn; column++) {
+                JsonObject extent = child(columns, numeric(column));
+                double x = nextLeft + number(extent, "left"); put(columnX, numeric(column), x);
+                nextLeft = x + number(extent, "right") + 20;
+            }
             for (JsonElement item : ids) {
                 String id = string(item);
                 boolean terminal = true;
@@ -166,27 +193,32 @@ public final class LadderRenderer {
                 place(string(item), first ? 0 : number(state, "maxRow") + 1, elements, members, rows, state);
                 first = false;
             }
+            JsonObject heights = object(); JsonObject offsets = object(); put(offsets, "0", 0);
+            for (JsonElement item : ids) {
+                String id = string(item);
+                if (!has(rows, id)) place(id, number(state, "maxRow") + 1, elements, members, rows, state);
+                String row = numeric(number(rows, id));
+                put(heights, row, Math.max(has(heights, row) ? number(heights, row) : 105, (has(child(sizes, id), "height") ? number(child(sizes, id), "height") : 25) + 90));
+            }
+            for (int row = 0; row <= number(state, "maxRow"); row++) put(offsets, numeric(row + 1), number(offsets, numeric(row)) + (has(heights, numeric(row)) ? number(heights, numeric(row)) : 105));
             for (JsonElement item : ids) {
                 String id = string(item);
                 if (!has(rows, id)) place(id, number(state, "maxRow") + 1, elements, members, rows, state);
                 JsonObject point = object();
                 boolean terminal = contains(terminals, id);
-                put(point, "x", 140 + ((terminal ? lastColumn : number(ranks, id)) - 1) * 210);
-                put(point, "y", 100 + (baseRow + number(rows, id)) * 105);
+                put(point, "x", number(columnX, numeric(number(ranks, id))));
+                put(point, "y", baseY + number(offsets, numeric(number(rows, id))));
                 put(point, "terminal", terminal);
                 put(positions, id, point);
             }
-            baseRow += number(state, "maxRow") + 1.45;
+            baseY += number(offsets, numeric(number(state, "maxRow") + 1)) + 45;
         }
         double width = 820;
         double height = 185;
         for (String id : keys(positions)) {
-            width = Math.max(width, number(child(positions, id), "x") + 95);
-            height = Math.max(height, number(child(positions, id), "y") + 65);
-        }
-        for (String id : keys(positions)) {
-            JsonObject point = child(positions, id);
-            if (flag(point, "terminal")) put(point, "x", width - 90);
+            JsonObject size = child(sizes, id);
+            width = Math.max(width, number(child(positions, id), "x") + (has(size, "rightExtent") ? number(size, "rightExtent") : has(size, "width") ? number(size, "width") / 2 : 70) + 30);
+            height = Math.max(height, number(child(positions, id), "y") + (has(size, "height") ? number(size, "height") : 35) + 30);
         }
         JsonObject result = object();
         put(result, "positions", positions); put(result, "width", width); put(result, "height", height); put(result, "issues", issues);
@@ -198,20 +230,23 @@ public final class LadderRenderer {
         JsonObject symbol = child(child(program, "symbols"), refId);
         String address = text(symbol, "memAddress");
         JsonObject reading = child(readings, address);
-        double age = capturedAt - number(reading, "lastUpdateTime");
-        boolean fresh = connected && has(readings, address) && has(reading, "lastUpdateTime") && !flag(reading, "stale") && age >= -1000 && age <= 2000;
-        String raw = fresh ? normalized(text(reading, "actualValue")) : "";
+        boolean constant = eq(text(symbol, "scope"), "Constant");
+        boolean fresh = has(readings, address) && has(reading, "actualValue");
+        String raw = constant ? normalized(text(symbol, "name")) : fresh ? normalized(text(reading, "actualValue")) : "";
         String state = eq(raw, "true") || eq(raw, "1") ? "ON" : eq(raw, "false") || eq(raw, "0") ? "OFF" : "UNKNOWN";
-        String reason = !connected ? "Disconnected" : eq(address, "") ? "No matching readable address" : !has(readings, address) ? "Not observed" : !fresh ? "Reading outside the 2-second snapshot window" : eq(state, "UNKNOWN") ? "Not a Boolean reading" : "";
+        String reason = !eq(state, "UNKNOWN") ? "" : !connected ? "Disconnected" : eq(address, "") ? "No matching readable address" : !has(readings, address) ? "Not observed" : !fresh ? "No known value" : "Not a Boolean reading";
         JsonObject result = object();
         put(result, "refId", refId); put(result, "name", eq(text(symbol, "name"), "") ? refId : text(symbol, "name"));
         put(result, "address", text(symbol, "address")); put(result, "state", state); put(result, "reason", reason);
         put(result, "lastUpdateTime", reading.get("lastUpdateTime")); put(result, "value", reading.get("actualValue"));
+        put(result, "source", constant ? "Constant" : fresh ? "Actual values" : "Unavailable");
+        if (constant) put(result, "value", text(symbol, "name"));
         String literal = normalized(text(symbol, "name"));
         if (eq(address, "") && eq(text(symbol, "address"), "") && (eq(literal, "1") || eq(literal, "0"))) {
             boolean value = eq(literal, "1");
             put(result, "state", value ? "ON" : "OFF"); put(result, "reason", "");
             put(result, "value", value);
+            put(result, "source", "Constant");
         }
         put(samples, refId, result);
         return result;
@@ -223,34 +258,38 @@ public final class LadderRenderer {
         JsonObject elements = child(network, "elements");
         if (!has(elements, id)) { add(issues, "Missing element " + id); return "UNKNOWN"; }
         JsonObject element = child(elements, id);
+        String kind = text(element, "kind");
         put(visiting, id, true);
         JsonObject pinStates = object();
         for (JsonElement entry : list(element, "incoming")) {
             JsonObject edge = object(entry);
             String pin = text(edge, "toPin");
+            if ((eq(kind, "FUNCTION") || eq(kind, "CALL")) && !powerPin(element, pin, false)) continue;
             if (!has(pinStates, pin)) put(pinStates, pin, array());
             String parent = text(edge, "fromElementId");
+            JsonObject source = child(elements, parent);
+            boolean dataWire = (eq(text(source, "kind"), "FUNCTION") || eq(text(source, "kind"), "CALL")) && !powerPin(source, text(edge, "fromPin"), true);
             if (ordered) {
                 if (!has(nodes, parent)) add(issues, "Upstream element " + parent + " was not evaluated before " + id);
-                add(list(pinStates, pin), has(nodes, parent) ? text(child(nodes, parent), "output") : "UNKNOWN");
-            } else add(list(pinStates, pin), evaluate(parent, program, network, readings, connected, capturedAt, nodes, samples, visiting, issues, memory, false));
+                add(list(pinStates, pin), !dataWire && has(nodes, parent) ? text(child(nodes, parent), "output") : "UNKNOWN");
+            } else add(list(pinStates, pin), dataWire ? "UNKNOWN" : evaluate(parent, program, network, readings, connected, capturedAt, nodes, samples, visiting, issues, memory, false));
         }
         JsonArray inputs = array();
         for (String pin : keys(pinStates)) {
             String state = any(list(pinStates, pin));
             add(inputs, contains(list(element, "negatedPins"), pin) ? invert(state) : state);
         }
-        String kind = text(element, "kind");
         if (eq(kind, "OR") && length(inputs) < number(child(element, "templateValues"), "Card")) add(inputs, "UNKNOWN");
         String input = any(inputs);
         String refId = text(child(element, "operandRefs"), "operand");
         JsonObject operand = object();
         if (!eq(refId, "")) operand = copy(sample(refId, program, readings, connected, capturedAt, samples));
         String key = localKey(program, refId);
-        if (!eq(key, "") && has(memory, key)) {
+        if (eq(kind, "CONTACT") && has(memory, key)) {
             JsonObject stored = child(memory, key);
             put(operand, "state", text(stored, "state")); put(operand, "value", stored.get("value"));
-            put(operand, "reason", "Computed from preceding write"); put(operand, "sourceElementId", text(stored, "sourceElementId"));
+            put(operand, "reason", eq(text(stored, "state"), "UNKNOWN") ? "Earlier coil result is unknown" : ""); put(operand, "sourceElementId", text(stored, "sourceElementId"));
+            put(operand, "source", "Calculated from coil " + text(stored, "sourceElementId"));
             put(operand, "lastUpdateTime", capturedAt);
         }
         for (String pin : keys(child(element, "operandRefs"))) sample(text(child(element, "operandRefs"), pin), program, readings, connected, capturedAt, samples);
@@ -265,6 +304,7 @@ public final class LadderRenderer {
             JsonArray states = array(); add(states, input); add(states, condition); output = all(states);
         } else if (eq(kind, "COIL")) { output = input; expected = negated ? invert(input) : input; }
         else if (eq(kind, "OR")) output = any(inputs);
+        else if ((eq(kind, "FUNCTION") || eq(kind, "CALL")) && powerPin(element, "EN", false) && powerPin(element, "ENO", true)) output = any(inputs);
         else add(issues, "Unsupported element " + id + ": " + text(element, "gate"));
         if (contains(list(element, "negatedPins"), "out")) output = invert(output);
         for (String pin : keys(child(element, "operandRefs"))) {
@@ -276,7 +316,7 @@ public final class LadderRenderer {
             put(stored, "state", state); put(stored, "sourceElementId", id);
             if (!eq(state, "UNKNOWN")) put(stored, "value", eq(state, "ON"));
             put(memory, writtenKey, stored);
-            if (eq(pin, "operand")) {
+                if (eq(pin, "operand") && eq(text(child(child(program, "symbols"), refId), "memAddress"), "")) {
                 put(operand, "state", state); put(operand, "value", stored.get("value"));
                 put(operand, "reason", "Computed local write"); put(operand, "lastUpdateTime", capturedAt);
                 put(operand, "sourceElementId", "");
@@ -341,22 +381,246 @@ public final class LadderRenderer {
     }
 
     public static String color(String id, JsonObject snapshot) {
-        if (!has(snapshot, "nodes")) return "#15212b";
+        if (eq(id, "$power")) return "#32e600";
+        if (!has(snapshot, "nodes")) return "#c23636";
         JsonObject nodes = child(snapshot, "nodes");
-        if (!has(nodes, id)) return "#cbd2da";
+        if (!has(nodes, id)) return "#c23636";
         String state = text(child(nodes, id), "output");
-        return eq(state, "ON") ? "#128446" : eq(state, "OFF") ? "#c23636" : "#8993a3";
+        return stateColor(state);
     }
 
-    public static double halfWidth(JsonObject element) { return eq(text(element, "kind"), "OR") ? 0 : 18; }
+    public static String stateColor(String state) { return eq(state, "ON") ? "#32e600" : eq(state, "OFF") ? "#2455ff" : "#c23636"; }
+
+    public static String wireStyle(String stroke) { return " stroke=\"" + stroke + "\" stroke-linecap=\"round\"" + (eq(stroke, "#2455ff") ? " stroke-dasharray=\"3 4\"" : ""); }
+
+    public static JsonArray wrapSignal(String value) {
+        JsonArray lines = array(); String line = ""; int offset = 0;
+        for (String part : parts(value, ".")) {
+            String segment = part;
+            if (offset + stringLength(part) < stringLength(value)) segment += ".";
+            offset += stringLength(part) + 1;
+            if (!eq(line, "") && stringLength(line) + stringLength(segment) > 25) { add(lines, line); line = ""; }
+            line += segment;
+        }
+        if (!eq(line, "")) add(lines, line);
+        return lines;
+    }
+
+    public static String canonicalPin(JsonObject element, String name) {
+        for (String alias : keys(child(element, "pinAliases"))) if (eq(pinName(alias), pinName(name))) return text(child(element, "pinAliases"), alias);
+        String inout = ""; int count = 0;
+        for (String pin : keys(child(element, "pinDirections"))) if (eq(text(child(element, "pinDirections"), pin), "IN_OUT")) { inout = pin; count++; }
+        return eq(pinName(name), "operand") && count == 1 ? inout : name;
+    }
+
+    public static boolean powerPin(JsonObject element, String pin, boolean output) {
+        String field = output ? "powerOutputs" : "powerInputs";
+        if (!has(element, field)) return eq(pinName(pin), output ? "eno" : "en");
+        for (JsonElement entry : list(element, field)) if (eq(pinName(string(entry)), pinName(pin))) return true;
+        return false;
+    }
+
+    public static void addPin(JsonObject pins, JsonObject element, String name, String direction, String connection) {
+        name = canonicalPin(element, name); String key = pinName(name);
+        if (!has(pins, key)) {
+            JsonObject pin = object(); put(pin, "name", name); put(pin, "direction", direction);
+            put(pin, "power", powerPin(element, name, false) || powerPin(element, name, true)); put(pin, "connections", array()); put(pins, key, pin);
+        }
+        JsonObject pin = child(pins, key);
+        if (eq(text(pin, "direction"), "") && !eq(direction, "")) put(pin, "direction", direction);
+        if (!eq(connection, "") && !contains(list(pin, "connections"), connection)) add(list(pin, "connections"), connection);
+    }
+
+    public static String symbolText(JsonObject program, String ref) {
+        JsonObject symbol = child(child(program, "symbols"), ref);
+        String label = eq(text(symbol, "name"), "") ? ref : text(symbol, "name");
+        if (!eq(text(symbol, "memAddress"), "")) label += " [" + text(symbol, "memAddress") + "]";
+        if (!eq(text(symbol, "type"), "")) label += " · " + text(symbol, "type");
+        if (!eq(text(symbol, "address"), "")) label += " · " + text(symbol, "address");
+        return label;
+    }
+
+    public static JsonObject instructionGeometry(JsonObject program, JsonObject network, String id) {
+        JsonObject element = child(child(network, "elements"), id); JsonObject pins = object();
+        for (String name : keys(child(element, "pinDirections"))) addPin(pins, element, name, text(child(element, "pinDirections"), name), "");
+        for (String name : keys(child(element, "operandRefs"))) addPin(pins, element, name, text(child(element, "pinDirections"), canonicalPin(element, name)), symbolText(program, text(child(element, "operandRefs"), name)));
+        for (JsonElement entry : list(element, "incoming")) {
+            JsonObject edge = object(entry); String from = text(edge, "fromElementId"); JsonObject source = child(child(network, "elements"), from);
+            addPin(pins, element, text(edge, "toPin"), "INPUT", eq(from, "$power") ? "Power rail" : (eq(text(source, "instruction"), "") ? text(source, "gate") : text(source, "instruction")) + " #" + from + "." + text(edge, "fromPin"));
+        }
+        for (JsonElement entry : list(element, "outgoing")) {
+            JsonObject edge = object(entry); String to = text(edge, "toElementId"); JsonObject target = child(child(network, "elements"), to);
+            addPin(pins, element, text(edge, "fromPin"), "OUTPUT", (eq(text(target, "instruction"), "") ? text(target, "gate") : text(target, "instruction")) + " #" + to + "." + text(edge, "toPin"));
+        }
+        for (JsonElement entry : list(network, "wires")) {
+            JsonObject wire = object(entry);
+            for (JsonElement ownEntry : list(wire, "pins")) {
+                JsonObject own = object(ownEntry);
+                if (!eq(text(own, "kind"), "ELEMENT") || !eq(text(own, "nodeId"), id)) continue;
+                String name = text(own, "name"); addPin(pins, element, name, "", flag(wire, "powerRail") ? "Power rail" : "");
+                for (JsonElement otherEntry : list(wire, "pins")) {
+                    JsonObject other = object(otherEntry);
+                    if (eq(text(other, "kind"), "OPERAND")) addPin(pins, element, name, "", symbolText(program, text(child(child(network, "operands"), text(other, "nodeId")), "symbolRefId")));
+                    else if (eq(text(other, "kind"), "OPEN")) addPin(pins, element, name, "", "Open connection");
+                    else if (!eq(text(other, "nodeId"), id)) {
+                        JsonObject peer = child(child(network, "elements"), text(other, "nodeId"));
+                        addPin(pins, element, name, "", (eq(text(peer, "instruction"), "") ? text(peer, "gate") : text(peer, "instruction")) + " #" + text(other, "nodeId") + "." + text(other, "name"));
+                    }
+                }
+            }
+        }
+        JsonArray left = array(); JsonArray right = array(); JsonArray types = array();
+        JsonArray groups = array(); add(groups, "INPUT"); add(groups, "OUTPUT"); add(groups, "RETURN"); add(groups, "IN_OUT"); add(groups, "");
+        for (JsonElement group : groups) for (String key : keys(pins)) {
+            JsonObject pin = child(pins, key); if (!eq(text(pin, "direction"), string(group))) continue;
+            JsonArray labels = array();
+            for (JsonElement connection : list(pin, "connections")) add(labels, head(visible(string(connection))));
+            String label = length(labels) == 0 ? "Not connected" : join(labels, "; "); JsonArray lines = wrapSignal(label);
+            double cardWidth = 18; for (JsonElement line : lines) cardWidth = Math.max(cardWidth, measure(string(line), 10) + 10);
+            put(pin, "labelLines", lines); put(pin, "cardWidth", cardWidth); put(pin, "cardHeight", Math.max(20, length(lines) * 12 + 8));
+            put(pin, "rowHeight", flag(pin, "power") ? 28 : number(pin, "cardHeight") + 8);
+            if (eq(string(group), "OUTPUT") || eq(string(group), "RETURN")) add(right, pin); else add(left, pin);
+        }
+        for (String key : keys(child(element, "templateValues"))) {
+            if (normalized(key).contains("type") && !contains(types, text(child(element, "templateValues"), key))) add(types, text(child(element, "templateValues"), key));
+        }
+        String title = eq(text(element, "instruction"), "") ? text(element, "gate") : text(element, "instruction");
+        double leftLabel = 0; double rightLabel = 0;
+        for (JsonElement pin : left) leftLabel = Math.max(leftLabel, measure(text(object(pin), "name"), 10));
+        for (JsonElement pin : right) rightLabel = Math.max(rightLabel, measure(text(object(pin), "name"), 10));
+        double half = Math.ceil(Math.max(Math.max(144, leftLabel + rightLabel + 30), Math.max(measure(title, 11) + 24, measure(join(types, " / "), 10) + 24)) / 2);
+        double leftY = 0; double rightY = 0; double leftExtent = half; double rightExtent = half;
+        for (JsonElement entry : left) { JsonObject pin = object(entry); put(pin, "y", leftY); leftY += number(pin, "rowHeight"); if (!flag(pin, "power")) leftExtent = Math.max(leftExtent, half + number(pin, "cardWidth") + 20); }
+        for (JsonElement entry : right) { JsonObject pin = object(entry); put(pin, "y", rightY); rightY += number(pin, "rowHeight"); if (!flag(pin, "power")) rightExtent = Math.max(rightExtent, half + number(pin, "cardWidth") + 20); }
+        JsonObject result = object();
+        put(result, "left", left); put(result, "right", right); put(result, "types", types); put(result, "halfWidth", half);
+        put(result, "top", length(types) > 0 ? -42 : -28); put(result, "bottom", Math.max(Math.max(leftY, rightY), 28) - 14);
+        String cmp = comparison(title);
+        if (!eq(cmp, "")) {
+            double extent = 0; half = Math.max(18, Math.max(Math.ceil(measure(join(types, " / "), 10) / 2) + 5, Math.ceil(measure(cmp, 11) / 2) + 5));
+            for (int index = 1; index <= 2; index++) {
+                JsonArray lines = array(); JsonObject pin = child(pins, "operand" + numeric(index));
+                if (!has(pin, "name")) pin = child(pins, "in" + numeric(index));
+                for (JsonElement connection : list(pin, "connections")) {
+                    String address = ""; int field = 0;
+                    for (String part : parts(visible(string(connection)), " · ")) { if (field >= 2) address += (eq(address, "") ? "" : " · ") + part; field++; }
+                    if (!eq(address, "")) add(lines, address);
+                    for (JsonElement line : wrapSignal(head(visible(string(connection))))) add(lines, line);
+                }
+                if (length(lines) == 0) add(lines, "Not connected");
+                for (JsonElement line : lines) extent = Math.max(extent, measure(string(line), 10) / 2 + 6);
+                put(result, "operand" + numeric(index) + "Lines", lines);
+            }
+            extent = Math.max(extent, half + 18); leftExtent = extent; rightExtent = extent;
+            put(result, "comparison", cmp); put(result, "halfWidth", half); put(result, "top", -16);
+            put(result, "bottom", 25 + length(list(result, "operand2Lines")) * 12); put(result, "topExtent", 25 + length(list(result, "operand1Lines")) * 12);
+        }
+        put(result, "leftExtent", leftExtent); put(result, "rightExtent", rightExtent); put(result, "width", leftExtent + rightExtent);
+        put(result, "height", number(result, "bottom"));
+        return result;
+    }
+
+    public static JsonObject pinPoint(JsonObject block, String name, boolean output) {
+        JsonObject result = object(); double x = (output ? 1 : -1) * number(block, "halfWidth"); double y = 0;
+        if (eq(pinName(name), "operand")) {
+            int count = 0; String inout = "";
+            for (JsonElement entry : list(block, "left")) if (eq(text(object(entry), "direction"), "IN_OUT")) { count++; inout = text(object(entry), "name"); }
+            if (count == 1) name = inout;
+        }
+        if (has(block, "comparison")) {
+            if (eq(pinName(name), "operand1") || eq(pinName(name), "operand2")) { x = 0; y = eq(pinName(name), "operand1") ? -16 : 16; }
+        } else {
+            for (JsonElement entry : list(block, "left")) if (eq(pinName(text(object(entry), "name")), pinName(name))) { x = -number(block, "halfWidth"); y = number(object(entry), "y"); }
+            for (JsonElement entry : list(block, "right")) if (eq(pinName(text(object(entry), "name")), pinName(name))) { x = number(block, "halfWidth"); y = number(object(entry), "y"); }
+        }
+        put(result, "x", x); put(result, "y", y); return result;
+    }
+
+    public static JsonObject scene(JsonObject program, JsonObject network) {
+        JsonObject blocks = object(); JsonObject elements = child(network, "elements");
+        for (String id : keys(elements)) if (eq(text(child(elements, id), "kind"), "FUNCTION") || eq(text(child(elements, id), "kind"), "CALL")) put(blocks, id, instructionGeometry(program, network, id));
+        JsonObject layout = layoutSized(network, blocks); JsonObject positions = child(layout, "positions"); double nextTop = 65;
+        for (JsonElement entry : list(network, "rungs")) {
+            JsonArray ids = list(object(entry), "elementIds"); double top = nextTop;
+            boolean first = true;
+            for (String id : byX(ids, positions)) { double extent = has(child(blocks, id), "topExtent") ? number(child(blocks, id), "topExtent") : 65; double value = number(child(positions, id), "y") - extent; top = first ? value : Math.min(top, value); first = false; }
+            double shift = Math.max(0, nextTop - top);
+            for (String id : byX(ids, positions)) put(child(positions, id), "y", number(child(positions, id), "y") + shift);
+            for (String id : byX(ids, positions)) {
+                JsonObject block = child(blocks, id); JsonObject position = child(positions, id);
+                if (has(blocks, id) && !has(block, "comparison")) {
+                    double nextY = 0;
+                    for (JsonElement pinEntry : list(block, "left")) {
+                        JsonObject pin = object(pinEntry); double sourceY = number(pin, "y"); boolean found = false;
+                        for (JsonElement edgeEntry : list(child(elements, id), "incoming")) {
+                            JsonObject edge = object(edgeEntry); String source = text(edge, "fromElementId");
+                            if (!eq(pinName(text(edge, "toPin")), pinName(text(pin, "name"))) || !has(positions, source)) continue;
+                            double value = number(child(positions, source), "y") + (has(blocks, source) ? number(pinPoint(child(blocks, source), text(edge, "fromPin"), true), "y") : 0) - number(position, "y");
+                            sourceY = found ? Math.max(sourceY, value) : value; found = true;
+                        }
+                        double y = Math.max(nextY, sourceY); put(pin, "y", y); nextY = y + number(pin, "rowHeight");
+                    }
+                    put(block, "bottom", Math.max(number(block, "bottom"), nextY - 14));
+                }
+                nextTop = Math.max(nextTop, number(position, "y") + (has(blocks, id) ? number(block, "bottom") : 35) + 70);
+                put(layout, "height", Math.max(number(layout, "height"), number(position, "y") + (has(blocks, id) ? number(block, "bottom") : 35) + 30));
+            }
+        }
+        JsonObject result = object(); put(result, "layout", layout); put(result, "blocks", blocks); return result;
+    }
+
+    public static String svgText(double x, double y, String anchor, String fill, double size, String value) {
+        return "<text x=\"" + numeric(x) + "\" y=\"" + numeric(y) + "\" text-anchor=\"" + anchor + "\" fill=\"" + fill + "\" font-size=\"" + numeric(size) + "\">" + escape(value) + "</text>";
+    }
+
+    public static String drawInstruction(JsonObject element, JsonObject block, String stroke, String inputStroke) {
+        double half = number(block, "halfWidth"); double top = number(block, "top"); double bottom = number(block, "bottom");
+        String svg = "<g font-family=\"Arial\">";
+        if (has(block, "comparison")) {
+            svg += "<rect x=\"" + numeric(-half) + "\" y=\"-16\" width=\"" + numeric(half * 2) + "\" height=\"32\" fill=\"white\"/>";
+            svg += "<path d=\"M " + numeric(-half) + " -16 V 16 M " + numeric(half) + " -16 V 16\" stroke=\"#15212b\"/>";
+            svg += "<line x1=\"" + numeric(-half - 18) + "\" x2=\"" + numeric(-half) + "\"" + wireStyle(inputStroke) + "/><line x1=\"" + numeric(half) + "\" x2=\"" + numeric(half + 18) + "\"" + wireStyle(stroke) + "/>";
+            svg += svgText(0, -3, "middle", "#15212b", 11, text(block, "comparison")) + svgText(0, 11, "middle", "#15212b", 10, join(list(block, "types"), " / "));
+            for (int side = 1; side <= 2; side++) {
+                JsonArray lines = list(block, "operand" + numeric(side) + "Lines"); int index = 0;
+                for (JsonElement line : lines) { String value = string(line); svg += svgText(0, side == 1 ? -23 - (length(lines) - index - 1) * 12 : 28 + index * 12, "middle", value.startsWith("%") ? "#1599aa" : "#155b8c", 10, value); index++; }
+            }
+        } else {
+            JsonArray instances = array(); if (has(element, "instanceDbNumber")) add(instances, "%DB" + numeric(number(element, "instanceDbNumber")));
+            String instance = text(element, "instanceName");
+            for (int offset = 0; offset < stringLength(instance); offset += 26) add(instances, slice(instance, offset, offset + 26));
+            int index = 0; for (JsonElement line : instances) { svg += svgText(0, top - 8 - (length(instances) - index - 1) * 12, "middle", index == 0 && has(element, "instanceDbNumber") ? "#1599aa" : "#155b8c", 10, string(line)); index++; }
+            svg += "<rect x=\"" + numeric(-half) + "\" y=\"" + numeric(top) + "\" width=\"" + numeric(half * 2) + "\" height=\"" + numeric(bottom - top) + "\" fill=\"#e1e1e9\" stroke=\"#b9bcc8\"/>";
+            svg += "<rect x=\"" + numeric(-half) + "\" y=\"" + numeric(top) + "\" width=\"" + numeric(half * 2) + "\" height=\"" + numeric(-14 - top) + "\" fill=\"#c8cad7\"/>";
+            svg += svgText(0, top + 12, "middle", "#15212b", 11, eq(text(element, "instruction"), "") ? text(element, "gate") : text(element, "instruction"));
+            if (length(list(block, "types")) > 0) svg += svgText(0, top + 26, "middle", "#205c70", 10, join(list(block, "types"), " / "));
+            for (int side = -1; side <= 1; side += 2) for (JsonElement entry : list(block, side < 0 ? "left" : "right")) {
+                JsonObject pin = object(entry); double x = side * half; double y = number(pin, "y");
+                String pinStroke = flag(pin, "power") ? side < 0 ? inputStroke : stroke : "#e49a16";
+                svg += "<g transform=\"translate(0," + numeric(y) + ")\"><title>" + escape(text(pin, "name") + ": " + join(list(pin, "connections"), "; ")) + "</title>";
+                svg += "<line x1=\"" + numeric(x) + "\" x2=\"" + numeric(x + side * 18) + "\" stroke-width=\"1.5\"" + wireStyle(pinStroke) + "/>";
+                String label = eq(text(pin, "direction"), "IN_OUT") ? "↔ " + text(pin, "name") : text(pin, "name");
+                if (eq(normalized(label), "box input") || eq(normalized(label), "box output")) label = "";
+                svg += svgText(x - side * 5, 4, side < 0 ? "start" : "end", flag(pin, "power") ? pinStroke : "#15212b", 10, label);
+                if (!flag(pin, "power")) {
+                    svg += "<rect x=\"" + numeric(side < 0 ? x - 20 - number(pin, "cardWidth") : x + 20) + "\" y=\"-10\" width=\"" + numeric(number(pin, "cardWidth")) + "\" height=\"" + numeric(number(pin, "cardHeight")) + "\" rx=\"2\" fill=\"#f8fafc\" stroke=\"#dce2e9\"/>";
+                    int lineIndex = 0;
+                    for (JsonElement line : list(pin, "labelLines")) { svg += svgText(x + side * 24, 4 + lineIndex * 12, side < 0 ? "end" : "start", "#155b8c", 10, string(line)); lineIndex++; }
+                }
+                svg += "</g>";
+            }
+        }
+        return svg + "</g>";
+    }
+
+    public static double halfWidth(JsonObject element) { return eq(text(element, "kind"), "OR") || eq(text(element, "kind"), "CONTACT") || eq(text(element, "kind"), "COIL") ? 70 : 18; }
 
     public static String renderSvg(JsonObject program, JsonObject network, JsonObject snapshot) {
-        JsonObject layout = layoutNetwork(network);
+        JsonObject drawing = scene(program, network); JsonObject layout = child(drawing, "layout"); JsonObject blocks = child(drawing, "blocks");
         JsonObject positions = child(layout, "positions"); JsonObject elements = child(network, "elements");
         double width = number(layout, "width"); double height = number(layout, "height");
-        String svg = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 " + numeric(width) + " " + numeric(height) + "\" role=\"img\" aria-label=\"Ladder network " + numeric(number(network, "position")) + ": " + escape(text(network, "title")) + "\" style=\"display:block;width:100%;min-width:750px;font-family:Arial,sans-serif\">";
+        String svg = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 " + numeric(width) + " " + numeric(height) + "\" role=\"img\" aria-label=\"Ladder network " + numeric(number(network, "position")) + ": " + escape(text(network, "title")) + "\" style=\"display:block;width:100%;min-width:" + numeric(width) + "px;font-family:Arial,sans-serif\">";
         svg += "<rect width=\"" + numeric(width) + "\" height=\"" + numeric(height) + "\" fill=\"white\"/><text x=\"18\" y=\"22\" fill=\"#15212b\" font-size=\"13\" font-weight=\"bold\">" + escape(text(program, "name")) + " · Network " + numeric(number(network, "position")) + ": " + escape(text(network, "title")) + "</text>";
-        if (has(snapshot, "capturedAt")) svg += "<text x=\"18\" y=\"42\" fill=\"#5b6778\" font-size=\"11\">Snapshot: " + numeric(number(snapshot, "capturedAt")) + " · green: power ON · red: power OFF · gray: unknown</text>";
         svg += "<line x1=\"44\" x2=\"44\" y1=\"65\" y2=\"" + numeric(height - 25) + "\" stroke=\"" + color("$power", snapshot) + "\" stroke-width=\"2\"/>";
         for (String id : keys(elements)) {
             for (JsonElement entry : list(child(elements, id), "outgoing")) {
@@ -364,14 +628,16 @@ public final class LadderRenderer {
                 String from = text(edge, "fromElementId"); String to = text(edge, "toElementId");
                 if (!has(positions, to) || (!has(positions, from) && !eq(from, "$power"))) continue;
                 JsonObject source = child(positions, from); JsonObject target = child(positions, to);
-                double x1 = has(positions, from) ? number(source, "x") + halfWidth(child(elements, from)) : 44;
-                double y1 = has(positions, from) ? number(source, "y") : number(target, "y");
-                double x2 = number(target, "x") - halfWidth(child(elements, to)); double y2 = number(target, "y");
+                JsonObject sourcePin = pinPoint(child(blocks, from), text(edge, "fromPin"), true); JsonObject targetPin = pinPoint(child(blocks, to), text(edge, "toPin"), false);
+                double x1 = has(positions, from) ? number(source, "x") + (has(blocks, from) ? number(sourcePin, "x") : halfWidth(child(elements, from))) : 44;
+                double y2 = number(target, "y") + number(targetPin, "y");
+                double y1 = has(positions, from) ? number(source, "y") + number(sourcePin, "y") : y2;
+                double x2 = number(target, "x") + (has(blocks, to) ? number(targetPin, "x") : -halfWidth(child(elements, to)));
                 double bend = eq(text(child(elements, to), "kind"), "OR") ? x2 : x1 + Math.min(48, (x2 - x1) / 2);
                 String path = "M " + numeric(x1) + " " + numeric(y1) + " H " + numeric(x2);
                 if (y1 != y2) path = "M " + numeric(x1) + " " + numeric(y1) + " H " + numeric(bend) + " V " + numeric(y2) + " H " + numeric(x2);
-                String stroke = has(snapshot, "nodes") && !has(child(snapshot, "nodes"), to) ? "#cbd2da" : color(from, snapshot);
-                svg += "<path d=\"" + path + "\" fill=\"none\" stroke=\"" + stroke + "\" stroke-width=\"2\"/>";
+                String stroke = color(from, snapshot);
+                svg += "<path d=\"" + path + "\" fill=\"none\"" + wireStyle(stroke) + " stroke-width=\"2\"/>";
             }
         }
         for (String id : keys(positions)) {
@@ -380,34 +646,36 @@ public final class LadderRenderer {
             String kind = text(element, "kind"); boolean coil = eq(kind, "COIL");
             boolean negated = contains(list(element, "negatedPins"), "operand");
             String label = text(symbol, "name"); if (eq(label, "")) label = eq(kind, "OR") ? "" : text(element, "gate");
-            String stroke = color(id, snapshot);
+            String stroke = color(id, snapshot); JsonObject node = child(child(snapshot, "nodes"), id);
+            String symbolStroke = stateColor(has(node, "operand") ? text(child(node, "operand"), "state") : coil ? text(node, "expectedValue") : "UNKNOWN");
             svg += "<g data-element-id=\"" + escape(id) + "\" transform=\"translate(" + numeric(number(point, "x")) + "," + numeric(number(point, "y")) + ")\"";
             if (coil) svg += " role=\"button\" tabindex=\"0\" aria-label=\"Explain coil " + escape(label) + "\" style=\"cursor:pointer\"";
             svg += "><title>" + escape(text(symbol, "address") + " " + label) + "</title>";
             if (coil) svg += "<rect x=\"-30\" y=\"-65\" width=\"60\" height=\"85\" fill=\"transparent\"/>";
-            if (contains(list(snapshot, "blockingContactIds"), id)) svg += "<rect x=\"-30\" y=\"-18\" width=\"60\" height=\"36\" rx=\"5\" fill=\"#ffe5e5\" stroke=\"#c23636\"/>";
+            if (contains(list(snapshot, "blockingContactIds"), id)) svg += "<rect x=\"-30\" y=\"-18\" width=\"60\" height=\"36\" rx=\"5\" fill=\"#edf0f3\" stroke=\"#2455ff\"/>";
             if (contains(list(snapshot, "writerIds"), id) || eq(text(snapshot, "coilId"), id)) svg += "<rect x=\"-29\" y=\"-19\" width=\"58\" height=\"38\" rx=\"5\" fill=\"#eef3ff\" stroke=\"#497bcc\"/>";
             if (eq(kind, "CONTACT") || coil) {
-                String path = coil ? "M -18 0 H -12 M 12 0 H 18 M -7 -12 Q -18 0 -7 12 M 7 -12 Q 18 0 7 12" : "M -18 0 H -6 M 6 0 H 18 M -6 -11 V 11 M 6 -11 V 11";
-                svg += "<g stroke=\"" + stroke + "\" stroke-width=\"2\" fill=\"none\"><path d=\"" + path + "\"/>";
+                svg += "<line x1=\"-70\" x2=\"-18\"" + wireStyle(stateColor(text(node, "input"))) + " stroke-width=\"2\"/><line x1=\"18\" x2=\"70\"" + wireStyle(stroke) + " stroke-width=\"2\"/>";
+                String path = coil ? "M -7 -12 Q -18 0 -7 12 M 7 -12 Q 18 0 7 12" : "M -6 -11 V 11 M 6 -11 V 11";
+                String leads = coil ? "M -18 0 H -12 M 12 0 H 18" : "M -18 0 H -6 M 6 0 H 18";
+                svg += "<g stroke=\"" + symbolStroke + "\" stroke-width=\"2\" fill=\"none\"><path d=\"" + leads + "\"" + wireStyle(symbolStroke) + "/><path d=\"" + path + "\"/>";
                 if (negated) svg += "<path d=\"M -10 12 L 10 -12\"/>";
                 svg += "</g>";
-            } else if (eq(kind, "OR")) svg += "<circle r=\"3\" fill=\"" + stroke + "\"/>";
+            } else if (eq(kind, "OR")) svg += "<line x1=\"-70\" x2=\"0\"" + wireStyle(stateColor(text(node, "input"))) + " stroke-width=\"2\"/><line x1=\"0\" x2=\"70\"" + wireStyle(stroke) + " stroke-width=\"2\"/><circle r=\"3\" fill=\"" + stroke + "\"/>";
+            else if (has(blocks, id)) svg += drawInstruction(element, child(blocks, id), stroke, stateColor(text(node, "input")));
             else svg += "<rect x=\"-18\" y=\"-14\" width=\"36\" height=\"28\" fill=\"#fff3d4\" stroke=\"#b67b17\"/><text text-anchor=\"middle\" y=\"4\" fill=\"#80500b\" font-size=\"11\">?</text>";
-            if (!eq(kind, "OR")) {
+            if (!eq(kind, "OR") && !has(blocks, id)) {
                 svg += "<g font-size=\"12\" text-anchor=\"middle\" fill=\"#007e9b\"><text y=\"-52\">" + escape(text(symbol, "address")) + "</text>";
                 int split = stringLength(label) < 28 ? stringLength(label) : lastDot(label) > 0 ? lastDot(label) + 1 : 27;
                 svg += "<text y=\"-36\">" + escape(slice(label, 0, split)) + "</text>";
                 if (split < stringLength(label)) svg += "<text y=\"-22\">" + escape(slice(label, split, stringLength(label))) + "</text>";
                 svg += "</g>";
             }
-            JsonObject node = child(child(snapshot, "nodes"), id);
-            if (has(node, "operand")) {
-                svg += "<text y=\"30\" text-anchor=\"middle\" fill=\"#5b6778\" font-size=\"10\">Value: " + escape(text(child(node, "operand"), "state"));
-                if (coil) svg += " · expected: " + escape(text(node, "expectedValue"));
+            if (has(node, "operand") || coil) {
+                svg += "<text y=\"30\" text-anchor=\"middle\" fill=\"#5b6778\" font-size=\"10\">Value: " + escape(coil ? text(node, "expectedValue") : text(child(node, "operand"), "state"));
                 svg += "</text>";
             }
-            if (flag(point, "terminal")) svg += "<line x1=\"18\" x2=\"46\" y1=\"0\" y2=\"0\" stroke=\"" + stroke + "\" stroke-width=\"2\"/>";
+            if (flag(point, "terminal")) svg += "<line x1=\"" + numeric(has(blocks, id) ? number(child(blocks, id), "halfWidth") : halfWidth(element)) + "\" x2=\"" + numeric(has(blocks, id) ? number(child(blocks, id), "halfWidth") + 28 : width - 30 - number(point, "x")) + "\"" + wireStyle(stroke) + " stroke-width=\"2\"/>";
             svg += "</g>";
         }
         return svg + "</svg>";
