@@ -53,6 +53,20 @@ public final class ProgramElementFactory {
             return element;
         }
         Element element = ElementRegistry.create(name);
+        if (element instanceof djera.analyzer.program.elements.instructions.CalculateElement) {
+            ((djera.analyzer.program.elements.instructions.CalculateElement) element).setEquation(node.equation);
+            element.setDataType(node.templateValues.getOrDefault("SrcType", node.templateValues.getOrDefault("Type", "REAL")));
+            int count = Integer.parseInt(node.templateValues.getOrDefault("Card", "2"));
+            if (count < 2 || count > 1024) throw new IllegalArgumentException("Invalid CALCULATE cardinality");
+            for (int index = 3; index <= count; index++)
+                ((djera.analyzer.program.elements.instructions.CalculateElement) element).addIn(index);
+        }
+        if (element instanceof OrElement) {
+            element.setDataType(node.templateValues.getOrDefault("SrcType", node.templateValues.getOrDefault("Type", "WORD")));
+            int count = Integer.parseInt(node.templateValues.getOrDefault("Card", "2"));
+            if (count < 2 || count > 1024) throw new IllegalArgumentException("Invalid OR cardinality");
+            for (int index = 3; index <= count; index++) ((OrElement) element).addIn(index);
+        }
         // Preserve named graph flow pins without guessing directions for operand-only wires.
         for (ProgramNode.Connection edge : node.incoming)
             if (findPort(element, edge.toPin) == null)

@@ -329,7 +329,7 @@ public final class ProgramNodeParser {
                         element.kind = ElementKind.UNKNOWN;
                         network.issues.add("Unknown instruction " + element.id + ": " + element.gate);
                     } else {
-                        element.kind = ElementKind.FUNCTION;
+                        element.kind = "RCoil".equals(element.gate) || "SCoil".equals(element.gate) ? ElementKind.COIL : "--|NOT|--".equals(instruction.instruction) ? ElementKind.NOT : ElementKind.FUNCTION;
                         element.instruction = instruction.instruction;
                         element.instructionClass = instruction.getClass().getName();
                         element.logicImplemented = instruction.isImplemented();
@@ -341,6 +341,14 @@ public final class ProgramNodeParser {
                 element.negatedPins.add(attribute(pin, "PinName"));
             for (JsonNode template : entries(part.path("TemplateValue")))
                 element.templateValues.put(attribute(template, "Name"), template.has("@Value") ? attribute(template, "Value") : text(template));
+            if ("CALCULATE".equals(element.instruction) || "OR".equals(element.instruction)) {
+                element.equation = text(part.path("Equation"));
+                element.equationValid = Boolean.parseBoolean(attribute(part.path("Equation"), "Valid"));
+                element.disableENO = Boolean.parseBoolean(attribute(part, "DisableENO"));
+                int count = Integer.parseInt(element.templateValues.getOrDefault("Card", "2"));
+                if (count < 2 || count > 1024) throw new IllegalArgumentException("Invalid " + element.instruction + " cardinality");
+                for (int index = 3; index <= count; index++) element.pinDirections.put("IN" + index, "INPUT");
+            }
             configurePins(element);
             network.elements.put(element.id, element);
 //            System.out.printf("Fetched program element: program=%s block=%d network=%d refId=%s element=%s gate=%s kind=%s instruction=%s class=%s templates=%s%n",
@@ -462,8 +470,12 @@ public final class ProgramNodeParser {
 
     private static void configurePins(ProgramNode.Element element) {
         String instruction = element.instruction == null ? "" : element.instruction;
-        if (element.kind == ElementKind.CONTACT || element.kind == ElementKind.COIL || element.kind == ElementKind.OR) {
+        if (element.kind == ElementKind.CONTACT || element.kind == ElementKind.COIL || element.kind == ElementKind.OR || element.kind == ElementKind.NOT) {
             element.powerInputs.add("in"); element.powerOutputs.add("out");
+            if ("RCoil".equals(element.gate) || "SCoil".equals(element.gate)) {
+                element.pinAliases.put("<Operand>", "operand");
+                element.pinDirections.put("operand", "OUTPUT");
+            }
         } else if ("OUT_RANGE".equals(instruction) || "IN_RANGE".equals(instruction)) {
             element.pinAliases.put("pre", "Box input");
             element.pinAliases.put("in", "VAL");
@@ -474,6 +486,10 @@ public final class ProgramNodeParser {
             element.pinAliases.put("in1", "<Operand1>");
             element.pinAliases.put("in2", "<Operand2>");
             element.powerInputs.add("in"); element.powerOutputs.add("out");
+        } else if ("CALCULATE".equals(instruction) || "OR".equals(instruction)) {
+            element.pinAliases.put("pre", "EN");
+            element.powerInputs.add("EN");
+            element.powerOutputs.add("ENO");
         } else if ("SR".equals(instruction) || "RS".equals(instruction)) {
             element.powerInputs.add("SR".equals(instruction) ? "S" : "S1");
             element.powerInputs.add("SR".equals(instruction) ? "R1" : "R");

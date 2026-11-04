@@ -9,6 +9,10 @@ import javax.xml.parsers.DocumentBuilderFactory;
 import com.google.gson.*;
 import djera.analyzer.models.*;
 import djera.analyzer.program.LadderRenderer;
+import djera.analyzer.program.elements.ElementRegistry;
+import djera.analyzer.helpers.ProgramNodeParser;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import djera.control.http.ApiServlet;
 import djera.session.manager.*;
 
@@ -30,8 +34,71 @@ public final class SignalApiTest {
             System.out.print(GSON.toJson(result));
             return;
         }
+        if (args.length > 0 && args[0].equals("formula")) {
+            JsonObject input = JsonParser.parseReader(new InputStreamReader(System.in, StandardCharsets.UTF_8)).getAsJsonObject();
+            System.out.print(GSON.toJson(LadderRenderer.calculateEquation(input.get("equation").getAsString(), input.getAsJsonObject("inputs"), input.get("type").getAsString())));
+            return;
+        }
+        if (args.length > 0 && args[0].equals("typed-or")) {
+            JsonObject input = JsonParser.parseReader(new InputStreamReader(System.in, StandardCharsets.UTF_8)).getAsJsonObject();
+            System.out.print(GSON.toJson(LadderRenderer.calculateOr(input.getAsJsonObject("inputs"), input.get("type").getAsString(), input.get("count").getAsDouble())));
+            return;
+        }
+        gateAliases();
         apiAndQueue();
         System.out.println("Signal API and queue tests passed");
+    }
+
+    private static void gateAliases() throws Exception {
+        String[] gates = { "Gt", "Lt", "RCoil", "SCoil", "Calc", "Or", "Not" };
+        String[] instructions = { "CMP >", "CMP <", "---( R )---", "---( S )---", "CALCULATE", "OR", "--|NOT|--" };
+        ObjectMapper mapper = new ObjectMapper();
+        for (int i = 0; i < gates.length; i++) {
+            ObjectNode document = mapper.createObjectNode();
+            ObjectNode network = document.putObject("Network");
+            network.put("@RefID", "1"); network.put("@NetPos", 4); network.put("@Lang", "LAD_CLASSIC");
+            ObjectNode part = network.putObject("FlgNet").putObject("Parts").putObject("Part");
+            part.put("@Gate", gates[i]); part.put("@UId", "233");
+            ObjectNode template = part.putObject("TemplateValue");
+            template.put("@Name", "SrcType"); template.put("@Type", "Type"); template.put("#text", i == 5 ? "Word" : "Real");
+            if (i == 4) {
+                part.putArray("TemplateValue").add(template).add(mapper.createObjectNode().put("@Name", "Card").put("@Type", "Cardinality").put("#text", "6"));
+                part.put("@DisableENO", "true");
+                part.putObject("Equation").put("@Valid", "true").put("#text", "(SQRT(ABS(IN1+IN6-IN2)/IN3)*IN4)+IN5");
+            }
+            if (i == 5) part.putArray("TemplateValue").add(template).add(mapper.createObjectNode().put("@Name", "Card").put("#text", "3"));
+            ProgramNode program = ProgramNodeParser.parse(Collections.singletonList(document), "FC221", 221, 221);
+            ProgramNode.Element parsed = program.networks.get(0).elements.get("233");
+            check(parsed.kind == (i == 6 ? ProgramNode.ElementKind.NOT : i < 2 || i >= 4 ? ProgramNode.ElementKind.FUNCTION : ProgramNode.ElementKind.COIL), gates[i] + " recognized");
+            check(parsed.instruction.equals(instructions[i]) && parsed.logicImplemented, gates[i] + " maps to existing implementation");
+            check(ElementRegistry.create(gates[i]).instruction.equals(instructions[i]), gates[i] + " runtime alias");
+            if (i < 4 || i == 6) check(parsed.powerInputs.contains("in") && parsed.powerOutputs.contains("out"), gates[i] + " ladder power pins");
+            if (i < 2) {
+                check(parsed.pinAliases.get("pre").equals("in"), gates[i] + " power input alias");
+                check(parsed.pinAliases.get("in1").equals("<Operand1>"), gates[i] + " data pin alias");
+            } else if (i < 4) check(parsed.pinAliases.get("<Operand>").equals("operand"), gates[i] + " coil operand alias");
+            else if (i == 4) {
+                check(parsed.pinDirections.containsKey("IN6") && parsed.pinDirections.containsKey("ENO") && parsed.disableENO, "Calc cardinality and disabled ENO flag");
+                check(parsed.equationValid && parsed.equation.contains("IN6"), "Calc equation retained");
+                djera.analyzer.program.elements.Element runtime = djera.analyzer.program.elements.ProgramElementFactory.create(parsed);
+                runtime.setInput("EN", true);
+                double[] values = { 20, 9, 4, 3, 1, 5 };
+                for (int index = 0; index < values.length; index++) runtime.setInput("IN" + (index + 1), values[index]);
+                check(runtime.tick().status == djera.analyzer.program.elements.TickResult.Status.OK && ((Number) runtime.getOutput("OUT")).doubleValue() == 7, "Calc runtime formula result");
+                runtime.setInput("IN3", 0);
+                check(runtime.tick().status == djera.analyzer.program.elements.TickResult.Status.INVALID_INPUT && runtime.getOutput("OUT") == djera.analyzer.program.elements.Element.Unknown.VALUE, "Calc runtime catches invalid calculation");
+            }
+            else if (i == 5) {
+                djera.analyzer.program.elements.Element runtime = djera.analyzer.program.elements.ProgramElementFactory.create(parsed);
+                runtime.setInput("EN", true); runtime.setInput("IN1", "16#00F0"); runtime.setInput("IN2", "16#000F"); runtime.setInput("IN3", "16#0100");
+                check(runtime.tick().status == djera.analyzer.program.elements.TickResult.Status.OK, "typed OR runtime");
+                check(runtime.getOutput("OUT").toString().equals("511") && "WORD".equals(runtime.outputs.get("OUT").type), "typed OR returns selected type");
+            }
+            else if (i == 6) {
+                djera.analyzer.program.elements.Element runtime = ElementRegistry.create("Not"); runtime.setInput("in", true); runtime.tick();
+                check(Boolean.FALSE.equals(runtime.getOutput("out")), "NOT negates incoming rung signal");
+            }
+        }
     }
 
     private static DBValue value(String address, long lid, String offset) {

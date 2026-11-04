@@ -13,10 +13,14 @@ public final class ElementRegistry {
         FACTORIES.put("---| |---", NormallyOpenContactElement::new);
         FACTORIES.put("---| / |---", NormallyClosedContactElement::new);
         FACTORIES.put("--|NOT|--", InvertRloElement::new);
+        FACTORIES.put("Not", InvertRloElement::new);
+        FACTORIES.put("Or", () -> new OrElement(true));
         FACTORIES.put("---( )---", AssignmentElement::new);
         FACTORIES.put("--( / )--", NegateAssignmentElement::new);
         FACTORIES.put("---( R )---", ResetOutputElement::new);
+        FACTORIES.put("RCoil", ResetOutputElement::new);
         FACTORIES.put("---( S )---", SetOutputElement::new);
+        FACTORIES.put("SCoil", SetOutputElement::new);
         FACTORIES.put("SET_BF", SetBfElement::new);
         FACTORIES.put("RESET_BF", ResetBfElement::new);
         FACTORIES.put("SR", SrElement::new);
@@ -67,7 +71,9 @@ public final class ElementRegistry {
         FACTORIES.put("CMP >=", GreaterOrEqualElement::new);
         FACTORIES.put("CMP <=", LessOrEqualElement::new);
         FACTORIES.put("CMP >", GreaterThanElement::new);
+        FACTORIES.put("Gt", GreaterThanElement::new);
         FACTORIES.put("CMP <", LessThanElement::new);
+        FACTORIES.put("Lt", LessThanElement::new);
         FACTORIES.put("IN_RANGE", InRangeElement::new);
         FACTORIES.put("InRange", InRangeElement::new);
         FACTORIES.put("OUT_RANGE", OutRangeElement::new);
@@ -84,6 +90,7 @@ public final class ElementRegistry {
         FACTORIES.put("EQ_TypeOfDB", EqTypeOfDBElement::new);
         FACTORIES.put("NE_TypeOfDB", NeTypeOfDBElement::new);
         FACTORIES.put("CALCULATE", CalculateElement::new);
+        FACTORIES.put("Calc", CalculateElement::new);
         FACTORIES.put("ADD", AddElement::new);
         FACTORIES.put("SUB", SubElement::new);
         FACTORIES.put("MUL", MulElement::new);

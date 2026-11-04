@@ -17,7 +17,7 @@ public final class ProgramNode implements Serializable {
     public final LinkedHashMap<String, Symbol> symbols = new LinkedHashMap<>();
     public final ArrayList<Network> networks = new ArrayList<>();
 
-    public enum ElementKind { POWER_RAIL, CONTACT, COIL, OR, FUNCTION, CALL, UNKNOWN }
+    public enum ElementKind { POWER_RAIL, CONTACT, COIL, OR, NOT, FUNCTION, CALL, UNKNOWN }
     public enum PinKind { ELEMENT, OPERAND, OPEN }
 
     public static final class Symbol implements Serializable {
@@ -70,6 +70,9 @@ public final class ProgramNode implements Serializable {
         public String instruction;
         public String instructionClass;
         public boolean logicImplemented;
+        public String equation = "";
+        public boolean equationValid;
+        public boolean disableENO;
         public String calleeSymbolRefId;
         public String interfaceSymbolRefId;
         public String instanceSymbolRefId;

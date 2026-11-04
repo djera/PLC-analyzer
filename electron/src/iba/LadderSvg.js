@@ -1,8 +1,11 @@
 import { useMemo } from 'react';
-import { renderSvg } from './ladder.generated';
+import { captureSnapshot, renderSvg } from './ladder.generated';
 
 export default function LadderSvg({ program, network, snapshot, onSelectCoil = () => {}, svgRef }) {
-  const markup = useMemo(() => renderSvg(program, network, snapshot || {}), [program, network, snapshot]);
+  const markup = useMemo(() => {
+    const states = snapshot || captureSnapshot(program, network, Object.keys(network.elements || {}), {}, false, Date.now());
+    return renderSvg(program, network, states);
+  }, [program, network, snapshot]);
   const select = event => {
     const element = event.target.closest('[data-element-id]');
     const id = element?.getAttribute('data-element-id');

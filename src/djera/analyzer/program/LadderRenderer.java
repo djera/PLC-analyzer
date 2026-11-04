@@ -52,8 +52,203 @@ public final class LadderRenderer {
     private static String visible(String value) { return value.replaceAll(" \\[[^\\]]+\\](?= · |$)", ""); }
     private static String head(String value) { return parts(value, " · ")[0]; }
     private static String[] byX(JsonArray ids, JsonObject positions) { java.util.List<String> result = new java.util.ArrayList<>(); for (JsonElement id : ids) if (positions.has(id.getAsString())) result.add(id.getAsString()); result.sort(java.util.Comparator.comparingDouble(id -> number(child(positions, id), "x"))); return result.toArray(new String[0]); }
+    private static double floating(String value, boolean real) {
+        String raw = value.trim().replaceFirst("(?i)^(REAL|LREAL)#", "");
+        if (!raw.matches("[+-]?(?:[0-9]+(?:\\.[0-9]*)?|\\.[0-9]+)(?:[eE][+-]?[0-9]+)?")) return Double.NaN;
+        try { double result = Double.parseDouble(raw); if (real) result = (float) result; return Double.isFinite(result) ? result : Double.NaN; }
+        catch (NumberFormatException e) { return Double.NaN; }
+    }
+    private static boolean finite(double value) { return Double.isFinite(value); }
+    private static int position(JsonObject state) { return (int) number(state, "position"); }
+    private static String character(String text, int offset) { return offset >= text.length() ? "" : text.substring(offset, offset + 1); }
+    private static boolean digit(String value) { return value.matches("[0-9]"); }
+    private static boolean letter(String value) { return value.matches("[A-Za-z_]"); }
+    private static double fail(String message) { throw new IllegalArgumentException(message); }
+    private static String errorMessage(RuntimeException error) { return error.getMessage() == null ? "Invalid calculation" : error.getMessage(); }
+    private static double roundValue(double value, boolean real) { return real ? (double) (float) value : value; }
+    private static java.math.BigInteger bitString(String value, int width) {
+        String raw = value.trim().replace("_", "").toUpperCase(java.util.Locale.ROOT).replaceFirst("^(BOOL|BYTE|WORD|DWORD|LWORD|B|W|DW|LW)#", "");
+        if ("TRUE".equals(raw)) raw = "1"; else if ("FALSE".equals(raw)) raw = "0";
+        int radix = 10;
+        if (raw.startsWith("16#")) { radix = 16; raw = raw.substring(3); }
+        else if (raw.startsWith("8#")) { radix = 8; raw = raw.substring(2); }
+        else if (raw.startsWith("2#")) { radix = 2; raw = raw.substring(2); }
+        else if (raw.startsWith("0X")) { radix = 16; raw = raw.substring(2); }
+        if (raw.isEmpty() || !raw.matches(radix == 16 ? "[0-9A-F]+" : radix == 8 ? "[0-7]+" : radix == 2 ? "[01]+" : "[0-9]+")) throw new IllegalArgumentException("Invalid bit-string operand");
+        java.math.BigInteger result = new java.math.BigInteger(raw, radix);
+        if (result.bitLength() > width) throw new IllegalArgumentException("Operand outside selected type range");
+        return result;
+    }
+    private static String orBits(String first, String second, double width) { return bitString(first, (int) width).or(bitString(second, (int) width)).toString(); }
 
     // @js-begin
+    public static JsonObject calculateOr(JsonObject inputs, String type, double count) {
+        JsonObject result = object();
+        try {
+            String name = normalized(type);
+            double width = eq(name, "bool") ? 1 : eq(name, "byte") ? 8 : eq(name, "word") ? 16 : eq(name, "dword") ? 32 : eq(name, "lword") ? 64 : 0;
+            if (width == 0) fail("OR requires BOOL, BYTE, WORD, DWORD or LWORD");
+            if (count < 2 || count > 1024 || count != Math.floor(count)) fail("Invalid OR cardinality");
+            JsonObject values = object(); for (String pin : keys(inputs)) put(values, normalized(pin), inputs.get(pin));
+            String value = "0";
+            for (int index = 1; index <= count; index++) {
+                String pin = "in" + numeric(index);
+                if (!has(values, pin)) fail("Unknown or missing input: " + pin);
+                value = orBits(value, text(values, pin), width);
+            }
+            if (width == 1) put(result, "value", eq(value, "1")); else put(result, "value", value);
+            put(result, "outputType", width == 1 ? "BOOL" : width == 8 ? "BYTE" : width == 16 ? "WORD" : width == 32 ? "DWORD" : "LWORD");
+            put(result, "status", "OK"); put(result, "reason", "");
+        } catch (RuntimeException error) {
+            put(result, "value", "UNKNOWN"); put(result, "status", "UNKNOWN"); put(result, "reason", errorMessage(error));
+        }
+        return result;
+    }
+    public static void skipSpaces(JsonObject state) {
+        String expression = text(state, "expression");
+        while (position(state) < stringLength(expression) && eq(normalized(character(expression, position(state))), "")) put(state, "position", position(state) + 1);
+    }
+
+    public static String nextCharacter(JsonObject state) { skipSpaces(state); return character(text(state, "expression"), position(state)); }
+
+    public static double checkedValue(double value, JsonObject state) {
+        double result = roundValue(value, flag(state, "real"));
+        return finite(result) ? result : fail("Calculation produced a non-finite value");
+    }
+
+    public static double expression(JsonObject state) {
+        double value = term(state);
+        while (eq(nextCharacter(state), "+") || eq(nextCharacter(state), "-")) {
+            String operator = nextCharacter(state); put(state, "position", position(state) + 1);
+            double right = term(state); value = checkedValue(eq(operator, "+") ? value + right : value - right, state);
+        }
+        return value;
+    }
+
+    public static double term(JsonObject state) {
+        double value = unary(state);
+        while (eq(nextCharacter(state), "*") || eq(nextCharacter(state), "/")) {
+            String operator = nextCharacter(state); put(state, "position", position(state) + 1);
+            double right = unary(state);
+            if (eq(operator, "/") && right == 0) return fail("Division by zero");
+            value = checkedValue(eq(operator, "*") ? value * right : value / right, state);
+        }
+        return value;
+    }
+
+    public static double unary(JsonObject state) {
+        if (number(state, "depth") >= 64) return fail("Equation nesting is too deep");
+        put(state, "depth", number(state, "depth") + 1);
+        String token = nextCharacter(state); double result = 0;
+        if (eq(token, "+") || eq(token, "-")) {
+            put(state, "position", position(state) + 1); result = unary(state); if (eq(token, "-")) result = -result;
+        } else result = primary(state);
+        put(state, "depth", number(state, "depth") - 1);
+        return checkedValue(result, state);
+    }
+
+    public static double primary(JsonObject state) {
+        String token = nextCharacter(state); String source = text(state, "expression");
+        if (eq(token, "(")) {
+            put(state, "position", position(state) + 1); double value = expression(state);
+            if (!eq(nextCharacter(state), ")")) return fail("Missing closing parenthesis");
+            put(state, "position", position(state) + 1); return value;
+        }
+        if (digit(token) || eq(token, ".")) {
+            int start = position(state);
+            while (digit(character(source, position(state))) || eq(character(source, position(state)), ".")) put(state, "position", position(state) + 1);
+            if (eq(normalized(character(source, position(state))), "e")) {
+                put(state, "position", position(state) + 1);
+                if (eq(character(source, position(state)), "+") || eq(character(source, position(state)), "-")) put(state, "position", position(state) + 1);
+                while (digit(character(source, position(state)))) put(state, "position", position(state) + 1);
+            }
+            double value = floating(slice(source, start, position(state)), flag(state, "real"));
+            return finite(value) ? value : fail("Invalid numeric literal");
+        }
+        if (letter(token)) {
+            int start = position(state);
+            while (letter(character(source, position(state))) || digit(character(source, position(state)))) put(state, "position", position(state) + 1);
+            String name = normalized(slice(source, start, position(state)));
+            if (eq(name, "sqrt") || eq(name, "abs")) {
+                if (!eq(nextCharacter(state), "(")) return fail("Function requires parentheses");
+                put(state, "position", position(state) + 1); double value = expression(state);
+                if (!eq(nextCharacter(state), ")")) return fail("Missing function closing parenthesis");
+                put(state, "position", position(state) + 1);
+                return checkedValue(eq(name, "sqrt") ? Math.sqrt(value) : Math.abs(value), state);
+            }
+            if (!has(child(state, "values"), name)) return fail("Unknown or missing input: " + name);
+            double value = floating(text(child(state, "values"), name), flag(state, "real"));
+            return finite(value) ? value : fail("Input is not a finite number: " + name);
+        }
+        return fail("Unexpected token in equation");
+    }
+
+    public static JsonObject calculateEquation(String equation, JsonObject inputs, String type) {
+        JsonObject result = object();
+        try {
+            if (stringLength(equation) == 0 || stringLength(equation) > 4096) fail("Equation is empty or too long");
+            if (!eq(normalized(type), "real") && !eq(normalized(type), "lreal")) fail("CALCULATE requires REAL or LREAL");
+            JsonObject state = object(); JsonObject values = object();
+            for (String name : keys(inputs)) put(values, normalized(name), inputs.get(name));
+            put(state, "values", values); put(state, "expression", equation); put(state, "position", 0); put(state, "depth", 0);
+            put(state, "real", eq(normalized(type), "real"));
+            double value = expression(state);
+            if (!eq(nextCharacter(state), "")) fail("Unexpected text after equation");
+            put(result, "value", checkedValue(value, state)); put(result, "reason", ""); put(result, "status", "OK");
+        } catch (RuntimeException error) {
+            put(result, "value", "UNKNOWN"); put(result, "reason", errorMessage(error)); put(result, "status", "UNKNOWN");
+        }
+        return result;
+    }
+
+    public static String coilMode(JsonObject element) {
+        if (eq(text(element, "gate"), "SCoil") || eq(text(element, "instruction"), "---( S )---")) return "S";
+        if (eq(text(element, "gate"), "RCoil") || eq(text(element, "instruction"), "---( R )---")) return "R";
+        return "";
+    }
+
+    public static JsonObject dataInputs(JsonObject program, JsonObject element, JsonObject samples, JsonObject memory, JsonObject nodes) {
+        JsonObject values = object();
+        for (String pin : keys(child(element, "operandRefs"))) {
+            if (writesOperand(element, pin) && !eq(text(child(element, "pinDirections"), pin), "IN_OUT")) continue;
+            String ref = text(child(element, "operandRefs"), pin); String identity = localKey(program, ref);
+            JsonObject symbol = child(child(program, "symbols"), ref); String name = pinName(canonicalPin(element, pin));
+            if (eq(text(symbol, "scope"), "Constant")) put(values, name, text(symbol, "name"));
+            else {
+                JsonObject stored = has(memory, identity) ? child(memory, identity) : child(samples, ref);
+                if (has(stored, "value")) put(values, name, stored.get("value"));
+                else if (has(memory, identity)) put(values, name, "UNKNOWN");
+            }
+        }
+        for (JsonElement entry : list(element, "incoming")) {
+            JsonObject edge = object(entry); JsonObject outputs = child(child(nodes, text(edge, "fromElementId")), "dataOutputs");
+            for (String pin : keys(outputs)) if (eq(pinName(pin), pinName(text(edge, "fromPin")))) put(values, pinName(canonicalPin(element, text(edge, "toPin"))), outputs.get(pin));
+        }
+        return values;
+    }
+
+    public static String floatingComparison(JsonObject program, JsonObject element, JsonObject samples, JsonObject values) {
+        String leftRef = ""; String rightRef = "";
+        for (String pin : keys(child(element, "operandRefs"))) {
+            String name = pinName(pin);
+            if (eq(name, "operand1") || eq(name, "in1")) leftRef = text(child(element, "operandRefs"), pin);
+            if (eq(name, "operand2") || eq(name, "in2")) rightRef = text(child(element, "operandRefs"), pin);
+        }
+        JsonObject left = child(child(program, "symbols"), leftRef); JsonObject right = child(child(program, "symbols"), rightRef);
+        String type = normalized(text(child(element, "templateValues"), "SrcType"));
+        if (eq(type, "")) type = normalized(text(child(element, "templateValues"), "Type"));
+        if (eq(type, "")) type = normalized(text(left, "type"));
+        if (!eq(type, "real") && !eq(type, "lreal")) return "UNKNOWN";
+        String a = eq(text(left, "scope"), "Constant") ? text(left, "name") : text(child(samples, leftRef), "value");
+        String b = eq(text(right, "scope"), "Constant") ? text(right, "name") : text(child(samples, rightRef), "value");
+        if (has(values, "operand1")) a = text(values, "operand1"); else if (has(values, "in1")) a = text(values, "in1");
+        if (has(values, "operand2")) b = text(values, "operand2"); else if (has(values, "in2")) b = text(values, "in2");
+        double first = floating(a, eq(type, "real")); double second = floating(b, eq(type, "real"));
+        if (!finite(first) || !finite(second)) return "UNKNOWN";
+        String op = comparison(text(element, "instruction"));
+        return (eq(op, ">") ? first > second : first < second) ? "ON" : "OFF";
+    }
+
     public static String localKey(JsonObject program, String refId) {
         JsonObject symbol = child(child(program, "symbols"), refId);
         String name = text(symbol, "name");
@@ -85,7 +280,8 @@ public final class LadderRenderer {
         JsonObject element = child(child(network, "elements"), id);
         for (JsonElement entry : list(element, "incoming")) requireElement(text(object(entry), "fromElementId"), program, network, required);
         for (String pin : keys(child(element, "operandRefs"))) {
-            if (!eq(text(element, "kind"), "CONTACT") || !eq(pin, "operand")) continue;
+            boolean retaining = !eq(coilMode(element), "") && eq(pin, "operand");
+            if (!retaining && writesOperand(element, pin) && !eq(text(child(element, "pinDirections"), pin), "IN_OUT")) continue;
             String key = localKey(program, text(child(element, "operandRefs"), pin));
             if (eq(key, "")) continue;
             String writer = precedingWriter(program, network, id, key);
@@ -238,6 +434,7 @@ public final class LadderRenderer {
         JsonObject result = object();
         put(result, "refId", refId); put(result, "name", eq(text(symbol, "name"), "") ? refId : text(symbol, "name"));
         put(result, "address", text(symbol, "address")); put(result, "state", state); put(result, "reason", reason);
+        put(result, "memAddress", address); put(result, "available", !eq(state, "UNKNOWN"));
         put(result, "lastUpdateTime", reading.get("lastUpdateTime")); put(result, "value", reading.get("actualValue"));
         put(result, "source", constant ? "Constant" : fresh ? "Actual values" : "Unavailable");
         if (constant) put(result, "value", text(symbol, "name"));
@@ -247,6 +444,7 @@ public final class LadderRenderer {
             put(result, "state", value ? "ON" : "OFF"); put(result, "reason", "");
             put(result, "value", value);
             put(result, "source", "Constant");
+            put(result, "available", true);
         }
         put(samples, refId, result);
         return result;
@@ -290,20 +488,58 @@ public final class LadderRenderer {
             put(operand, "state", text(stored, "state")); put(operand, "value", stored.get("value"));
             put(operand, "reason", eq(text(stored, "state"), "UNKNOWN") ? "Earlier coil result is unknown" : ""); put(operand, "sourceElementId", text(stored, "sourceElementId"));
             put(operand, "source", "Calculated from coil " + text(stored, "sourceElementId"));
+            put(operand, "writerId", text(stored, "sourceElementId")); put(operand, "available", !eq(text(stored, "state"), "UNKNOWN"));
             put(operand, "lastUpdateTime", capturedAt);
         }
         for (String pin : keys(child(element, "operandRefs"))) sample(text(child(element, "operandRefs"), pin), program, readings, connected, capturedAt, samples);
+        JsonObject dataValues = dataInputs(program, element, samples, memory, nodes);
+        if (eq(kind, "FUNCTION") || eq(kind, "CALL")) for (String pin : keys(child(element, "operandRefs"))) {
+            if (powerPin(element, pin, false) || writesOperand(element, pin)) continue;
+            String ref = text(child(element, "operandRefs"), pin); String name = pinName(canonicalPin(element, pin));
+            JsonObject value = child(samples, ref);
+            if (has(dataValues, name) && !eq(text(dataValues, name), "UNKNOWN") && !eq(normalized(text(dataValues, name)), "")) {
+                put(value, "value", dataValues.get(name)); put(value, "available", true); put(value, "reason", "");
+            }
+        }
         boolean negated = contains(list(element, "negatedPins"), "operand");
         String condition = "UNKNOWN";
         String output = "UNKNOWN";
         String expected = "UNKNOWN";
+        JsonObject calculation = object();
         if (eq(kind, "POWER_RAIL")) output = "ON";
+        else if (eq(kind, "NOT")) output = invert(input);
         else if (eq(kind, "CONTACT")) {
             condition = has(operand, "state") ? text(operand, "state") : "UNKNOWN";
             if (negated) condition = invert(condition);
             JsonArray states = array(); add(states, input); add(states, condition); output = all(states);
-        } else if (eq(kind, "COIL")) { output = input; expected = negated ? invert(input) : input; }
+        } else if (eq(kind, "COIL")) {
+            output = input; expected = negated ? invert(input) : input;
+            String mode = coilMode(element);
+            if (!eq(mode, "")) {
+                String previous = has(memory, key) ? text(child(memory, key), "state") : has(operand, "state") ? text(operand, "state") : "UNKNOWN";
+                String written = eq(mode, "S") ? "ON" : "OFF";
+                expected = eq(input, "ON") ? written : eq(input, "OFF") ? previous : eq(previous, written) ? written : "UNKNOWN";
+            }
+        }
+        else if (eq(comparison(text(element, "instruction")), ">") || eq(comparison(text(element, "instruction")), "<")) {
+            condition = floatingComparison(program, element, samples, dataValues);
+            JsonArray states = array(); add(states, input); add(states, condition); output = all(states);
+            if (eq(condition, "UNKNOWN")) add(issues, "Comparison " + id + " requires known finite REAL or LREAL operands");
+        }
         else if (eq(kind, "OR")) output = any(inputs);
+        else if (eq(text(element, "instruction"), "CALCULATE") || eq(text(element, "instruction"), "OR")) {
+            JsonObject values = dataValues;
+            String operation = text(element, "instruction"); String type = text(child(element, "templateValues"), "SrcType");
+            if (eq(type, "")) type = text(child(element, "templateValues"), "Type");
+            if (eq(input, "ON")) calculation = eq(operation, "OR") ? calculateOr(values, type, has(child(element, "templateValues"), "Card") ? number(child(element, "templateValues"), "Card") : 2) : calculateEquation(text(element, "equation"), values, type);
+            else {
+                put(calculation, "value", "UNKNOWN"); put(calculation, "status", "UNKNOWN");
+                put(calculation, "reason", operation + (eq(input, "OFF") ? " is disabled" : " enable input is unknown"));
+            }
+            put(calculation, "inputs", values); put(calculation, "equation", text(element, "equation"));
+            output = eq(input, "OFF") ? "OFF" : eq(input, "UNKNOWN") ? "UNKNOWN" : eq(text(calculation, "status"), "OK") ? "ON" : "OFF";
+            if (!eq(text(calculation, "status"), "OK")) add(issues, operation + " " + id + ": " + text(calculation, "reason"));
+        }
         else if ((eq(kind, "FUNCTION") || eq(kind, "CALL")) && powerPin(element, "EN", false) && powerPin(element, "ENO", true)) output = any(inputs);
         else add(issues, "Unsupported element " + id + ": " + text(element, "gate"));
         if (contains(list(element, "negatedPins"), "out")) output = invert(output);
@@ -315,17 +551,41 @@ public final class LadderRenderer {
             String state = eq(kind, "COIL") ? expected : "UNKNOWN";
             put(stored, "state", state); put(stored, "sourceElementId", id);
             if (!eq(state, "UNKNOWN")) put(stored, "value", eq(state, "ON"));
+            if (eq(text(calculation, "status"), "OK") && eq(pinName(pin), "out")) {
+                put(stored, "value", calculation.get("value"));
+                if (eq(text(calculation, "outputType"), "BOOL")) put(stored, "state", eq(text(calculation, "value"), "true") ? "ON" : "OFF");
+            }
             put(memory, writtenKey, stored);
                 if (eq(pin, "operand") && eq(text(child(child(program, "symbols"), refId), "memAddress"), "")) {
                 put(operand, "state", state); put(operand, "value", stored.get("value"));
                 put(operand, "reason", "Computed local write"); put(operand, "lastUpdateTime", capturedAt);
                 put(operand, "sourceElementId", "");
+                put(operand, "available", !eq(state, "UNKNOWN"));
             }
         }
         JsonObject node = object();
         put(node, "id", id); put(node, "kind", kind); put(node, "gate", text(element, "gate"));
         put(node, "input", input); put(node, "condition", condition); put(node, "output", output);
         put(node, "expectedValue", expected); put(node, "negated", negated);
+        if (eq(kind, "FUNCTION") || eq(kind, "CALL")) put(node, "dataInputs", dataValues);
+        if (eq(text(element, "instruction"), "CALCULATE") || eq(text(element, "instruction"), "OR")) {
+            put(node, "calculation", calculation); JsonObject dataOutputs = object();
+            put(dataOutputs, "OUT", calculation.get("value")); put(node, "dataOutputs", dataOutputs);
+        }
+        JsonArray comparisonOperands = array();
+        if (!eq(comparison(eq(text(element, "instruction"), "") ? text(element, "gate") : text(element, "instruction")), "")) {
+            for (String pin : keys(child(element, "operandRefs"))) {
+                String name = pinName(pin);
+                if (!eq(name, "operand1") && !eq(name, "operand2") && !eq(name, "in1") && !eq(name, "in2")) continue;
+                String ref = text(child(element, "operandRefs"), pin);
+                JsonObject value = copy(sample(ref, program, readings, connected, capturedAt, samples));
+                if (has(dataValues, name)) put(value, "value", dataValues.get(name));
+                put(value, "pin", pin); put(value, "available", has(value, "value"));
+                if (has(value, "value")) put(value, "reason", "");
+                add(comparisonOperands, value); put(samples, ref, copy(value));
+            }
+        }
+        put(node, "comparisonOperands", comparisonOperands);
         if (!eq(refId, "")) put(node, "operand", operand);
         if (!eq(refId, "") && !eq(key, "")) put(samples, refId, copy(operand));
         put(nodes, id, node); put(visiting, id, false);
@@ -345,6 +605,7 @@ public final class LadderRenderer {
     public static JsonObject captureSnapshot(JsonObject program, JsonObject network, JsonArray writerIds, JsonObject readings, boolean connected, double capturedAt) {
         JsonObject nodes = object(); JsonObject samples = object(); JsonArray issues = array();
         JsonArray blockers = array(); JsonObject explained = object(); JsonArray connections = array();
+        JsonArray dependencies = array();
         JsonObject memory = object();
         JsonObject required = requiredElements(program, network, writerIds);
         JsonArray executionOrder = array();
@@ -367,6 +628,10 @@ public final class LadderRenderer {
             if (eq(text(child(nodes, id), "expectedValue"), "OFF")) traceOff(id, network, nodes, explained, blockers);
         }
         for (String id : keys(nodes)) {
+            String writer = text(child(child(nodes, id), "operand"), "sourceElementId");
+            if (!eq(writer, "")) {
+                JsonObject dependency = object(); put(dependency, "reader", id); put(dependency, "writer", writer); add(dependencies, dependency);
+            }
             for (JsonElement entry : list(child(child(network, "elements"), id), "incoming")) {
                 if (has(nodes, text(object(entry), "fromElementId"))) add(connections, entry);
             }
@@ -376,6 +641,7 @@ public final class LadderRenderer {
         put(result, "relationId", program.get("relationId")); put(result, "networkRefId", text(network, "refId"));
         put(result, "coilId", coilId); put(result, "writerIds", writerIds); put(result, "nodes", nodes); put(result, "samples", samples);
         put(result, "executionOrder", executionOrder);
+        put(result, "signalDependencies", dependencies); put(result, "simulated", false);
         put(result, "blockingContactIds", blockers); put(result, "issues", issues); put(result, "connections", connections);
         return result;
     }
@@ -489,12 +755,14 @@ public final class LadderRenderer {
         for (JsonElement pin : left) leftLabel = Math.max(leftLabel, measure(text(object(pin), "name"), 10));
         for (JsonElement pin : right) rightLabel = Math.max(rightLabel, measure(text(object(pin), "name"), 10));
         double half = Math.ceil(Math.max(Math.max(144, leftLabel + rightLabel + 30), Math.max(measure(title, 11) + 24, measure(join(types, " / "), 10) + 24)) / 2);
+        if (!eq(text(element, "equation"), "")) half = Math.max(half, Math.ceil((measure(text(element, "equation"), 10) + 24) / 2));
         double leftY = 0; double rightY = 0; double leftExtent = half; double rightExtent = half;
         for (JsonElement entry : left) { JsonObject pin = object(entry); put(pin, "y", leftY); leftY += number(pin, "rowHeight"); if (!flag(pin, "power")) leftExtent = Math.max(leftExtent, half + number(pin, "cardWidth") + 20); }
         for (JsonElement entry : right) { JsonObject pin = object(entry); put(pin, "y", rightY); rightY += number(pin, "rowHeight"); if (!flag(pin, "power")) rightExtent = Math.max(rightExtent, half + number(pin, "cardWidth") + 20); }
         JsonObject result = object();
         put(result, "left", left); put(result, "right", right); put(result, "types", types); put(result, "halfWidth", half);
         put(result, "top", length(types) > 0 ? -42 : -28); put(result, "bottom", Math.max(Math.max(leftY, rightY), 28) - 14);
+        if (!eq(text(element, "equation"), "")) put(result, "top", number(result, "top") - 16);
         String cmp = comparison(title);
         if (!eq(cmp, "")) {
             double extent = 0; half = Math.max(18, Math.max(Math.ceil(measure(join(types, " / "), 10) / 2) + 5, Math.ceil(measure(cmp, 11) / 2) + 5));
@@ -573,7 +841,7 @@ public final class LadderRenderer {
         return "<text x=\"" + numeric(x) + "\" y=\"" + numeric(y) + "\" text-anchor=\"" + anchor + "\" fill=\"" + fill + "\" font-size=\"" + numeric(size) + "\">" + escape(value) + "</text>";
     }
 
-    public static String drawInstruction(JsonObject element, JsonObject block, String stroke, String inputStroke) {
+    public static String drawInstruction(JsonObject element, JsonObject block, String stroke, String inputStroke, JsonObject calculation) {
         double half = number(block, "halfWidth"); double top = number(block, "top"); double bottom = number(block, "bottom");
         String svg = "<g font-family=\"Arial\">";
         if (has(block, "comparison")) {
@@ -594,9 +862,11 @@ public final class LadderRenderer {
             svg += "<rect x=\"" + numeric(-half) + "\" y=\"" + numeric(top) + "\" width=\"" + numeric(half * 2) + "\" height=\"" + numeric(-14 - top) + "\" fill=\"#c8cad7\"/>";
             svg += svgText(0, top + 12, "middle", "#15212b", 11, eq(text(element, "instruction"), "") ? text(element, "gate") : text(element, "instruction"));
             if (length(list(block, "types")) > 0) svg += svgText(0, top + 26, "middle", "#205c70", 10, join(list(block, "types"), " / "));
+            if (!eq(text(element, "equation"), "")) svg += svgText(0, -19, "middle", "#15212b", 10, text(element, "equation"));
             for (int side = -1; side <= 1; side += 2) for (JsonElement entry : list(block, side < 0 ? "left" : "right")) {
                 JsonObject pin = object(entry); double x = side * half; double y = number(pin, "y");
                 String pinStroke = flag(pin, "power") ? side < 0 ? inputStroke : stroke : "#e49a16";
+                if (flag(element, "disableENO") && eq(pinName(text(pin, "name")), "eno")) pinStroke = "#8993a3";
                 svg += "<g transform=\"translate(0," + numeric(y) + ")\"><title>" + escape(text(pin, "name") + ": " + join(list(pin, "connections"), "; ")) + "</title>";
                 svg += "<line x1=\"" + numeric(x) + "\" x2=\"" + numeric(x + side * 18) + "\" stroke-width=\"1.5\"" + wireStyle(pinStroke) + "/>";
                 String label = eq(text(pin, "direction"), "IN_OUT") ? "↔ " + text(pin, "name") : text(pin, "name");
@@ -610,10 +880,11 @@ public final class LadderRenderer {
                 svg += "</g>";
             }
         }
+        if (eq(text(element, "instruction"), "CALCULATE") || eq(text(element, "instruction"), "OR")) svg += svgText(0, bottom + 16, "middle", "#155b8c", 11, "OUT: " + (eq(text(calculation, "status"), "OK") ? eq(text(element, "instruction"), "OR") ? text(calculation, "value") : numeric(number(calculation, "value")) : "UNKNOWN"));
         return svg + "</g>";
     }
 
-    public static double halfWidth(JsonObject element) { return eq(text(element, "kind"), "OR") || eq(text(element, "kind"), "CONTACT") || eq(text(element, "kind"), "COIL") ? 70 : 18; }
+    public static double halfWidth(JsonObject element) { return eq(text(element, "kind"), "OR") || eq(text(element, "kind"), "CONTACT") || eq(text(element, "kind"), "COIL") || eq(text(element, "kind"), "NOT") ? 70 : 18; }
 
     public static String renderSvg(JsonObject program, JsonObject network, JsonObject snapshot) {
         JsonObject drawing = scene(program, network); JsonObject layout = child(drawing, "layout"); JsonObject blocks = child(drawing, "blocks");
@@ -660,11 +931,16 @@ public final class LadderRenderer {
                 String leads = coil ? "M -18 0 H -12 M 12 0 H 18" : "M -18 0 H -6 M 6 0 H 18";
                 svg += "<g stroke=\"" + symbolStroke + "\" stroke-width=\"2\" fill=\"none\"><path d=\"" + leads + "\"" + wireStyle(symbolStroke) + "/><path d=\"" + path + "\"/>";
                 if (negated) svg += "<path d=\"M -10 12 L 10 -12\"/>";
+                if (coil && !eq(coilMode(element), "")) svg += svgText(0, 4, "middle", symbolStroke, 11, coilMode(element));
                 svg += "</g>";
             } else if (eq(kind, "OR")) svg += "<line x1=\"-70\" x2=\"0\"" + wireStyle(stateColor(text(node, "input"))) + " stroke-width=\"2\"/><line x1=\"0\" x2=\"70\"" + wireStyle(stroke) + " stroke-width=\"2\"/><circle r=\"3\" fill=\"" + stroke + "\"/>";
-            else if (has(blocks, id)) svg += drawInstruction(element, child(blocks, id), stroke, stateColor(text(node, "input")));
+            else if (eq(kind, "NOT")) {
+                svg += "<line x1=\"-70\" x2=\"-18\"" + wireStyle(stateColor(text(node, "input"))) + " stroke-width=\"2\"/><line x1=\"18\" x2=\"70\"" + wireStyle(stroke) + " stroke-width=\"2\"/>";
+                svg += "<path d=\"M -18 -11 V 11 M 18 -11 V 11\" stroke=\"#15212b\" stroke-width=\"2\"/>" + svgText(0, 4, "middle", "#15212b", 10, "NOT");
+            }
+            else if (has(blocks, id)) svg += drawInstruction(element, child(blocks, id), stroke, stateColor(text(node, "input")), child(node, "calculation"));
             else svg += "<rect x=\"-18\" y=\"-14\" width=\"36\" height=\"28\" fill=\"#fff3d4\" stroke=\"#b67b17\"/><text text-anchor=\"middle\" y=\"4\" fill=\"#80500b\" font-size=\"11\">?</text>";
-            if (!eq(kind, "OR") && !has(blocks, id)) {
+            if (!eq(kind, "OR") && !eq(kind, "NOT") && !has(blocks, id)) {
                 svg += "<g font-size=\"12\" text-anchor=\"middle\" fill=\"#007e9b\"><text y=\"-52\">" + escape(text(symbol, "address")) + "</text>";
                 int split = stringLength(label) < 28 ? stringLength(label) : lastDot(label) > 0 ? lastDot(label) + 1 : 27;
                 svg += "<text y=\"-36\">" + escape(slice(label, 0, split)) + "</text>";
