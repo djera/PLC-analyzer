@@ -69,7 +69,9 @@ public final class ElementRegistry {
         FACTORIES.put("CMP <>", NotEqualElement::new);
         FACTORIES.put("NE", NotEqualElement::new);
         FACTORIES.put("CMP >=", GreaterOrEqualElement::new);
+        FACTORIES.put("Ge", GreaterOrEqualElement::new);
         FACTORIES.put("CMP <=", LessOrEqualElement::new);
+        FACTORIES.put("Le", LessOrEqualElement::new);
         FACTORIES.put("CMP >", GreaterThanElement::new);
         FACTORIES.put("Gt", GreaterThanElement::new);
         FACTORIES.put("CMP <", LessThanElement::new);

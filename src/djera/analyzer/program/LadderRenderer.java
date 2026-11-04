@@ -246,7 +246,7 @@ public final class LadderRenderer {
         double first = floating(a, eq(type, "real")); double second = floating(b, eq(type, "real"));
         if (!finite(first) || !finite(second)) return "UNKNOWN";
         String op = comparison(text(element, "instruction"));
-        return (eq(op, ">") ? first > second : first < second) ? "ON" : "OFF";
+        return (eq(op, ">") ? first > second : eq(op, ">=") ? first >= second : eq(op, "<=") ? first <= second : first < second) ? "ON" : "OFF";
     }
 
     public static String localKey(JsonObject program, String refId) {
@@ -521,7 +521,7 @@ public final class LadderRenderer {
                 expected = eq(input, "ON") ? written : eq(input, "OFF") ? previous : eq(previous, written) ? written : "UNKNOWN";
             }
         }
-        else if (eq(comparison(text(element, "instruction")), ">") || eq(comparison(text(element, "instruction")), "<")) {
+        else if (eq(comparison(text(element, "instruction")), ">") || eq(comparison(text(element, "instruction")), "<") || eq(comparison(text(element, "instruction")), ">=") || eq(comparison(text(element, "instruction")), "<=")) {
             condition = floatingComparison(program, element, samples, dataValues);
             JsonArray states = array(); add(states, input); add(states, condition); output = all(states);
             if (eq(condition, "UNKNOWN")) add(issues, "Comparison " + id + " requires known finite REAL or LREAL operands");

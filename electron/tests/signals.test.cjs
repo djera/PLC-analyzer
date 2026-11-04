@@ -164,7 +164,7 @@ test('execution order resolves successive local coils before lower-row contacts'
   assert.equal(result.snapshot.nodes.later.expectedValue, 'OFF');
   assert.equal(result.snapshot.nodes['40'].operand.state, 'ON');
 });
-test('Gt and Lt evaluate finite REAL operands with strict comparison and incoming rung power', () => {
+test('Gt, Lt, Ge and Le evaluate REAL comparisons including equality and incoming rung power', () => {
   const input = fixture();
   input.program.symbols.a = { name: 'ActualPosition', type: 'REAL', memAddress: 'a', address: '%DB1.DBD0' };
   input.program.symbols.b = { name: '2.5', type: 'REAL', scope: 'Constant' };
@@ -185,6 +185,16 @@ test('Gt and Lt evaluate finite REAL operands with strict comparison and incomin
   assert.equal(result.snapshot.nodes['10'].expectedValue, 'ON');
   input.readings.a.actualValue = '2.5';
   assert.equal(compare(input).snapshot.nodes['10'].expectedValue, 'OFF');
+  input.program.symbols.b.name = '2.5';
+  for (const [gate, instruction, below, above] of [['Ge', 'CMP >=', 'OFF', 'ON'], ['Le', 'CMP <=', 'ON', 'OFF']]) {
+    element.gate = gate; element.instruction = instruction;
+    input.readings.a.actualValue = '2.5';
+    assert.equal(compare(input).snapshot.nodes['10'].expectedValue, 'ON');
+    input.readings.a.actualValue = '1.5';
+    assert.equal(compare(input).snapshot.nodes['10'].expectedValue, below);
+    input.readings.a.actualValue = '3.5';
+    assert.equal(compare(input).snapshot.nodes['10'].expectedValue, above);
+  }
   element.gate = 'Lt'; element.instruction = 'CMP <'; input.readings.a.actualValue = '-1.25';
   assert.equal(compare(input).snapshot.nodes['10'].expectedValue, 'ON');
   input.readings.enable.actualValue = 'false';

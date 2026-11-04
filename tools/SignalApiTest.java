@@ -50,8 +50,8 @@ public final class SignalApiTest {
     }
 
     private static void gateAliases() throws Exception {
-        String[] gates = { "Gt", "Lt", "RCoil", "SCoil", "Calc", "Or", "Not" };
-        String[] instructions = { "CMP >", "CMP <", "---( R )---", "---( S )---", "CALCULATE", "OR", "--|NOT|--" };
+        String[] gates = { "Gt", "Lt", "RCoil", "SCoil", "Calc", "Or", "Not", "Ge", "Le" };
+        String[] instructions = { "CMP >", "CMP <", "---( R )---", "---( S )---", "CALCULATE", "OR", "--|NOT|--", "CMP >=", "CMP <=" };
         ObjectMapper mapper = new ObjectMapper();
         for (int i = 0; i < gates.length; i++) {
             ObjectNode document = mapper.createObjectNode();
@@ -72,8 +72,8 @@ public final class SignalApiTest {
             check(parsed.kind == (i == 6 ? ProgramNode.ElementKind.NOT : i < 2 || i >= 4 ? ProgramNode.ElementKind.FUNCTION : ProgramNode.ElementKind.COIL), gates[i] + " recognized");
             check(parsed.instruction.equals(instructions[i]) && parsed.logicImplemented, gates[i] + " maps to existing implementation");
             check(ElementRegistry.create(gates[i]).instruction.equals(instructions[i]), gates[i] + " runtime alias");
-            if (i < 4 || i == 6) check(parsed.powerInputs.contains("in") && parsed.powerOutputs.contains("out"), gates[i] + " ladder power pins");
-            if (i < 2) {
+            if (i < 4 || i >= 6) check(parsed.powerInputs.contains("in") && parsed.powerOutputs.contains("out"), gates[i] + " ladder power pins");
+            if (i < 2 || i >= 7) {
                 check(parsed.pinAliases.get("pre").equals("in"), gates[i] + " power input alias");
                 check(parsed.pinAliases.get("in1").equals("<Operand1>"), gates[i] + " data pin alias");
             } else if (i < 4) check(parsed.pinAliases.get("<Operand>").equals("operand"), gates[i] + " coil operand alias");
