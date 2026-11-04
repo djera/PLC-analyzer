@@ -670,12 +670,14 @@ public final class LadderRenderer {
         JsonObject nodes = child(snapshot, "nodes");
         if (!has(nodes, id)) return stateColor("UNKNOWN");
         String state = text(child(nodes, id), "output");
-        return stateColor(state);
+        return wireColor(state);
     }
 
     public static String stateColor(String state) { return eq(state, "ON") ? "#32e600" : eq(state, "OFF") ? "#e53935" : "#cbd0d8"; }
 
-    public static String wireStyle(String stroke) { return " stroke=\"" + stroke + "\" stroke-linecap=\"round\"" + (eq(stroke, "#cbd0d8") ? " stroke-dasharray=\"3 4\"" : ""); }
+    public static String wireColor(String state) { return eq(state, "OFF") ? "#2455ff" : stateColor(state); }
+
+    public static String wireStyle(String stroke) { return " stroke=\"" + stroke + "\" stroke-linecap=\"round\"" + (eq(stroke, "#2455ff") || eq(stroke, "#cbd0d8") ? " stroke-dasharray=\"3 4\"" : ""); }
 
     public static JsonArray wrapSignal(String value) {
         JsonArray lines = array(); String line = ""; int offset = 0;
@@ -894,7 +896,7 @@ public final class LadderRenderer {
                 nextTop = Math.max(nextTop, number(position, "y") + (has(blocks, id) ? number(block, "bottom") : 35) + 35);
             }
         }
-        put(layout, "height", nextTop);
+        put(layout, "height", Math.max(185, nextTop));
         JsonObject result = object(); put(result, "layout", layout); put(result, "blocks", blocks); return result;
     }
 
@@ -995,7 +997,7 @@ public final class LadderRenderer {
             String stroke = color(id, snapshot); JsonObject node = child(child(snapshot, "nodes"), id);
             String symbolStroke = stateColor(has(node, "operand") ? text(child(node, "operand"), "state") : "UNKNOWN");
             boolean pContact = eq(text(element, "instruction"), "--|P|--") || eq(text(element, "gate"), "PContact");
-            if (pContact) symbolStroke = stroke;
+            if (pContact) symbolStroke = stateColor(text(node, "output"));
             svg += "<g data-element-id=\"" + escape(id) + "\" transform=\"translate(" + numeric(number(point, "x")) + "," + numeric(number(point, "y")) + ")\"";
             if (coil) svg += " role=\"button\" tabindex=\"0\" aria-label=\"Explain coil " + escape(label) + "\" style=\"cursor:pointer\"";
             svg += "><title>" + escape(text(symbol, "address") + " " + label) + "</title>";
@@ -1003,7 +1005,7 @@ public final class LadderRenderer {
             if (contains(list(snapshot, "blockingContactIds"), id)) svg += "<rect x=\"-30\" y=\"-18\" width=\"60\" height=\"36\" rx=\"5\" fill=\"#edf0f3\" stroke=\"#2455ff\"/>";
             if (contains(list(snapshot, "writerIds"), id) || eq(text(snapshot, "coilId"), id)) svg += "<rect x=\"-29\" y=\"-19\" width=\"58\" height=\"38\" rx=\"5\" fill=\"#eef3ff\" stroke=\"#497bcc\"/>";
             if (eq(kind, "CONTACT") || coil) {
-                svg += "<line x1=\"-70\" x2=\"-18\"" + wireStyle(stateColor(text(node, "input"))) + " stroke-width=\"2\"/><line x1=\"18\" x2=\"70\"" + wireStyle(stroke) + " stroke-width=\"2\"/>";
+                svg += "<line x1=\"-70\" x2=\"-18\"" + wireStyle(wireColor(text(node, "input"))) + " stroke-width=\"2\"/><line x1=\"18\" x2=\"70\"" + wireStyle(stroke) + " stroke-width=\"2\"/>";
                 String path = coil ? "M -7 -12 Q -18 0 -7 12 M 7 -12 Q 18 0 7 12" : pContact ? "M -12 -11 V 11 M 12 -11 V 11" : "M -6 -11 V 11 M 6 -11 V 11";
                 String leads = coil || pContact ? "M -18 0 H -12 M 12 0 H 18" : "M -18 0 H -6 M 6 0 H 18";
                 svg += "<g stroke=\"" + symbolStroke + "\" stroke-width=\"2\" fill=\"none\"><path d=\"" + leads + "\"" + wireStyle(symbolStroke) + "/><path d=\"" + path + "\"/>";
@@ -1011,12 +1013,12 @@ public final class LadderRenderer {
                 if (coil && !eq(coilMode(element), "")) svg += "<text x=\"0\" y=\"4\" text-anchor=\"middle\" font-size=\"11\" font-weight=\"normal\" stroke=\"none\" fill=\"" + symbolStroke + "\">" + coilMode(element) + "</text>";
                 if (pContact) svg += "<text x=\"0\" y=\"4\" text-anchor=\"middle\" font-size=\"11\" font-weight=\"normal\" stroke=\"none\" fill=\"" + symbolStroke + "\">P</text>";
                 svg += "</g>";
-            } else if (eq(kind, "OR")) svg += "<line x1=\"-70\" x2=\"0\"" + wireStyle(stateColor(text(node, "input"))) + " stroke-width=\"2\"/><line x1=\"0\" x2=\"70\"" + wireStyle(stroke) + " stroke-width=\"2\"/><circle r=\"3\" fill=\"" + stroke + "\"/>";
+            } else if (eq(kind, "OR")) svg += "<line x1=\"-70\" x2=\"0\"" + wireStyle(wireColor(text(node, "input"))) + " stroke-width=\"2\"/><line x1=\"0\" x2=\"70\"" + wireStyle(stroke) + " stroke-width=\"2\"/><circle r=\"3\" fill=\"" + stroke + "\"/>";
             else if (eq(kind, "NOT")) {
-                svg += "<line x1=\"-70\" x2=\"-18\"" + wireStyle(stateColor(text(node, "input"))) + " stroke-width=\"2\"/><line x1=\"18\" x2=\"70\"" + wireStyle(stroke) + " stroke-width=\"2\"/>";
+                svg += "<line x1=\"-70\" x2=\"-18\"" + wireStyle(wireColor(text(node, "input"))) + " stroke-width=\"2\"/><line x1=\"18\" x2=\"70\"" + wireStyle(stroke) + " stroke-width=\"2\"/>";
                 svg += "<path d=\"M -18 -11 V 11 M 18 -11 V 11\" stroke=\"#15212b\" stroke-width=\"2\"/>" + svgText(0, 4, "middle", "#15212b", 10, "NOT");
             }
-            else if (has(blocks, id)) svg += drawInstruction(element, child(blocks, id), stroke, stateColor(text(node, "input")), child(node, "calculation"));
+            else if (has(blocks, id)) svg += drawInstruction(element, child(blocks, id), stroke, wireColor(text(node, "input")), child(node, "calculation"));
             else svg += "<rect x=\"-18\" y=\"-14\" width=\"36\" height=\"28\" fill=\"#fff3d4\" stroke=\"#b67b17\"/><text text-anchor=\"middle\" y=\"4\" fill=\"#80500b\" font-size=\"11\">?</text>";
             if (!eq(kind, "OR") && !eq(kind, "NOT") && !has(blocks, id)) {
                 svg += "<g font-size=\"12\" text-anchor=\"middle\" fill=\"#007e9b\"><text y=\"-52\">" + escape(text(symbol, "address")) + "</text>";

@@ -365,7 +365,7 @@ public final class ProgramNodeParser {
         System.out.printf("------------ RAW NETWORK END: FC=%d network=%d refId=%s ----------%n",
                 blockNumber, network.position, network.refId);
         JsonNode diagram = source.path("FlgNet");
-        if (!"LAD_CLASSIC".equals(network.language) || !diagram.isObject())
+        if (!"LAD_CLASSIC".equals(network.language))
             network.issues.add("Unsupported diagram language: " + network.language);
 
         ProgramNode.Element rail = new ProgramNode.Element();
