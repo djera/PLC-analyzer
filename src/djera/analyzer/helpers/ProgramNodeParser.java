@@ -343,9 +343,9 @@ public final class ProgramNodeParser {
                 element.templateValues.put(attribute(template, "Name"), template.has("@Value") ? attribute(template, "Value") : text(template));
             configurePins(element);
             network.elements.put(element.id, element);
-            System.out.printf("Fetched program element: program=%s block=%d network=%d refId=%s element=%s gate=%s kind=%s instruction=%s class=%s templates=%s%n",
-                    programName, blockNumber, network.position, network.refId, element.id, element.gate,
-                    element.kind, element.instruction, element.instructionClass, element.templateValues);
+//            System.out.printf("Fetched program element: program=%s block=%d network=%d refId=%s element=%s gate=%s kind=%s instruction=%s class=%s templates=%s%n",
+//                    programName, blockNumber, network.position, network.refId, element.id, element.gate,
+//                    element.kind, element.instruction, element.instructionClass, element.templateValues);
             if (element.kind == ElementKind.UNKNOWN) {
                 System.out.printf("UNKNOWN program element: program=%s block=%d network=%d element=%s gate=%s json=%s%n",
                         programName, blockNumber, network.position, element.id, element.gate, part.toString());
