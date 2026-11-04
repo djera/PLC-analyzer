@@ -505,7 +505,7 @@ const orBits = (first, second, width) => {
         else if (eq(kind, "CONTACT")) {
             condition = has(operand, "state") ? text(operand, "state") : "UNKNOWN";
             if (negated) condition = invert(condition);
-            let states = array(); add(states, input); add(states, condition); output = all(states);
+            let states = array(); add(states, input); add(states, condition); output = eq(input, "UNKNOWN") || eq(condition, "UNKNOWN") ? "UNKNOWN" : all(states);
         } else if (eq(kind, "COIL")) {
             output = input; expected = negated ? invert(input) : input;
             let mode = coilMode(element);
@@ -651,7 +651,7 @@ const orBits = (first, second, width) => {
         return wireColor(state);
     }
 
-    export function stateColor(state) { return eq(state, "ON") ? "#32e600" : eq(state, "OFF") ? "#e53935" : "#cbd0d8"; }
+    export function stateColor(state) { return eq(state, "ON") ? "#32e600" : eq(state, "OFF") ? "#2455ff" : "#cbd0d8"; }
 
     export function wireColor(state) { return eq(state, "OFF") ? "#2455ff" : stateColor(state); }
 
@@ -974,9 +974,12 @@ const orBits = (first, second, width) => {
             let negated = contains(list(element, "negatedPins"), "operand");
             let label = text(symbol, "name"); if (eq(label, "")) label = eq(kind, "OR") ? "" : text(element, "gate");
             let stroke = color(id, snapshot); let node = child(child(snapshot, "nodes"), id);
-            let symbolStroke = stateColor(has(node, "operand") ? text(child(node, "operand"), "state") : "UNKNOWN");
             let pContact = eq(text(element, "instruction"), "--|P|--") || eq(text(element, "gate"), "PContact");
-            if (pContact) symbolStroke = stateColor(text(node, "output"));
+            let displayState = has(node, "operand") ? text(child(node, "operand"), "state") : "UNKNOWN";
+            if (coil) displayState = has(node, "expectedValue") ? text(node, "expectedValue") : "UNKNOWN";
+            if (eq(kind, "CONTACT") && !pContact && negated) displayState = invert(displayState);
+            let symbolStroke = eq(kind, "CONTACT") ? wireColor(displayState) : stateColor(displayState);
+            if (pContact) symbolStroke = wireColor(text(node, "output"));
             svg += "<g data-element-id=\"" + escape(id) + "\" transform=\"translate(" + numeric(number(point, "x")) + "," + numeric(number(point, "y")) + ")\"";
             if (coil) svg += " role=\"button\" tabindex=\"0\" aria-label=\"Explain coil " + escape(label) + "\" style=\"cursor:pointer\"";
             svg += "><title>" + escape(text(symbol, "address") + " " + label) + "</title>";
@@ -987,8 +990,8 @@ const orBits = (first, second, width) => {
                 svg += "<line x1=\"-70\" x2=\"-18\"" + wireStyle(wireColor(text(node, "input"))) + " stroke-width=\"2\"/><line x1=\"18\" x2=\"70\"" + wireStyle(stroke) + " stroke-width=\"2\"/>";
                 let path = coil ? "M -7 -12 Q -18 0 -7 12 M 7 -12 Q 18 0 7 12" : pContact ? "M -12 -11 V 11 M 12 -11 V 11" : "M -6 -11 V 11 M 6 -11 V 11";
                 let leads = coil || pContact ? "M -18 0 H -12 M 12 0 H 18" : "M -18 0 H -6 M 6 0 H 18";
-                svg += "<g stroke=\"" + symbolStroke + "\" stroke-width=\"2\" fill=\"none\"><path d=\"" + leads + "\"" + wireStyle(symbolStroke) + "/><path d=\"" + path + "\"/>";
-                if (negated) svg += "<path d=\"M -10 12 L 10 -12\"/>";
+                svg += "<g stroke=\"" + symbolStroke + "\" stroke-width=\"2\" fill=\"none\"><path d=\"" + leads + "\"" + wireStyle(symbolStroke) + "/><path d=\"" + path + "\"" + wireStyle(symbolStroke) + "/>";
+                if (negated) svg += "<path d=\"M -10 12 L 10 -12\"" + wireStyle(symbolStroke) + "/>";
                 if (coil && !eq(coilMode(element), "")) svg += "<text x=\"0\" y=\"4\" text-anchor=\"middle\" font-size=\"11\" font-weight=\"normal\" stroke=\"none\" fill=\"" + symbolStroke + "\">" + coilMode(element) + "</text>";
                 if (pContact) svg += "<text x=\"0\" y=\"4\" text-anchor=\"middle\" font-size=\"11\" font-weight=\"normal\" stroke=\"none\" fill=\"" + symbolStroke + "\">P</text>";
                 svg += "</g>";
@@ -1007,8 +1010,7 @@ const orBits = (first, second, width) => {
                 svg += "</g>";
             }
             if (has(node, "operand") || coil) {
-                svg += "<text y=\"30\" text-anchor=\"middle\" fill=\"#5b6778\" font-size=\"10\">Value: " + escape(text(child(node, "operand"), "state"));
-                if (coil && !eq(text(child(node, "operand"), "state"), text(node, "expectedValue"))) svg += " · expected: " + escape(text(node, "expectedValue"));
+                svg += "<text y=\"30\" text-anchor=\"middle\" fill=\"#5b6778\" font-size=\"10\">Value: " + escape(displayState);
                 svg += "</text>";
             }
             if (flag(point, "terminal")) svg += "<line x1=\"" + numeric(has(blocks, id) ? number(child(blocks, id), "halfWidth") : halfWidth(element)) + "\" x2=\"" + numeric(has(blocks, id) ? number(child(blocks, id), "halfWidth") + 28 : width - 30 - number(point, "x")) + "\"" + wireStyle(stroke) + " stroke-width=\"2\"/>";
