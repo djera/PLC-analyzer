@@ -1,12 +1,9 @@
 package djera.session.manager;
 
-import java.io.*;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.*;
 import java.util.*;
-import java.util.concurrent.*;
 import com.google.gson.*;
 import djera.analyzer.models.*;
+import djera.analyzer.program.LadderRenderer;
 
 public final class SignalExplorer {
     public static final class Reference {
@@ -41,37 +38,50 @@ public final class SignalExplorer {
         return result;
     }
 
-    public static JsonElement render(Map<String, Object> payload) throws IOException {
-        String executable = System.getenv("EXPLORE_SIGNAL_NODE");
-        if (executable == null || executable.isEmpty()) executable = "node";
-        String script = System.getenv("EXPLORE_SIGNAL_RENDERER");
-        if (script == null || script.isEmpty()) script = "electron/renderer/exploreSignal.cjs";
-        if (!Files.isRegularFile(Paths.get(script))) throw new IOException("Explore renderer missing; build the Electron renderer first");
-        ProcessBuilder builder = new ProcessBuilder(executable, script);
-        builder.environment().put("ELECTRON_RUN_AS_NODE", "1");
-        Process process = builder.start();
-        CompletableFuture<String> output = CompletableFuture.supplyAsync(() -> read(process.getInputStream()));
-        CompletableFuture<String> errors = CompletableFuture.supplyAsync(() -> read(process.getErrorStream()));
-        try {
-            try (Writer writer = new OutputStreamWriter(process.getOutputStream(), StandardCharsets.UTF_8)) {
-                new Gson().toJson(payload, writer);
+    @SuppressWarnings("unchecked")
+    public static JsonElement render(Map<String, Object> payload) {
+        Gson gson = new Gson();
+        Map<String, List<Reference>> groups = new LinkedHashMap<>();
+        for (Reference writer : (List<Reference>) payload.get("writers")) {
+            String key = writer.program.relationId + "|" + writer.network.refId;
+            groups.computeIfAbsent(key, ignored -> new ArrayList<>()).add(writer);
+        }
+        JsonObject readings = gson.toJsonTree(payload.get("readings")).getAsJsonObject();
+        double capturedAt = ((Number) payload.get("capturedAt")).doubleValue();
+        boolean connected = Boolean.TRUE.equals(payload.get("connected"));
+        JsonArray images = new JsonArray();
+        for (List<Reference> writers : groups.values()) {
+            Reference first = writers.get(0);
+            JsonObject program = gson.toJsonTree(first.program).getAsJsonObject();
+            JsonObject network = gson.toJsonTree(first.network).getAsJsonObject();
+            Set<String> ids = new LinkedHashSet<>();
+            JsonArray locations = new JsonArray();
+            for (Reference writer : writers) {
+                ids.add(writer.elementId);
+                JsonObject location = new JsonObject();
+                location.addProperty("elementId", writer.elementId); location.addProperty("pin", writer.pin);
+                locations.add(location);
             }
-            if (!process.waitFor(15, TimeUnit.SECONDS)) throw new IOException("Explore renderer timed out");
-            String json = output.get(2, TimeUnit.SECONDS);
-            if (process.exitValue() != 0) throw new IOException("Explore renderer failed: " + errors.get(2, TimeUnit.SECONDS));
-            return JsonParser.parseString(json);
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt(); throw new IOException("Explore interrupted", e);
-        } catch (ExecutionException | TimeoutException e) {
-            throw new IOException("Explore renderer failed", e);
-        } finally { process.destroyForcibly(); }
-    }
-
-    private static String read(InputStream input) {
-        try (Reader reader = new InputStreamReader(input, StandardCharsets.UTF_8)) {
-            StringBuilder result = new StringBuilder(); char[] buffer = new char[4096]; int count;
-            while ((count = reader.read(buffer)) != -1) result.append(buffer, 0, count);
-            return result.toString();
-        } catch (IOException e) { throw new CompletionException(e); }
+            JsonArray writerIds = gson.toJsonTree(ids).getAsJsonArray();
+            JsonObject snapshot = LadderRenderer.captureSnapshot(program, network, writerIds, readings, connected, capturedAt);
+            JsonArray issues = snapshot.getAsJsonArray("issues");
+            for (String issue : first.network.issues) issues.add(issue);
+            for (JsonElement issue : LadderRenderer.layoutNetwork(network).getAsJsonArray("issues")) issues.add(issue);
+            issues.add("Latest observed readings may span PLC scans; cross-call and instance context are not traced.");
+            JsonObject image = new JsonObject();
+            image.addProperty("blockName", first.program.name); image.addProperty("blockNumber", first.program.blockNumber);
+            image.addProperty("relationId", first.program.relationId); image.addProperty("networkRefId", first.network.refId);
+            image.addProperty("networkPosition", first.network.position); image.add("writers", locations);
+            image.add("snapshot", snapshot); image.addProperty("svg", LadderRenderer.renderSvg(program, network, snapshot));
+            images.add(image);
+        }
+        JsonObject result = new JsonObject();
+        result.addProperty("ip", String.valueOf(payload.get("ip")));
+        result.addProperty("memAddress", String.valueOf(payload.get("memAddress")));
+        result.add("capturedAt", gson.toJsonTree(payload.get("capturedAt"))); result.add("images", images);
+        JsonArray issues = new JsonArray();
+        if (images.size() == 0) issues.add("No bound writer found; local parameters and instance context are not traced.");
+        result.add("issues", issues);
+        return result;
     }
 }

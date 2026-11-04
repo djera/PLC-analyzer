@@ -10,7 +10,7 @@ export default function LadderDiagram({ program, network, snapshot, onSelectCoil
   const svgRef = useRef(null);
   const layout = useMemo(() => layoutNetwork(network), [network]);
   const saveImage = () => {
-    const xml = new XMLSerializer().serializeToString(svgRef.current);
+    const xml = new XMLSerializer().serializeToString(svgRef.current.querySelector('svg'));
     const url = URL.createObjectURL(new Blob([xml], { type: 'image/svg+xml;charset=utf-8' }));
     const link = document.createElement('a');
     link.href = url;

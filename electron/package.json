@@ -7,6 +7,8 @@
   "main": "electron/main.cjs",
   "scripts": {
     "sync:iba": "node scripts/sync-iba.mjs",
+    "generate:ladder": "node scripts/generate-ladder.mjs",
+    "test:signals": "node --test tests/signals.test.cjs",
     "build": "node scripts/build.mjs",
     "start": "electron .",
     "test": "node --test tests/core.test.cjs",
@@ -49,7 +51,6 @@
       "package.json"
     ],
     "extraResources": [
-      { "from": "renderer/exploreSignal.cjs", "to": "core/exploreSignal.cjs" },
       {
         "from": "resources/core",
         "to": "core",

@@ -49,10 +49,7 @@ class CoreSupervisor {
       // Java 21 needs this narrowly scoped compatibility opening.
       this.child = spawn(java, ['--add-opens=java.base/java.util=ALL-UNNAMED', '-jar', jar], {
         // PublicKeyLoader resolves resources/keys from the application folder.
-        cwd: path.dirname(this.resourcePath), env: { ...process.env, PROPERTIES: config, EXPLORE_SIGNAL_NODE: process.execPath,
-          EXPLORE_SIGNAL_RENDERER: fs.existsSync(path.join(this.resourcePath, 'core', 'exploreSignal.cjs'))
-            ? path.join(this.resourcePath, 'core', 'exploreSignal.cjs')
-            : path.join(__dirname, '..', 'renderer', 'exploreSignal.cjs') },
+        cwd: path.dirname(this.resourcePath), env: { ...process.env, PROPERTIES: config },
         windowsHide: true, stdio: ['ignore', fd, fd]
       });
     } finally { fs.closeSync(fd); }
