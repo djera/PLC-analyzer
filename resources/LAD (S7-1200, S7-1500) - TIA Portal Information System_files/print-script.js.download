@@ -1,0 +1,46 @@
+function isolateSvgs(element) {
+    const svgNodes = Array.from(element.querySelectorAll(".ft-svg-container"))
+    svgNodes.forEach(svgNode => {
+        Array.from(svgNode.children).forEach(svg => {
+            let img = document.createElement("img");
+            img.src = `data:image/svg+xml,${encodeURIComponent(new XMLSerializer().serializeToString(svg))}`;
+            svgNode.replaceChild(img, svg);
+        })
+    })
+}
+
+async function executeCustomizationScript() {
+    if (typeof window.FluidTopicsPdfCustomization === "function") {
+        await window.FluidTopicsPdfCustomization()
+    }
+}
+
+async function triggerPrint() {
+    try {
+        await executeCustomizationScript()
+    } catch (e) {
+        console.error("An error occurred in FluidTopicsPdfCustomization", e)
+    }
+    setTimeout(function () {
+        window.print()
+    }, 300)
+}
+
+if (window.Paged === undefined) {
+    document.addEventListener("DOMContentLoaded", function () {
+        isolateSvgs(document)
+        triggerPrint()
+    }, false)
+} else {
+    class PrintHandler extends Paged.Handler {
+        afterPreview(pages) {
+            triggerPrint()
+        }
+
+        beforeParsed(content) {
+            isolateSvgs(content)
+        }
+    }
+
+    Paged.registerHandlers(PrintHandler)
+}
