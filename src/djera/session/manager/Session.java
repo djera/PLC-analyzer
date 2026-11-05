@@ -76,6 +76,23 @@ public class Session extends RealtimeSerializable implements Serializable, WebSt
         result.put("addressBookReady", rootObject != null && rootObject.addressBookCompiled);
         result.put("flatList", new LinkedHashMap<>(flatList));
         result.put("programNodes", new ArrayList<>(programNodes));
+        Map<String, List<Map<String, Object>>> writers = new LinkedHashMap<>();
+        for (Map.Entry<String, List<SignalExplorer.Reference>> entry : signalWriters.entrySet()) {
+            List<Map<String, Object>> references = new ArrayList<>();
+            for (SignalExplorer.Reference reference : entry.getValue()) {
+                Map<String, Object> writer = new LinkedHashMap<>();
+                writer.put("programRelationId", reference.program.relationId);
+                writer.put("programName", reference.program.name);
+                writer.put("blockNumber", reference.program.blockNumber);
+                writer.put("networkRefId", reference.network.refId);
+                writer.put("networkPosition", reference.network.position);
+                writer.put("elementId", reference.elementId);
+                writer.put("pin", reference.pin);
+                references.add(writer);
+            }
+            writers.put(entry.getKey(), references);
+        }
+        result.put("signalWriters", writers);
         return result;
     }
 
