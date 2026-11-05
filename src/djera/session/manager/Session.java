@@ -70,6 +70,15 @@ public class Session extends RealtimeSerializable implements Serializable, WebSt
 
     public DBValue findSignal(String address) { return flatList.get(address); }
 
+    public synchronized Map<String, Object> getMachineData() {
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("ip", ip);
+        result.put("addressBookReady", rootObject != null && rootObject.addressBookCompiled);
+        result.put("flatList", new LinkedHashMap<>(flatList));
+        result.put("programNodes", new ArrayList<>(programNodes));
+        return result;
+    }
+
     public synchronized java.util.concurrent.CompletableFuture<Object> readSignal(DBValue value) {
         return enqueueSignalRead(new ArrayList<>(Collections.singletonList(value)), false);
     }

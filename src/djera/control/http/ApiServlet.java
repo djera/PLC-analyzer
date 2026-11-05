@@ -3,6 +3,9 @@ package djera.control.http;
 //import djera.analyzer.models.TraceSignalsRequest;
 
 import java.io.IOException;
+import java.io.OutputStreamWriter;
+import java.nio.charset.StandardCharsets;
+import java.util.zip.GZIPOutputStream;
 import java.sql.SQLException;
 import java.util.Collections;
 import java.util.UUID;
@@ -13,6 +16,8 @@ import javax.servlet.http.HttpServletRequest;
 import javax.servlet.http.HttpServletResponse;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
+import com.google.gson.ExclusionStrategy;
+import com.google.gson.FieldAttributes;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParseException;
@@ -32,6 +37,13 @@ public final class ApiServlet extends HttpServlet {
     private final Supplier<SessionManager> managerSupplier;
     private final Gson gson = new GsonBuilder().serializeNulls().create();
     private final Gson dbGson = new GsonBuilder().setPrettyPrinting().create();
+    private final Gson machineGson = new GsonBuilder().serializeNulls().setPrettyPrinting()
+        .addSerializationExclusionStrategy(new ExclusionStrategy() {
+            @Override public boolean shouldSkipField(FieldAttributes field) {
+                return field.getDeclaringClass() == DBValue.class && "children".equals(field.getName());
+            }
+            @Override public boolean shouldSkipClass(Class<?> type) { return false; }
+        }).create();
 
     public ApiServlet(Supplier<SessionManager> managerSupplier) {
         this.managerSupplier = managerSupplier;
@@ -40,6 +52,10 @@ public final class ApiServlet extends HttpServlet {
     @Override
     protected void doGet(HttpServletRequest request, HttpServletResponse response) throws IOException {
         prepareJsonResponse(response);
+        if ("/getMachineData".equals(request.getPathInfo())) {
+            handleMachineData(request, response);
+            return;
+        }
         if (!"/getSessionList".equals(request.getPathInfo()) && !"/getSignalList".equals(request.getPathInfo()) && !"/getSignalData".equals(request.getPathInfo())) {
             error(response, HttpServletResponse.SC_NOT_FOUND, "Unknown API endpoint");
             return;
@@ -160,6 +176,32 @@ public final class ApiServlet extends HttpServlet {
         error(response, HttpServletResponse.SC_NOT_FOUND, "no such DB present");
     }
 
+    private void handleMachineData(HttpServletRequest request, HttpServletResponse response) throws IOException {
+        String ip = request.getParameter("ip");
+        String format = request.getParameter("format");
+        if (format == null) format = "gzip";
+        if (!"gzip".equals(format) && !"raw".equals(format)) {
+            error(response, 400, "format must be raw or gzip"); return;
+        }
+        if (ip == null || ip.trim().isEmpty()) {
+            error(response, 400, "ip must not be empty"); return;
+        }
+        SessionManager manager = managerSupplier.get();
+        if (manager == null) { error(response, 503, "Session manager is not ready"); return; }
+        Session session = manager.getSession(ip.trim());
+        if (session == null) { error(response, 404, "no session running"); return; }
+        Object data = session.getMachineData();
+        if ("raw".equals(format)) {
+            machineGson.toJson(data, response.getWriter());
+        } else {
+            response.setHeader("Content-Encoding", "gzip");
+            try (OutputStreamWriter writer = new OutputStreamWriter(
+                    new GZIPOutputStream(response.getOutputStream()), StandardCharsets.UTF_8)) {
+                machineGson.toJson(data, writer);
+            }
+        }
+    }
+
     private void handleSignal(HttpServletRequest request, HttpServletResponse response, boolean explore) throws IOException {
         SessionManager manager = managerSupplier.get();
         if (manager == null) { error(response, 503, "Session manager is not ready"); return; }
@@ -250,6 +292,14 @@ public final class ApiServlet extends HttpServlet {
 
     @Override
     protected void doOptions(HttpServletRequest request, HttpServletResponse response) throws ServletException, IOException {
+        if ("/getMachineData".equals(request.getPathInfo())) {
+            prepareJsonResponse(response);
+            response.setHeader("Allow", "GET, OPTIONS");
+            response.setHeader("Access-Control-Allow-Methods", "GET, OPTIONS");
+            response.setHeader("Access-Control-Allow-Headers", "Content-Type");
+            response.setStatus(HttpServletResponse.SC_NO_CONTENT);
+            return;
+        }
         if (!"/getDB".equals(request.getPathInfo()) && !"/traceSignals".equals(request.getPathInfo())
                 && !"/traceSignal".equals(request.getPathInfo()) && !"/exploreSignal".equals(request.getPathInfo())) {
             super.doOptions(request, response);
