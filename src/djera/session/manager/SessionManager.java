@@ -303,8 +303,7 @@ public class SessionManager extends RealtimeSerializable implements Serializable
 						for (S7AddressList item : addressBook) {
 							int dbNumber = item.fetchDBNum();
 							long relationId = item.relationId;
-							
-							
+														
 							if (item.isDataBlock() || relationId < IQMAREA) {
 								ArrayList<JsonNode> jsonObjects = item.getJsonValues();
 								ArrayList<DBValue> dbValues = parseFromJson(jsonObjects, dbNumber, item.relationId, flatList);

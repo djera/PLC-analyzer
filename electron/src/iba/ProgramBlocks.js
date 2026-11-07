@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import axios from 'axios';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import CircularProgress from '@mui/material/CircularProgress';
@@ -16,7 +17,8 @@ import CloseIcon from '@mui/icons-material/Close';
 import SearchIcon from '@mui/icons-material/Search';
 import RefreshIcon from '@mui/icons-material/Refresh';
 import LadderDiagram from './LadderDiagram';
-import { captureCoilSnapshot } from './programGraph';
+import { captureProgramSnapshot } from './captureProgramSnapshot';
+import { getIbaApiUrl } from './ibaApi';
 
 function SnapshotDetails({ snapshot, onRefresh, onClear, connected }) {
   const target = snapshot.nodes[snapshot.coilId];
@@ -82,7 +84,8 @@ function SnapshotDetails({ snapshot, onRefresh, onClear, connected }) {
   );
 }
 
-export default function ProgramBlocks({ ip, schemaHash, responses, connected, plcConnected, sendPacket, clientUUID, readingStore, filter = '' }) {
+export default function ProgramBlocks({ ip, schemaHash, responses, connected, plcConnected, sendPacket, clientUUID, readingStore, wsEndpoint, filter = '' }) {
+  const captureVersion = useRef(0);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
   const [selectedId, setSelectedId] = useState(null);
@@ -115,10 +118,19 @@ export default function ProgramBlocks({ ip, schemaHash, responses, connected, pl
     return () => clearTimeout(timeout);
   }, [pending]);
   useEffect(() => {
+    captureVersion.current++;
     setSnapshot(null);
   }, [selected]);
-  const capture = (network, coilId) => {
-    setSnapshot(captureCoilSnapshot(selected, network, coilId, (address) => readingStore.get(ip, address), connected && plcConnected));
+  const capture = async (network, coilId) => {
+    const version = ++captureVersion.current;
+    try {
+      const captured = await captureProgramSnapshot({ program: selected, network, coilId,
+        readSymbol: address => readingStore.get(ip, address), connected: connected && plcConnected,
+        post: (endpoint, data) => axios.post(getIbaApiUrl(endpoint, wsEndpoint).toString(), { ip, ...data }, { withCredentials: false }) });
+      if (version === captureVersion.current) { setSnapshot(captured); setError(''); }
+    } catch (failure) {
+      if (version === captureVersion.current) setError(failure.response?.data?.error || failure.message);
+    }
   };
   const query = filter.trim().toLowerCase();
   const visible = programs.filter((program) => !query || [program.name, program.blockNumber, 'FC' + program.blockNumber].some((value) => String(value).toLowerCase().includes(query)));

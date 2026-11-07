@@ -96,7 +96,7 @@ function MonitoringNode({
   const selected = !structEntry && (selectedObjectPathSet?.has(JSON.stringify(keyPath)) || false);
   const entries = branch
     ? Object.entries(value)
-        .filter(([key]) => key !== 'relationId' && key !== 'memAddress' && key !== 'packedInspection')
+        .filter(([key]) => key !== 'relationId' && key !== 'memAddress' && key !== 'packedInspection' && key !== 'systemDb')
         .filter(([key, child]) => !structEntry || (MEMBER_FIELDS.includes(key) && child !== null && typeof child === 'object'))
         .filter(([key]) => !databaseEntry || (key !== 'name' && key !== 'dbNumber'))
         .sort(([a], [b]) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' }))

@@ -109,6 +109,7 @@ public class Session extends RealtimeSerializable implements Serializable, WebSt
     private java.util.concurrent.CompletableFuture<Object> enqueueSignalRead(ArrayList<DBValue> values, boolean snapshot) {
         if (!connected) throw new IllegalStateException("PLC is disconnected");
         for (DBValue value : values) {
+            if (snapshot && djera.analyzer.models.IecTimerInspection.isTimer(value)) continue;
             if (!value.readable || value.lid == null || value.lid.length == 0 || value.type == DBValue.DBValueType.STRUCT
                     || value.type == DBValue.DBValueType.ARRAY || value.type == DBValue.DBValueType.UNKNOWN)
                 throw new IllegalArgumentException("Signal read requires a readable scalar signal: " + value.memAddress);
@@ -155,6 +156,15 @@ public class Session extends RealtimeSerializable implements Serializable, WebSt
             Map<String, Object> readings = new LinkedHashMap<>();
             for (int i = 0; i < read.values.size(); i++) {
                 DBValue value = read.values.get(i);
+                if (djera.analyzer.models.IecTimerInspection.isTimer(value)) {
+                    Map<String, Object> sample = new LinkedHashMap<>();
+                    Map<String, Object> timer = djera.analyzer.models.IecTimerInspection.decode(response.rootObject.attributes.get(i).value);
+                    sample.put("timerValues", timer.get("values"));
+                    sample.put("timerDecoding", timer); sample.put("provisional", true);
+                    sample.put("lastUpdateTime", capturedAt);
+                    readings.put(value.memAddress, sample);
+                    continue;
+                }
                 value.actualValue = decoded.get(i); value.lastUpdateTime = capturedAt;
                 updateObservingValue(value);
                 Map<String, Object> sample = new LinkedHashMap<>();

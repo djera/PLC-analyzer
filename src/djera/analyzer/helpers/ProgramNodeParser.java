@@ -680,6 +680,18 @@ public final class ProgramNodeParser {
     }
 
     public static void bindAddresses(ProgramNode program, Collection<DBValue> values, Collection<DataBlock> blocks) {
+        for (Network network : program.networks) for (ProgramNode.Element element : network.elements.values()) {
+            if (!"TON".equals(element.instruction) && !"TOF".equals(element.instruction)) continue;
+            element.logicImplemented = true;
+            element.timerMemAddress = null;
+            for (DataBlock block : blocks) {
+                boolean matches = element.instanceDbNumber != null ? element.instanceDbNumber == block.dbNumber
+                    : element.instanceName != null && element.instanceName.replace("\"", "").equals(block.name);
+                if (!matches || !block.systemDb) continue;
+                if (element.timerMemAddress != null) { element.timerMemAddress = null; break; }
+                element.timerMemAddress = block.memAddress;
+            }
+        }
         Map<String, String> reportedAddresses = new LinkedHashMap<>();
         for (DataBlock block : blocks) {
             DBValue root = new DBValue();

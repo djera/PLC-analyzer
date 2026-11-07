@@ -118,6 +118,65 @@ test('blocking contacts and negated operands', () => {
   result = compare(input);
   assert.equal(result.snapshot.nodes['10'].expectedValue, 'ON');
 });
+
+test('TON and TOF use provisional packed Q and expose PT/ET without simulating time', async () => {
+  const input = fixture();
+  const elements = {};
+  const node = (id, kind, refs = {}) => elements[id] = { id, kind, gate: kind, operandRefs: refs, incoming: [], outgoing: [], negatedPins: [] };
+  const wire = (from, to, fromPin = 'out', toPin = 'in') => {
+    const edge = { wireId: from + '-' + to, fromElementId: from, toElementId: to, fromPin, toPin };
+    elements[from].outgoing.push(edge); elements[to].incoming.push(edge);
+  };
+  node('$power', 'POWER_RAIL'); node('input', 'CONTACT', { operand: 'a' });
+  const timer = node('timer', 'FUNCTION');
+  Object.assign(timer, { instruction: 'TON', timerMemAddress: 'timer-db', instanceDbNumber: 126,
+    pinDirections: { IN: 'INPUT', PT: 'INPUT', Q: 'OUTPUT', ET: 'OUTPUT' },
+    pinTypes: { IN: 'BOOL', PT: 'TIME', Q: 'BOOL', ET: 'TIME' }, powerInputs: ['IN'], powerOutputs: ['Q'] });
+  node('coil', 'COIL', { operand: 'out' });
+  wire('$power', 'input'); wire('input', 'timer', 'out', 'IN'); wire('timer', 'coil', 'Q');
+  input.network.elements = elements;
+  input.network.executionOrder = ['$power', 'input', 'timer', 'coil'];
+  input.network.rungs = [{ elementIds: ['input', 'timer', 'coil'] }];
+  input.writerIds = ['coil'];
+  input.readings['timer-db'] = { timerValues: { IN: 'true', PT: '1000', Q: 'false', ET: '250' }, lastUpdateTime: input.capturedAt, provisional: true };
+  let result = compare(input);
+  assert.equal(result.snapshot.nodes.coil.expectedValue, 'OFF');
+  assert.equal(result.snapshot.nodes.timer.timer.status, 'PROVISIONAL');
+  assert.equal(result.snapshot.nodes.timer.dataOutputs.ET, '250');
+  assert.ok(result.svg.includes('provisional') && result.svg.includes('250/1000'));
+  input.readings['timer-db'].timerValues.Q = 'true'; input.readings['timer-db'].timerValues.ET = '1000';
+  result = compare(input);
+  assert.equal(result.snapshot.nodes.coil.expectedValue, 'ON');
+  timer.instruction = 'TOF'; input.readings.a.actualValue = 'false';
+  input.readings['timer-db'].timerValues = { IN: 'false', PT: '1000', Q: 'true', ET: '250' };
+  result = compare(input);
+  assert.equal(result.snapshot.nodes.timer.input, 'OFF');
+  assert.equal(result.snapshot.nodes.coil.expectedValue, 'ON', 'TOF retains Q while input is off during its delay');
+  input.readings['timer-db'].timerValues.Q = 'false';
+  result = compare(input);
+  assert.equal(result.snapshot.nodes.coil.expectedValue, 'OFF');
+  delete input.readings['timer-db'];
+  result = compare(input);
+  assert.equal(result.snapshot.nodes.coil.expectedValue, 'UNKNOWN');
+  const code = require('esbuild').buildSync({ entryPoints: [path.join(root, 'electron/src/iba/captureProgramSnapshot.js')],
+    bundle: true, platform: 'node', format: 'cjs', write: false }).outputFiles[0].text;
+  const module = { exports: {} };
+  new Function('module', 'exports', 'require', code)(module, module.exports, require);
+  input.program.symbols.out.memAddress = null;
+  const calls = [];
+  const snapshot = await module.exports.captureProgramSnapshot({ program: input.program, network: input.network,
+    coilId: 'coil', connected: true, readSymbol: () => null,
+    post: async (endpoint, body) => {
+      calls.push({ endpoint, body });
+      return { data: { readings: { a: { actualValue: 'false' }, 'timer-db': {
+        timerValues: { IN: 'false', PT: '1000', Q: 'true', ET: '250' }, provisional: true, lastUpdateTime: 1234
+      } } } };
+    }
+  });
+  assert.equal(calls[0].endpoint, 'multiSignalTrace');
+  assert.deepEqual(new Set(calls[0].body.memAddresses), new Set(['a', 'timer-db']));
+  assert.equal(snapshot.nodes.coil.expectedValue, 'ON', 'local-coil capture uses fresh packed timer state');
+});
 test('addressless operands 1 and 0 resolve as constants without PLC readings', () => {
   const input = fixture();
   input.program.symbols.a = { name: '1', address: '' };
@@ -560,6 +619,11 @@ test('IEC_TIMER inspection shows members without enabling individual actions', (
   assert.ok(hiddenSystems.includes('NormalDB') && !hiddenSystems.includes('SystemTimer'), 'system DBs are hidden by default');
   const visibleSystems = renderDatabases(true);
   assert.ok(visibleSystems.includes('NormalDB') && visibleSystems.includes('SystemTimer'), 'switch reveals system DBs');
+  const metadataMarkup = renderToStaticMarkup(React.createElement(module.exports.default, {
+    data: { name: 'SystemTimer', dbNumber: 126, systemDb: true, values: [] },
+    keyPath: ['test-plc', 'dbList', 0], showSystemStructs: true
+  }));
+  assert.ok(!metadataMarkup.includes('systemDb'), 'systemDb is metadata, not a monitoring row');
   const unsupported = helper.exports.applyPackedInspection(hydrated, {
     ...decoded, capturedAt: 102, decoding: { status: 'UNSUPPORTED' }
   });

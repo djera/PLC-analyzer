@@ -442,6 +442,24 @@ const orBits = (first, second, width) => {
         return result;
     }
 
+    export function packedTimer(element) {
+        return eq(text(element, "instruction"), "TON") || eq(text(element, "instruction"), "TOF");
+    }
+
+    export function timerReading(element, readings) {
+        let result = object(); let address = text(element, "timerMemAddress");
+        let reading = child(readings, address); let values = child(reading, "timerValues");
+        put(result, "memAddress", address); put(result, "values", values);
+        put(result, "provisional", true); put(result, "lastUpdateTime", reading["lastUpdateTime"]);
+        let q = normalized(text(values, "Q"));
+        let output = eq(q, "true") || eq(q, "1") ? "ON" : eq(q, "false") || eq(q, "0") ? "OFF" : "UNKNOWN";
+        put(result, "output", output); put(result, "state", output);
+        put(result, "status", eq(output, "UNKNOWN") ? "UNKNOWN" : "PROVISIONAL");
+        put(result, "reason", eq(output, "UNKNOWN") ? "Packed timer reading or instance binding is unavailable" : "Q from provisional packed IEC_TIMER decoding; timing history is not simulated");
+        put(result, "source", "Provisional packed IEC_TIMER");
+        return result;
+    }
+
     export function evaluate(id, program, network, readings, connected, capturedAt, nodes, samples, visiting, issues, memory, ordered) {
         if (has(nodes, id)) return text(child(nodes, id), "output");
         if (flag(visiting, id)) { add(issues, "Connection cycle at element " + id + "; its state is unknown."); return "UNKNOWN"; }
@@ -499,7 +517,12 @@ const orBits = (first, second, width) => {
         let expected = "UNKNOWN";
         let defaultedToFalse = false;
         let calculation = object();
-        if (eq(kind, "POWER_RAIL")) output = "ON";
+        if (packedTimer(element)) {
+            calculation = timerReading(element, readings); output = text(calculation, "output"); condition = output;
+            put(samples, "$timer:" + id, copy(calculation));
+            add(issues, text(element, "instruction") + " " + id + ": " + text(calculation, "reason"));
+        }
+        else if (eq(kind, "POWER_RAIL")) output = "ON";
         else if (eq(kind, "NOT")) output = invert(input);
         else if (eq(text(element, "instruction"), "--|P|--") || eq(text(element, "gate"), "PContact")) { output = input; condition = "ON"; }
         else if (eq(kind, "CONTACT")) {
@@ -545,6 +568,13 @@ const orBits = (first, second, width) => {
             let stored = object();
             let state = eq(kind, "COIL") ? expected : "UNKNOWN";
             put(stored, "state", state); put(stored, "sourceElementId", id);
+            if (packedTimer(element)) {
+                let timerPin = eq(pinName(canonicalPin(element, pin)), "q") ? "Q" : eq(pinName(canonicalPin(element, pin)), "et") ? "ET" : "";
+                if (!eq(timerPin, "") && has(child(calculation, "values"), timerPin)) {
+                    put(stored, "value", child(calculation, "values").get(timerPin));
+                    if (eq(timerPin, "Q")) put(stored, "state", output);
+                }
+            }
             if (!eq(state, "UNKNOWN")) put(stored, "value", eq(state, "ON"));
             if (eq(text(calculation, "status"), "OK") && eq(pinName(pin), "out")) {
                 put(stored, "value", calculation["value"]);
@@ -564,6 +594,13 @@ const orBits = (first, second, width) => {
         put(node, "expectedValue", expected); put(node, "negated", negated);
         put(node, "defaultedToFalse", defaultedToFalse);
         if (eq(kind, "FUNCTION") || eq(kind, "CALL")) put(node, "dataInputs", dataValues);
+        if (packedTimer(element)) {
+            put(node, "timer", calculation); put(node, "calculation", calculation);
+            let timerOutputs = object(); let timerValues = child(calculation, "values");
+            put(timerOutputs, "Q", has(timerValues, "Q") ? text(timerValues, "Q") : "UNKNOWN");
+            put(timerOutputs, "ET", has(timerValues, "ET") ? text(timerValues, "ET") : "UNKNOWN");
+            put(node, "dataOutputs", timerOutputs);
+        }
         if (eq(text(element, "instruction"), "CALCULATE") || eq(text(element, "instruction"), "OR")) {
             put(node, "calculation", calculation); let dataOutputs = object();
             put(dataOutputs, "OUT", calculation["value"]); put(node, "dataOutputs", dataOutputs);
@@ -785,8 +822,9 @@ const orBits = (first, second, width) => {
             put(result, "comparison", cmp); put(result, "halfWidth", half); put(result, "top", -16);
             put(result, "bottom", 25 + length(list(result, "operand2Lines")) * 12); put(result, "topExtent", 25 + length(list(result, "operand1Lines")) * 12);
         }
+        if (packedTimer(element)) { leftExtent = Math.max(leftExtent, 110); rightExtent = Math.max(rightExtent, 110); }
         put(result, "leftExtent", leftExtent); put(result, "rightExtent", rightExtent); put(result, "width", leftExtent + rightExtent);
-        put(result, "height", number(result, "bottom"));
+        put(result, "height", number(result, "bottom") + (packedTimer(element) ? 30 : 0));
         return result;
     }
 
@@ -928,6 +966,12 @@ const orBits = (first, second, width) => {
             }
         }
         if (eq(text(element, "instruction"), "CALCULATE") || eq(text(element, "instruction"), "OR")) svg += svgText(0, bottom + 16, "middle", "#155b8c", 11, "OUT: " + (eq(text(calculation, "status"), "OK") ? eq(text(element, "instruction"), "OR") ? text(calculation, "value") : numeric(number(calculation, "value")) : "UNKNOWN"));
+        if (packedTimer(element)) {
+            let values = child(calculation, "values");
+            svg += "<title>Provisional packed timer: IN=" + escape(text(values, "IN")) + " PT=" + escape(text(values, "PT")) + "ms Q=" + escape(text(values, "Q")) + " ET=" + escape(text(values, "ET")) + "ms</title>";
+            svg += svgText(0, bottom + 14, "middle", "#946611", 9, eq(text(calculation, "status"), "PROVISIONAL") ? "IN=" + text(values, "IN") + " Q=" + text(values, "Q") + " (provisional)" : "Timer: UNKNOWN");
+            if (eq(text(calculation, "status"), "PROVISIONAL")) svg += svgText(0, bottom + 26, "middle", "#946611", 9, "ET/PT=" + text(values, "ET") + "/" + text(values, "PT") + " ms");
+        }
         return svg + "</g>";
     }
 

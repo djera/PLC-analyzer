@@ -49,6 +49,7 @@ public final class SignalExplorer {
             for (String id : required.keySet()) {
                 ProgramNode.Element element = writer.network.elements.get(id);
                 if (element == null) continue;
+                if (element.timerMemAddress != null) addresses.add(element.timerMemAddress);
                 for (String refId : element.operandRefs.values()) {
                     ProgramNode.Symbol symbol = writer.program.symbols.get(refId);
                     if (symbol != null && symbol.memAddress != null && !symbol.memAddress.isEmpty()) addresses.add(symbol.memAddress);

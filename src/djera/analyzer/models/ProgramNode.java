@@ -90,6 +90,7 @@ public final class ProgramNode implements Serializable {
         public String instanceSymbolRefId;
         public Integer instanceDbNumber;
         public String instanceName;
+        public String timerMemAddress;
         public Long calleeBlockRid;
         public Long calleeRelationId;
         public Integer calleeBlockNumber;

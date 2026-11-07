@@ -440,6 +440,7 @@ function IBA(props) {
                   ))}
                 {activeView === 'program' && (
                   <ProgramBlocks
+                    wsEndpoint={wsEndpoint}
                     key={selectedSession || 'none'}
                     ip={hasSelectedSession ? selectedSession : null}
                     schemaHash={monitoringObjects[selectedSession]?.schemaHash}
