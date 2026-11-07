@@ -1,0 +1,1022 @@
+// Generated from src/djera/analyzer/program/LadderRenderer.java. Do not edit.
+const object = value => value && typeof value === 'object' && !Array.isArray(value) ? value : {};
+const copy = value => ({ ...value });
+const array = () => [];
+const child = (value, key) => object(value[key]);
+const list = (value, key) => Array.isArray(value[key]) ? value[key] : [];
+const text = (value, key) => value[key] == null ? '' : String(value[key]);
+const number = (value, key) => value[key] == null ? 0 : Number(value[key]);
+const flag = (value, key) => value[key] === true;
+const has = (value, key) => Object.prototype.hasOwnProperty.call(value, key) && value[key] != null;
+const keys = value => Object.keys(value);
+const length = value => value.length;
+const string = value => String(value);
+const contains = (value, item) => value.includes(item);
+const add = (value, item) => { value.push(item); };
+const put = (value, key, item) => { Object.defineProperty(value, key, { value: item ?? null, enumerable: true, configurable: true, writable: true }); };
+const eq = (a, b) => a === b;
+const normalized = value => value.trim().toLowerCase();
+const numeric = value => String(value);
+const escape = value => value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;').replaceAll("'", '&#39;');
+const stringLength = value => value.length;
+const slice = (value, from, to) => value.substring(from, Math.min(to, value.length));
+const lastDot = value => value.lastIndexOf('.', 30);
+const pinName = value => normalized(value).replace(/[<>/]/g, '');
+const parts = (value, delimiter) => value.split(delimiter);
+const join = (values, delimiter) => values.join(delimiter);
+const measure = (value, size) => Math.ceil(value.length * size * 0.6);
+const comparison = value => /^CMP\s+(.+)$/i.exec(value)?.[1] || '';
+const visible = value => value.replace(/ \[[^\]]+\](?= · |$)/g, '');
+const head = value => value.split(' · ')[0];
+const byX = (ids, positions) => ids.filter(id => has(positions, id)).sort((a, b) => positions[a].x - positions[b].x);
+const floating = (value, real) => {
+  const raw = value.trim().replace(/^(REAL|LREAL)#/i, '');
+  if (!/^[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?$/.test(raw)) return NaN;
+  const result = real ? Math.fround(Number(raw)) : Number(raw);
+  return Number.isFinite(result) ? result : NaN;
+};
+const finite = value => Number.isFinite(value);
+const position = state => Number(state.position || 0);
+const character = (text, offset) => offset >= text.length ? '' : text.substring(offset, offset + 1);
+const digit = value => /^[0-9]$/.test(value);
+const letter = value => /^[A-Za-z_]$/.test(value);
+const fail = message => { throw new Error(message); };
+const errorMessage = error => error.message || 'Invalid calculation';
+const roundValue = (value, real) => real ? Math.fround(value) : value;
+const orBits = (first, second, width) => {
+  const parse = value => {
+    let raw = value.trim().replaceAll('_', '').toUpperCase().replace(/^(BOOL|BYTE|WORD|DWORD|LWORD|B|W|DW|LW)#/, '');
+    if (raw === 'TRUE') raw = '1'; else if (raw === 'FALSE') raw = '0';
+    let prefix = ''; let digits = /^[0-9]+$/;
+    if (raw.startsWith('16#')) { raw = raw.substring(3); prefix = '0x'; digits = /^[0-9A-F]+$/; }
+    else if (raw.startsWith('8#')) { raw = raw.substring(2); prefix = '0o'; digits = /^[0-7]+$/; }
+    else if (raw.startsWith('2#')) { raw = raw.substring(2); prefix = '0b'; digits = /^[01]+$/; }
+    else if (raw.startsWith('0X')) { raw = raw.substring(2); prefix = '0x'; digits = /^[0-9A-F]+$/; }
+    if (!digits.test(raw)) throw new Error('Invalid bit-string operand');
+    const result = BigInt(prefix + raw);
+    if (result >= (1n << BigInt(width))) throw new Error('Operand outside selected type range');
+    return result;
+  };
+  return (parse(first) | parse(second)).toString();
+};
+
+    export function calculateOr(inputs, type, count) {
+        let result = object();
+        try {
+            let name = normalized(type);
+            let width = eq(name, "bool") ? 1 : eq(name, "byte") ? 8 : eq(name, "word") ? 16 : eq(name, "dword") ? 32 : eq(name, "lword") ? 64 : 0;
+            if (width == 0) fail("OR requires BOOL, BYTE, WORD, DWORD or LWORD");
+            if (count < 2 || count > 1024 || count != Math.floor(count)) fail("Invalid OR cardinality");
+            let values = object(); for (const pin of keys(inputs)) put(values, normalized(pin), inputs[pin]);
+            let value = "0";
+            for (let index = 1; index <= count; index++) {
+                let pin = "in" + numeric(index);
+                if (!has(values, pin)) fail("Unknown or missing input: " + pin);
+                value = orBits(value, text(values, pin), width);
+            }
+            if (width == 1) put(result, "value", eq(value, "1")); else put(result, "value", value);
+            put(result, "outputType", width == 1 ? "BOOL" : width == 8 ? "BYTE" : width == 16 ? "WORD" : width == 32 ? "DWORD" : "LWORD");
+            put(result, "status", "OK"); put(result, "reason", "");
+        } catch (error) {
+            put(result, "value", "UNKNOWN"); put(result, "status", "UNKNOWN"); put(result, "reason", errorMessage(error));
+        }
+        return result;
+    }
+    export function skipSpaces(state) {
+        let expression = text(state, "expression");
+        while (position(state) < stringLength(expression) && eq(normalized(character(expression, position(state))), "")) put(state, "position", position(state) + 1);
+    }
+
+    export function nextCharacter(state) { skipSpaces(state); return character(text(state, "expression"), position(state)); }
+
+    export function checkedValue(value, state) {
+        let result = roundValue(value, flag(state, "real"));
+        return finite(result) ? result : fail("Calculation produced a non-finite value");
+    }
+
+    export function expression(state) {
+        let value = term(state);
+        while (eq(nextCharacter(state), "+") || eq(nextCharacter(state), "-")) {
+            let operator = nextCharacter(state); put(state, "position", position(state) + 1);
+            let right = term(state); value = checkedValue(eq(operator, "+") ? value + right : value - right, state);
+        }
+        return value;
+    }
+
+    export function term(state) {
+        let value = unary(state);
+        while (eq(nextCharacter(state), "*") || eq(nextCharacter(state), "/")) {
+            let operator = nextCharacter(state); put(state, "position", position(state) + 1);
+            let right = unary(state);
+            if (eq(operator, "/") && right == 0) return fail("Division by zero");
+            value = checkedValue(eq(operator, "*") ? value * right : value / right, state);
+        }
+        return value;
+    }
+
+    export function unary(state) {
+        if (number(state, "depth") >= 64) return fail("Equation nesting is too deep");
+        put(state, "depth", number(state, "depth") + 1);
+        let token = nextCharacter(state); let result = 0;
+        if (eq(token, "+") || eq(token, "-")) {
+            put(state, "position", position(state) + 1); result = unary(state); if (eq(token, "-")) result = -result;
+        } else result = primary(state);
+        put(state, "depth", number(state, "depth") - 1);
+        return checkedValue(result, state);
+    }
+
+    export function primary(state) {
+        let token = nextCharacter(state); let source = text(state, "expression");
+        if (eq(token, "(")) {
+            put(state, "position", position(state) + 1); let value = expression(state);
+            if (!eq(nextCharacter(state), ")")) return fail("Missing closing parenthesis");
+            put(state, "position", position(state) + 1); return value;
+        }
+        if (digit(token) || eq(token, ".")) {
+            let start = position(state);
+            while (digit(character(source, position(state))) || eq(character(source, position(state)), ".")) put(state, "position", position(state) + 1);
+            if (eq(normalized(character(source, position(state))), "e")) {
+                put(state, "position", position(state) + 1);
+                if (eq(character(source, position(state)), "+") || eq(character(source, position(state)), "-")) put(state, "position", position(state) + 1);
+                while (digit(character(source, position(state)))) put(state, "position", position(state) + 1);
+            }
+            let value = floating(slice(source, start, position(state)), flag(state, "real"));
+            return finite(value) ? value : fail("Invalid numeric literal");
+        }
+        if (letter(token)) {
+            let start = position(state);
+            while (letter(character(source, position(state))) || digit(character(source, position(state)))) put(state, "position", position(state) + 1);
+            let name = normalized(slice(source, start, position(state)));
+            if (eq(name, "sqrt") || eq(name, "abs")) {
+                if (!eq(nextCharacter(state), "(")) return fail("Function requires parentheses");
+                put(state, "position", position(state) + 1); let value = expression(state);
+                if (!eq(nextCharacter(state), ")")) return fail("Missing function closing parenthesis");
+                put(state, "position", position(state) + 1);
+                return checkedValue(eq(name, "sqrt") ? Math.sqrt(value) : Math.abs(value), state);
+            }
+            if (!has(child(state, "values"), name)) return fail("Unknown or missing input: " + name);
+            let value = floating(text(child(state, "values"), name), flag(state, "real"));
+            return finite(value) ? value : fail("Input is not a finite number: " + name);
+        }
+        return fail("Unexpected token in equation");
+    }
+
+    export function calculateEquation(equation, inputs, type) {
+        let result = object();
+        try {
+            if (stringLength(equation) == 0 || stringLength(equation) > 4096) fail("Equation is empty or too long");
+            if (!eq(normalized(type), "real") && !eq(normalized(type), "lreal")) fail("CALCULATE requires REAL or LREAL");
+            let state = object(); let values = object();
+            for (const name of keys(inputs)) put(values, normalized(name), inputs[name]);
+            put(state, "values", values); put(state, "expression", equation); put(state, "position", 0); put(state, "depth", 0);
+            put(state, "real", eq(normalized(type), "real"));
+            let value = expression(state);
+            if (!eq(nextCharacter(state), "")) fail("Unexpected text after equation");
+            put(result, "value", checkedValue(value, state)); put(result, "reason", ""); put(result, "status", "OK");
+        } catch (error) {
+            put(result, "value", "UNKNOWN"); put(result, "reason", errorMessage(error)); put(result, "status", "UNKNOWN");
+        }
+        return result;
+    }
+
+    export function coilMode(element) {
+        if (eq(text(element, "gate"), "SCoil") || eq(text(element, "instruction"), "---( S )---")) return "S";
+        if (eq(text(element, "gate"), "RCoil") || eq(text(element, "instruction"), "---( R )---")) return "R";
+        return "";
+    }
+
+    export function dataInputs(program, element, samples, memory, nodes) {
+        let values = object();
+        for (const pin of keys(child(element, "operandRefs"))) {
+            if (writesOperand(element, pin) && !eq(text(child(element, "pinDirections"), pin), "IN_OUT")) continue;
+            let ref = text(child(element, "operandRefs"), pin); let identity = localKey(program, ref);
+            let symbol = child(child(program, "symbols"), ref); let name = pinName(canonicalPin(element, pin));
+            if (eq(text(symbol, "scope"), "Constant")) put(values, name, text(symbol, "name"));
+            else {
+                let stored = has(memory, identity) ? child(memory, identity) : child(samples, ref);
+                if (has(stored, "value")) put(values, name, stored["value"]);
+                else if (has(memory, identity)) put(values, name, "UNKNOWN");
+            }
+        }
+        for (const entry of list(element, "incoming")) {
+            let edge = object(entry); let outputs = child(child(nodes, text(edge, "fromElementId")), "dataOutputs");
+            for (const pin of keys(outputs)) if (eq(pinName(pin), pinName(text(edge, "fromPin")))) put(values, pinName(canonicalPin(element, text(edge, "toPin"))), outputs[pin]);
+        }
+        return values;
+    }
+
+    export function floatingComparison(program, element, samples, values) {
+        let leftRef = ""; let rightRef = "";
+        for (const pin of keys(child(element, "operandRefs"))) {
+            let name = pinName(pin);
+            if (eq(name, "operand1") || eq(name, "in1")) leftRef = text(child(element, "operandRefs"), pin);
+            if (eq(name, "operand2") || eq(name, "in2")) rightRef = text(child(element, "operandRefs"), pin);
+        }
+        let left = child(child(program, "symbols"), leftRef); let right = child(child(program, "symbols"), rightRef);
+        let type = normalized(text(child(element, "templateValues"), "SrcType"));
+        if (eq(type, "")) type = normalized(text(child(element, "templateValues"), "Type"));
+        if (eq(type, "")) type = normalized(text(left, "type"));
+        if (!eq(type, "real") && !eq(type, "lreal")) return "UNKNOWN";
+        let a = eq(text(left, "scope"), "Constant") ? text(left, "name") : text(child(samples, leftRef), "value");
+        let b = eq(text(right, "scope"), "Constant") ? text(right, "name") : text(child(samples, rightRef), "value");
+        if (has(values, "operand1")) a = text(values, "operand1"); else if (has(values, "in1")) a = text(values, "in1");
+        if (has(values, "operand2")) b = text(values, "operand2"); else if (has(values, "in2")) b = text(values, "in2");
+        let first = floating(a, eq(type, "real")); let second = floating(b, eq(type, "real"));
+        if (!finite(first) || !finite(second)) return "UNKNOWN";
+        let op = comparison(text(element, "instruction"));
+        return (eq(op, ">") ? first > second : eq(op, ">=") ? first >= second : eq(op, "<=") ? first <= second : first < second) ? "ON" : "OFF";
+    }
+
+    export function localKey(program, refId) {
+        let symbol = child(child(program, "symbols"), refId);
+        let name = text(symbol, "name");
+        let address = text(symbol, "memAddress");
+        return !eq(address, "") ? "address:" + address : name.startsWith("#") ? "local:" + name : "symbol:" + refId;
+    }
+
+    export function writesOperand(element, pin) {
+        let direction = text(child(element, "pinDirections"), pin);
+        return (eq(text(element, "kind"), "COIL") && eq(pin, "operand")) || eq(direction, "OUTPUT") || eq(direction, "IN_OUT") || eq(direction, "RETURN");
+    }
+
+    export function precedingWriter(program, network, consumer, key) {
+        let writer = "";
+        for (const entry of list(network, "executionOrder")) {
+            let id = string(entry);
+            if (eq(id, consumer)) return writer;
+            let element = child(child(network, "elements"), id);
+            for (const pin of keys(child(element, "operandRefs"))) {
+                if (writesOperand(element, pin) && eq(localKey(program, text(child(element, "operandRefs"), pin)), key)) writer = id;
+            }
+        }
+        return "";
+    }
+
+    export function requireElement(id, program, network, required) {
+        if (has(required, id)) return;
+        put(required, id, true);
+        let element = child(child(network, "elements"), id);
+        for (const entry of list(element, "incoming")) requireElement(text(object(entry), "fromElementId"), program, network, required);
+        for (const pin of keys(child(element, "operandRefs"))) {
+            let retaining = !eq(coilMode(element), "") && eq(pin, "operand");
+            if (!retaining && writesOperand(element, pin) && !eq(text(child(element, "pinDirections"), pin), "IN_OUT")) continue;
+            let key = localKey(program, text(child(element, "operandRefs"), pin));
+            if (eq(key, "")) continue;
+            let writer = precedingWriter(program, network, id, key);
+            if (!eq(writer, "")) requireElement(writer, program, network, required);
+        }
+    }
+
+    export function requiredElements(program, network, writerIds) {
+        let required = object();
+        for (const entry of writerIds) requireElement(string(entry), program, network, required);
+        return required;
+    }
+
+    export function invert(state) {
+        return eq(state, "ON") ? "OFF" : eq(state, "OFF") ? "ON" : "UNKNOWN";
+    }
+
+    export function any(states) {
+        if (contains(states, "ON")) return "ON";
+        return length(states) == 0 || contains(states, "UNKNOWN") ? "UNKNOWN" : "OFF";
+    }
+
+    export function all(states) {
+        if (contains(states, "OFF")) return "OFF";
+        return length(states) == 0 || contains(states, "UNKNOWN") ? "UNKNOWN" : "ON";
+    }
+
+    export function rank(id, elements, members, ranks, visiting, issues) {
+        if (has(ranks, id)) return number(ranks, id);
+        if (flag(visiting, id)) {
+            if (!contains(issues, "A connection cycle needs a dedicated layout.")) add(issues, "A connection cycle needs a dedicated layout.");
+            return 0;
+        }
+        put(visiting, id, true);
+        let result = 0;
+        for (const entry of list(child(elements, id), "incoming")) {
+            let edge = object(entry);
+            let parent = text(edge, "fromElementId");
+            if (has(members, parent)) result = Math.max(result, rank(parent, elements, members, ranks, visiting, issues));
+        }
+        put(visiting, id, false);
+        put(ranks, id, result + 1);
+        return result + 1;
+    }
+
+    export function place(id, row, elements, members, rows, state) {
+        if (has(rows, id)) return;
+        put(rows, id, row);
+        put(state, "maxRow", Math.max(number(state, "maxRow"), row));
+        let parents = object();
+        let first = true;
+        for (const entry of list(child(elements, id), "incoming")) {
+            let parent = text(object(entry), "fromElementId");
+            if (!has(members, parent) || has(parents, parent)) continue;
+            put(parents, parent, true);
+            place(parent, first ? row : number(state, "maxRow") + 1, elements, members, rows, state);
+            first = false;
+        }
+    }
+
+    export function layoutNetwork(network) {
+        return layoutSized(network, object());
+    }
+
+    export function layoutSized(network, sizes) {
+        let elements = child(network, "elements");
+        let positions = object();
+        let issues = array();
+        let baseY = 100;
+        for (const entry of list(network, "rungs")) {
+            let ids = list(object(entry), "elementIds");
+            let members = object();
+            let ranks = object();
+            let visiting = object();
+            let rows = object();
+            let state = object();
+            let terminals = array();
+            for (const item of ids) put(members, string(item), true);
+            let lastColumn = 0;
+            for (const item of ids) lastColumn = Math.max(lastColumn, rank(string(item), elements, members, ranks, visiting, issues));
+            let columns = object(); let columnX = object();
+            for (const item of ids) {
+                let id = string(item); let column = numeric(number(ranks, id));
+                if (!has(columns, column)) put(columns, column, object());
+                let size = child(sizes, id); let extents = child(columns, column);
+                put(extents, "left", Math.max(number(extents, "left"), has(size, "leftExtent") ? number(size, "leftExtent") : has(size, "width") ? number(size, "width") / 2 : 70));
+                put(extents, "right", Math.max(number(extents, "right"), has(size, "rightExtent") ? number(size, "rightExtent") : has(size, "width") ? number(size, "width") / 2 : 70));
+            }
+            let nextLeft = 64;
+            for (let column = 1; column <= lastColumn; column++) {
+                let extent = child(columns, numeric(column));
+                let x = nextLeft + number(extent, "left"); put(columnX, numeric(column), x);
+                nextLeft = x + number(extent, "right") + 20;
+            }
+            for (const item of ids) {
+                let id = string(item);
+                let terminal = true;
+                for (const edge of list(child(elements, id), "outgoing")) {
+                    if (has(members, text(object(edge), "toElementId"))) terminal = false;
+                }
+                if (terminal) add(terminals, id);
+            }
+            let first = true;
+            for (const item of terminals) {
+                place(string(item), first ? 0 : number(state, "maxRow") + 1, elements, members, rows, state);
+                first = false;
+            }
+            let heights = object(); let offsets = object(); put(offsets, "0", 0);
+            for (const item of ids) {
+                let id = string(item);
+                if (!has(rows, id)) place(id, number(state, "maxRow") + 1, elements, members, rows, state);
+                let row = numeric(number(rows, id));
+                put(heights, row, 100);
+            }
+            for (let row = 1; row <= number(state, "maxRow"); row++) {
+                let offset = number(offsets, numeric(row - 1)) + 100;
+                for (const lowerEntry of ids) for (const upperEntry of ids) {
+                    let lower = string(lowerEntry); let upper = string(upperEntry);
+                    if (number(rows, lower) != row || number(rows, upper) >= row || number(ranks, lower) != number(ranks, upper)) continue;
+                    let upperSize = child(sizes, upper); let lowerSize = child(sizes, lower);
+                    offset = Math.max(offset, number(offsets, numeric(number(rows, upper))) + (has(upperSize, "height") ? number(upperSize, "height") : 30) + (has(lowerSize, "topExtent") ? number(lowerSize, "topExtent") : 60) + 10);
+                }
+                put(offsets, numeric(row), offset);
+            }
+            for (const item of ids) {
+                let id = string(item);
+                if (!has(rows, id)) place(id, number(state, "maxRow") + 1, elements, members, rows, state);
+                let point = object();
+                let terminal = contains(terminals, id);
+                put(point, "x", number(columnX, numeric(number(ranks, id))));
+                put(point, "y", baseY + number(offsets, numeric(number(rows, id))));
+                put(point, "terminal", terminal);
+                put(positions, id, point);
+            }
+            let rungBottom = baseY;
+            for (const item of ids) {
+                let id = string(item);
+                rungBottom = Math.max(rungBottom, number(child(positions, id), "y") + (has(child(sizes, id), "height") ? number(child(sizes, id), "height") : 35));
+            }
+            baseY = rungBottom + 100;
+        }
+        let width = 820;
+        let height = 185;
+        for (const id of keys(positions)) {
+            let size = child(sizes, id);
+            width = Math.max(width, number(child(positions, id), "x") + (has(size, "rightExtent") ? number(size, "rightExtent") : has(size, "width") ? number(size, "width") / 2 : 70) + 30);
+            height = Math.max(height, number(child(positions, id), "y") + (has(size, "height") ? number(size, "height") : 35) + 30);
+        }
+        let result = object();
+        put(result, "positions", positions); put(result, "width", width); put(result, "height", height); put(result, "issues", issues);
+        return result;
+    }
+
+    export function sample(refId, program, readings, connected, capturedAt, samples) {
+        if (has(samples, refId)) return child(samples, refId);
+        let symbol = child(child(program, "symbols"), refId);
+        let address = text(symbol, "memAddress");
+        let reading = child(readings, address);
+        let constant = eq(text(symbol, "scope"), "Constant");
+        let fresh = has(readings, address) && has(reading, "actualValue");
+        let raw = constant ? normalized(text(symbol, "name")) : fresh ? normalized(text(reading, "actualValue")) : "";
+        let state = eq(raw, "true") || eq(raw, "1") ? "ON" : eq(raw, "false") || eq(raw, "0") ? "OFF" : "UNKNOWN";
+        let reason = !eq(state, "UNKNOWN") ? "" : !connected ? "Disconnected" : eq(address, "") ? "No matching readable address" : !has(readings, address) ? "Not observed" : !fresh ? "No known value" : "Not a Boolean reading";
+        let result = object();
+        put(result, "refId", refId); put(result, "name", eq(text(symbol, "name"), "") ? refId : text(symbol, "name"));
+        put(result, "address", text(symbol, "address")); put(result, "state", state); put(result, "reason", reason);
+        put(result, "memAddress", address); put(result, "available", !eq(state, "UNKNOWN"));
+        put(result, "lastUpdateTime", reading["lastUpdateTime"]); put(result, "value", reading["actualValue"]);
+        put(result, "source", constant ? "Constant" : fresh ? "Actual values" : "Unavailable");
+        if (constant) put(result, "value", text(symbol, "name"));
+        let literal = normalized(text(symbol, "name"));
+        if (eq(address, "") && eq(text(symbol, "address"), "") && (eq(literal, "1") || eq(literal, "0"))) {
+            let value = eq(literal, "1");
+            put(result, "state", value ? "ON" : "OFF"); put(result, "reason", "");
+            put(result, "value", value);
+            put(result, "source", "Constant");
+            put(result, "available", true);
+        }
+        put(samples, refId, result);
+        return result;
+    }
+
+    export function evaluate(id, program, network, readings, connected, capturedAt, nodes, samples, visiting, issues, memory, ordered) {
+        if (has(nodes, id)) return text(child(nodes, id), "output");
+        if (flag(visiting, id)) { add(issues, "Connection cycle at element " + id + "; its state is unknown."); return "UNKNOWN"; }
+        let elements = child(network, "elements");
+        if (!has(elements, id)) { add(issues, "Missing element " + id); return "UNKNOWN"; }
+        let element = child(elements, id);
+        let kind = text(element, "kind");
+        put(visiting, id, true);
+        let pinStates = object();
+        for (const entry of list(element, "incoming")) {
+            let edge = object(entry);
+            let pin = text(edge, "toPin");
+            if ((eq(kind, "FUNCTION") || eq(kind, "CALL")) && !powerPin(element, pin, false)) continue;
+            if (!has(pinStates, pin)) put(pinStates, pin, array());
+            let parent = text(edge, "fromElementId");
+            let source = child(elements, parent);
+            let dataWire = (eq(text(source, "kind"), "FUNCTION") || eq(text(source, "kind"), "CALL")) && !powerPin(source, text(edge, "fromPin"), true);
+            if (ordered) {
+                if (!has(nodes, parent)) add(issues, "Upstream element " + parent + " was not evaluated before " + id);
+                add(list(pinStates, pin), !dataWire && has(nodes, parent) ? text(child(nodes, parent), "output") : "UNKNOWN");
+            } else add(list(pinStates, pin), dataWire ? "UNKNOWN" : evaluate(parent, program, network, readings, connected, capturedAt, nodes, samples, visiting, issues, memory, false));
+        }
+        let inputs = array();
+        for (const pin of keys(pinStates)) {
+            let state = any(list(pinStates, pin));
+            add(inputs, contains(list(element, "negatedPins"), pin) ? invert(state) : state);
+        }
+        if (eq(kind, "OR") && length(inputs) < number(child(element, "templateValues"), "Card")) add(inputs, "UNKNOWN");
+        let input = any(inputs);
+        let refId = text(child(element, "operandRefs"), "operand");
+        let operand = object();
+        if (!eq(refId, "")) operand = copy(sample(refId, program, readings, connected, capturedAt, samples));
+        let key = localKey(program, refId);
+        if (eq(kind, "CONTACT") && has(memory, key)) {
+            let stored = child(memory, key);
+            put(operand, "state", text(stored, "state")); put(operand, "value", stored["value"]);
+            put(operand, "reason", eq(text(stored, "state"), "UNKNOWN") ? "Earlier coil result is unknown" : ""); put(operand, "sourceElementId", text(stored, "sourceElementId"));
+            put(operand, "source", "Calculated from coil " + text(stored, "sourceElementId"));
+            put(operand, "writerId", text(stored, "sourceElementId")); put(operand, "available", !eq(text(stored, "state"), "UNKNOWN"));
+            put(operand, "lastUpdateTime", capturedAt);
+        }
+        for (const pin of keys(child(element, "operandRefs"))) sample(text(child(element, "operandRefs"), pin), program, readings, connected, capturedAt, samples);
+        let dataValues = dataInputs(program, element, samples, memory, nodes);
+        if (eq(kind, "FUNCTION") || eq(kind, "CALL")) for (const pin of keys(child(element, "operandRefs"))) {
+            if (powerPin(element, pin, false) || writesOperand(element, pin)) continue;
+            let ref = text(child(element, "operandRefs"), pin); let name = pinName(canonicalPin(element, pin));
+            let value = child(samples, ref);
+            if (has(dataValues, name) && !eq(text(dataValues, name), "UNKNOWN") && !eq(normalized(text(dataValues, name)), "")) {
+                put(value, "value", dataValues[name]); put(value, "available", true); put(value, "reason", "");
+            }
+        }
+        let negated = contains(list(element, "negatedPins"), "operand");
+        let condition = "UNKNOWN";
+        let output = "UNKNOWN";
+        let expected = "UNKNOWN";
+        let defaultedToFalse = false;
+        let calculation = object();
+        if (eq(kind, "POWER_RAIL")) output = "ON";
+        else if (eq(kind, "NOT")) output = invert(input);
+        else if (eq(text(element, "instruction"), "--|P|--") || eq(text(element, "gate"), "PContact")) { output = input; condition = "ON"; }
+        else if (eq(kind, "CONTACT")) {
+            condition = has(operand, "state") ? text(operand, "state") : "UNKNOWN";
+            if (negated) condition = invert(condition);
+            let states = array(); add(states, input); add(states, condition); output = eq(input, "UNKNOWN") || eq(condition, "UNKNOWN") ? "UNKNOWN" : all(states);
+        } else if (eq(kind, "COIL")) {
+            output = input; expected = negated ? invert(input) : input;
+            let mode = coilMode(element);
+            if (!eq(mode, "")) {
+                let previous = has(memory, key) ? text(child(memory, key), "state") : has(operand, "state") ? text(operand, "state") : "UNKNOWN";
+                let written = eq(mode, "S") ? "ON" : "OFF";
+                expected = eq(input, "ON") ? written : eq(input, "OFF") ? previous : eq(previous, written) ? written : "UNKNOWN";
+            }
+        }
+        else if (eq(comparison(text(element, "instruction")), ">") || eq(comparison(text(element, "instruction")), "<") || eq(comparison(text(element, "instruction")), ">=") || eq(comparison(text(element, "instruction")), "<=")) {
+            condition = floatingComparison(program, element, samples, dataValues);
+            let states = array(); add(states, input); add(states, condition); output = all(states);
+            if (eq(condition, "UNKNOWN")) add(issues, "Comparison " + id + " requires known finite REAL or LREAL operands");
+        }
+        else if (eq(kind, "OR")) output = any(inputs);
+        else if (eq(text(element, "instruction"), "CALCULATE") || eq(text(element, "instruction"), "OR")) {
+            let values = dataValues;
+            let operation = text(element, "instruction"); let type = text(child(element, "templateValues"), "SrcType");
+            if (eq(type, "")) type = text(child(element, "templateValues"), "Type");
+            if (eq(input, "ON")) calculation = eq(operation, "OR") ? calculateOr(values, type, has(child(element, "templateValues"), "Card") ? number(child(element, "templateValues"), "Card") : 2) : calculateEquation(text(element, "equation"), values, type);
+            else {
+                put(calculation, "value", "UNKNOWN"); put(calculation, "status", "UNKNOWN");
+                put(calculation, "reason", operation + (eq(input, "OFF") ? " is disabled" : " enable input is unknown"));
+            }
+            put(calculation, "inputs", values); put(calculation, "equation", text(element, "equation"));
+            output = eq(input, "OFF") ? "OFF" : eq(input, "UNKNOWN") ? "UNKNOWN" : eq(text(calculation, "status"), "OK") ? "ON" : "OFF";
+            if (!eq(text(calculation, "status"), "OK")) add(issues, operation + " " + id + ": " + text(calculation, "reason"));
+        }
+        else if ((eq(kind, "FUNCTION") || eq(kind, "CALL")) && powerPin(element, "EN", false) && powerPin(element, "ENO", true)) output = any(inputs);
+        else add(issues, "Unsupported element " + id + ": " + text(element, "gate"));
+        if (contains(list(element, "negatedPins"), "out")) output = invert(output);
+        for (const pin of keys(child(element, "operandRefs"))) {
+            if (eq(text(element, "instruction"), "--|P|--") || eq(text(element, "gate"), "PContact")) break;
+            if (!writesOperand(element, pin)) continue;
+            let writtenKey = localKey(program, text(child(element, "operandRefs"), pin));
+            if (eq(writtenKey, "")) continue;
+            let stored = object();
+            let state = eq(kind, "COIL") ? expected : "UNKNOWN";
+            put(stored, "state", state); put(stored, "sourceElementId", id);
+            if (!eq(state, "UNKNOWN")) put(stored, "value", eq(state, "ON"));
+            if (eq(text(calculation, "status"), "OK") && eq(pinName(pin), "out")) {
+                put(stored, "value", calculation["value"]);
+                if (eq(text(calculation, "outputType"), "BOOL")) put(stored, "state", eq(text(calculation, "value"), "true") ? "ON" : "OFF");
+            }
+            put(memory, writtenKey, stored);
+                if (eq(pin, "operand") && eq(text(child(child(program, "symbols"), refId), "memAddress"), "")) {
+                put(operand, "state", state); put(operand, "value", stored["value"]);
+                put(operand, "reason", "Computed local write"); put(operand, "lastUpdateTime", capturedAt);
+                put(operand, "sourceElementId", "");
+                put(operand, "available", !eq(state, "UNKNOWN"));
+            }
+        }
+        let node = object();
+        put(node, "id", id); put(node, "kind", kind); put(node, "gate", text(element, "gate"));
+        put(node, "input", input); put(node, "condition", condition); put(node, "output", output);
+        put(node, "expectedValue", expected); put(node, "negated", negated);
+        put(node, "defaultedToFalse", defaultedToFalse);
+        if (eq(kind, "FUNCTION") || eq(kind, "CALL")) put(node, "dataInputs", dataValues);
+        if (eq(text(element, "instruction"), "CALCULATE") || eq(text(element, "instruction"), "OR")) {
+            put(node, "calculation", calculation); let dataOutputs = object();
+            put(dataOutputs, "OUT", calculation["value"]); put(node, "dataOutputs", dataOutputs);
+        }
+        let comparisonOperands = array();
+        if (!eq(comparison(eq(text(element, "instruction"), "") ? text(element, "gate") : text(element, "instruction")), "")) {
+            for (const pin of keys(child(element, "operandRefs"))) {
+                let name = pinName(pin);
+                if (!eq(name, "operand1") && !eq(name, "operand2") && !eq(name, "in1") && !eq(name, "in2")) continue;
+                let ref = text(child(element, "operandRefs"), pin);
+                let value = copy(sample(ref, program, readings, connected, capturedAt, samples));
+                if (has(dataValues, name)) put(value, "value", dataValues[name]);
+                put(value, "pin", pin); put(value, "available", has(value, "value"));
+                if (has(value, "value")) put(value, "reason", "");
+                add(comparisonOperands, value); put(samples, ref, copy(value));
+            }
+        }
+        put(node, "comparisonOperands", comparisonOperands);
+        if (!eq(refId, "")) put(node, "operand", operand);
+        if (!eq(refId, "") && !eq(key, "")) put(samples, refId, copy(operand));
+        put(nodes, id, node); put(visiting, id, false);
+        return output;
+    }
+
+    export function traceOff(id, network, nodes, visited, blockers) {
+        if (has(visited, id) || !has(nodes, id) || !eq(text(child(nodes, id), "output"), "OFF")) return;
+        put(visited, id, true);
+        let node = child(nodes, id);
+        let source = text(child(node, "operand"), "sourceElementId");
+        // A local coil dependency continues the trace; it is not another root blocker.
+        if (eq(text(node, "kind"), "CONTACT") && eq(text(node, "condition"), "OFF") && eq(source, "")) add(blockers, id);
+        if (!eq(source, "")) traceOff(source, network, nodes, visited, blockers);
+        for (const edge of list(child(child(network, "elements"), id), "incoming")) traceOff(text(object(edge), "fromElementId"), network, nodes, visited, blockers);
+    }
+
+    export function captureSnapshot(program, network, writerIds, readings, connected, capturedAt) {
+        let nodes = object(); let samples = object(); let issues = array();
+        let blockers = array(); let explained = object(); let connections = array();
+        let dependencies = array();
+        let memory = object();
+        let required = requiredElements(program, network, writerIds);
+        let executionOrder = array();
+        let ordered = length(list(network, "executionOrder")) > 0;
+        if (ordered) {
+            for (const entry of list(network, "executionOrder")) {
+                let id = string(entry);
+                if (has(required, id)) {
+                    evaluate(id, program, network, readings, connected, capturedAt, nodes, samples, object(), issues, memory, true);
+                    add(executionOrder, id);
+                }
+            }
+        } else add(issues, "Execution order unavailable; local write dependencies cannot be resolved.");
+        let coilId = "";
+        for (const entry of writerIds) {
+            let id = string(entry);
+            if (eq(coilId, "")) coilId = id;
+            if (!ordered) evaluate(id, program, network, readings, connected, capturedAt, nodes, samples, object(), issues, memory, false);
+            else if (!has(nodes, id)) add(issues, "Writer " + id + " is missing from execution order");
+            if (eq(text(child(nodes, id), "expectedValue"), "OFF")) traceOff(id, network, nodes, explained, blockers);
+        }
+        for (const id of keys(nodes)) {
+            let writer = text(child(child(nodes, id), "operand"), "sourceElementId");
+            if (!eq(writer, "")) {
+                let dependency = object(); put(dependency, "reader", id); put(dependency, "writer", writer); add(dependencies, dependency);
+            }
+            for (const entry of list(child(child(network, "elements"), id), "incoming")) {
+                if (has(nodes, text(object(entry), "fromElementId"))) add(connections, entry);
+            }
+        }
+        let result = object();
+        put(result, "capturedAt", capturedAt); put(result, "programName", text(program, "name"));
+        put(result, "relationId", program["relationId"]); put(result, "networkRefId", text(network, "refId"));
+        put(result, "coilId", coilId); put(result, "writerIds", writerIds); put(result, "nodes", nodes); put(result, "samples", samples);
+        put(result, "executionOrder", executionOrder);
+        put(result, "signalDependencies", dependencies); put(result, "simulated", false);
+        put(result, "blockingContactIds", blockers); put(result, "issues", issues); put(result, "connections", connections);
+        return result;
+    }
+
+    export function color(id, snapshot) {
+        if (eq(id, "$power")) return "#32e600";
+        if (!has(snapshot, "nodes")) return stateColor("UNKNOWN");
+        let nodes = child(snapshot, "nodes");
+        if (!has(nodes, id)) return stateColor("UNKNOWN");
+        let state = text(child(nodes, id), "output");
+        return wireColor(state);
+    }
+
+    export function stateColor(state) { return eq(state, "ON") ? "#32e600" : eq(state, "OFF") ? "#2455ff" : "#cbd0d8"; }
+
+    export function wireColor(state) { return eq(state, "OFF") ? "#2455ff" : stateColor(state); }
+
+    export function wireStyle(stroke) { return " stroke=\"" + stroke + "\" stroke-linecap=\"round\"" + (eq(stroke, "#2455ff") || eq(stroke, "#cbd0d8") ? " stroke-dasharray=\"3 4\"" : ""); }
+
+    export function wrapSignal(value) {
+        let lines = array(); let line = ""; let offset = 0;
+        for (const part of parts(value, ".")) {
+            let segment = part;
+            if (offset + stringLength(part) < stringLength(value)) segment += ".";
+            offset += stringLength(part) + 1;
+            if (!eq(line, "") && stringLength(line) + stringLength(segment) > 25) { add(lines, line); line = ""; }
+            line += segment;
+        }
+        if (!eq(line, "")) add(lines, line);
+        return lines;
+    }
+
+    export function canonicalPin(element, name) {
+        for (const alias of keys(child(element, "pinAliases"))) if (eq(pinName(alias), pinName(name))) return text(child(element, "pinAliases"), alias);
+        let inout = ""; let count = 0;
+        for (const pin of keys(child(element, "pinDirections"))) if (eq(text(child(element, "pinDirections"), pin), "IN_OUT")) { inout = pin; count++; }
+        return eq(pinName(name), "operand") && count == 1 ? inout : name;
+    }
+
+    export function powerPin(element, pin, output) {
+        let field = output ? "powerOutputs" : "powerInputs";
+        if (!has(element, field)) return eq(pinName(pin), output ? "eno" : "en");
+        for (const entry of list(element, field)) if (eq(pinName(string(entry)), pinName(pin))) return true;
+        return false;
+    }
+
+    export function addPin(pins, element, name, direction, connection) {
+        name = canonicalPin(element, name); let key = pinName(name);
+        if (!has(pins, key)) {
+            let pin = object(); put(pin, "name", name); put(pin, "direction", direction);
+            put(pin, "power", powerPin(element, name, false) || powerPin(element, name, true)); put(pin, "connections", array()); put(pins, key, pin);
+        }
+        let pin = child(pins, key);
+        if (eq(text(pin, "direction"), "") && !eq(direction, "")) put(pin, "direction", direction);
+        if (!eq(connection, "") && !contains(list(pin, "connections"), connection)) add(list(pin, "connections"), connection);
+    }
+
+    export function symbolText(program, ref) {
+        let symbol = child(child(program, "symbols"), ref);
+        let label = eq(text(symbol, "name"), "") ? ref : text(symbol, "name");
+        if (!eq(text(symbol, "memAddress"), "")) label += " [" + text(symbol, "memAddress") + "]";
+        if (!eq(text(symbol, "type"), "")) label += " · " + text(symbol, "type");
+        if (!eq(text(symbol, "address"), "")) label += " · " + text(symbol, "address");
+        return label;
+    }
+
+    export function instructionGeometry(program, network, id) {
+        let element = child(child(network, "elements"), id); let pins = object();
+        for (const name of keys(child(element, "pinDirections"))) addPin(pins, element, name, text(child(element, "pinDirections"), name), "");
+        for (const name of keys(child(element, "operandRefs"))) addPin(pins, element, name, text(child(element, "pinDirections"), canonicalPin(element, name)), symbolText(program, text(child(element, "operandRefs"), name)));
+        for (const entry of list(element, "incoming")) {
+            let edge = object(entry); let from = text(edge, "fromElementId"); let source = child(child(network, "elements"), from);
+            addPin(pins, element, text(edge, "toPin"), "INPUT", eq(from, "$power") ? "Power rail" : (eq(text(source, "instruction"), "") ? text(source, "gate") : text(source, "instruction")) + " #" + from + "." + text(edge, "fromPin"));
+        }
+        for (const entry of list(element, "outgoing")) {
+            let edge = object(entry); let to = text(edge, "toElementId"); let target = child(child(network, "elements"), to);
+            addPin(pins, element, text(edge, "fromPin"), "OUTPUT", (eq(text(target, "instruction"), "") ? text(target, "gate") : text(target, "instruction")) + " #" + to + "." + text(edge, "toPin"));
+        }
+        for (const entry of list(network, "wires")) {
+            let wire = object(entry);
+            for (const ownEntry of list(wire, "pins")) {
+                let own = object(ownEntry);
+                if (!eq(text(own, "kind"), "ELEMENT") || !eq(text(own, "nodeId"), id)) continue;
+                let name = text(own, "name"); addPin(pins, element, name, "", flag(wire, "powerRail") ? "Power rail" : "");
+                for (const otherEntry of list(wire, "pins")) {
+                    let other = object(otherEntry);
+                    if (eq(text(other, "kind"), "OPERAND")) addPin(pins, element, name, "", symbolText(program, text(child(child(network, "operands"), text(other, "nodeId")), "symbolRefId")));
+                    else if (eq(text(other, "kind"), "OPEN")) addPin(pins, element, name, "", "Open connection");
+                    else if (!eq(text(other, "nodeId"), id)) {
+                        let peer = child(child(network, "elements"), text(other, "nodeId"));
+                        addPin(pins, element, name, "", (eq(text(peer, "instruction"), "") ? text(peer, "gate") : text(peer, "instruction")) + " #" + text(other, "nodeId") + "." + text(other, "name"));
+                    }
+                }
+            }
+        }
+        let left = array(); let right = array(); let types = array();
+        let groups = array(); add(groups, "INPUT"); add(groups, "OUTPUT"); add(groups, "RETURN"); add(groups, "IN_OUT"); add(groups, "");
+        for (const group of groups) for (const key of keys(pins)) {
+            let pin = child(pins, key); if (!eq(text(pin, "direction"), string(group))) continue;
+            let labels = array();
+            for (const connection of list(pin, "connections")) add(labels, head(visible(string(connection))));
+            let label = length(labels) == 0 ? "Not connected" : join(labels, "; "); let lines = wrapSignal(label);
+            let cardWidth = 18; for (const line of lines) cardWidth = Math.max(cardWidth, measure(string(line), 10) + 10);
+            put(pin, "labelLines", lines); put(pin, "cardWidth", cardWidth); put(pin, "cardHeight", Math.max(20, length(lines) * 12 + 8));
+            put(pin, "rowHeight", flag(pin, "power") ? 28 : number(pin, "cardHeight") + 8);
+            if (eq(string(group), "OUTPUT") || eq(string(group), "RETURN")) add(right, pin); else add(left, pin);
+        }
+        for (const key of keys(child(element, "templateValues"))) {
+            if (normalized(key).includes("type") && !contains(types, text(child(element, "templateValues"), key))) add(types, text(child(element, "templateValues"), key));
+        }
+        let title = eq(text(element, "instruction"), "") ? text(element, "gate") : text(element, "instruction");
+        let leftLabel = 0; let rightLabel = 0;
+        for (const pin of left) leftLabel = Math.max(leftLabel, measure(text(object(pin), "name"), 10));
+        for (const pin of right) rightLabel = Math.max(rightLabel, measure(text(object(pin), "name"), 10));
+        let half = Math.ceil(Math.max(Math.max(144, leftLabel + rightLabel + 30), Math.max(measure(title, 11) + 24, measure(join(types, " / "), 10) + 24)) / 2);
+        if (!eq(text(element, "equation"), "")) half = Math.max(half, Math.ceil((measure(text(element, "equation"), 10) + 24) / 2));
+        let leftY = 0; let rightY = 0; let leftExtent = half; let rightExtent = half;
+        for (const entry of left) { let pin = object(entry); put(pin, "y", leftY); leftY += number(pin, "rowHeight"); if (!flag(pin, "power")) leftExtent = Math.max(leftExtent, half + number(pin, "cardWidth") + 20); }
+        for (const entry of right) { let pin = object(entry); put(pin, "y", rightY); rightY += number(pin, "rowHeight"); if (!flag(pin, "power")) rightExtent = Math.max(rightExtent, half + number(pin, "cardWidth") + 20); }
+        let result = object();
+        put(result, "left", left); put(result, "right", right); put(result, "types", types); put(result, "halfWidth", half);
+        put(result, "top", length(types) > 0 ? -42 : -28); put(result, "bottom", Math.max(Math.max(leftY, rightY), 28) - 14);
+        if (eq(text(element, "kind"), "CALL") && has(element, "calleeBlockNumber")) put(result, "top", number(result, "top") - 14);
+        if (!eq(text(element, "equation"), "")) put(result, "top", number(result, "top") - 16);
+        let instanceLines = Math.ceil(stringLength(text(element, "instanceName")) / 26.0) + (has(element, "instanceDbNumber") ? 1 : 0);
+        put(result, "topExtent", Math.max(65, -number(result, "top") + 8 + Math.max(0, instanceLines - 1) * 12));
+        let cmp = comparison(title);
+        if (!eq(cmp, "")) {
+            let extent = 0; half = Math.max(18, Math.max(Math.ceil(measure(join(types, " / "), 10) / 2) + 5, Math.ceil(measure(cmp, 11) / 2) + 5));
+            for (let index = 1; index <= 2; index++) {
+                let lines = array(); let pin = child(pins, "operand" + numeric(index));
+                if (!has(pin, "name")) pin = child(pins, "in" + numeric(index));
+                for (const connection of list(pin, "connections")) {
+                    let address = ""; let field = 0;
+                    for (const part of parts(visible(string(connection)), " · ")) { if (field >= 2) address += (eq(address, "") ? "" : " · ") + part; field++; }
+                    if (!eq(address, "")) add(lines, address);
+                    for (const line of wrapSignal(head(visible(string(connection))))) add(lines, line);
+                }
+                if (length(lines) == 0) add(lines, "Not connected");
+                for (const line of lines) extent = Math.max(extent, measure(string(line), 10) / 2 + 6);
+                put(result, "operand" + numeric(index) + "Lines", lines);
+            }
+            extent = Math.max(extent, half + 18); leftExtent = extent; rightExtent = extent;
+            put(result, "comparison", cmp); put(result, "halfWidth", half); put(result, "top", -16);
+            put(result, "bottom", 25 + length(list(result, "operand2Lines")) * 12); put(result, "topExtent", 25 + length(list(result, "operand1Lines")) * 12);
+        }
+        put(result, "leftExtent", leftExtent); put(result, "rightExtent", rightExtent); put(result, "width", leftExtent + rightExtent);
+        put(result, "height", number(result, "bottom"));
+        return result;
+    }
+
+    export function pinPoint(block, name, output) {
+        let result = object(); let x = (output ? 1 : -1) * number(block, "halfWidth"); let y = 0;
+        if (eq(pinName(name), "operand")) {
+            let count = 0; let inout = "";
+            for (const entry of list(block, "left")) if (eq(text(object(entry), "direction"), "IN_OUT")) { count++; inout = text(object(entry), "name"); }
+            if (count == 1) name = inout;
+        }
+        if (has(block, "comparison")) {
+            if (eq(pinName(name), "operand1") || eq(pinName(name), "operand2")) { x = 0; y = eq(pinName(name), "operand1") ? -16 : 16; }
+        } else {
+            for (const entry of list(block, "left")) if (eq(pinName(text(object(entry), "name")), pinName(name))) { x = -number(block, "halfWidth"); y = number(object(entry), "y"); }
+            for (const entry of list(block, "right")) if (eq(pinName(text(object(entry), "name")), pinName(name))) { x = number(block, "halfWidth"); y = number(object(entry), "y"); }
+        }
+        put(result, "x", x); put(result, "y", y); return result;
+    }
+
+    export function railAnchored(element) {
+        for (const entry of list(element, "incoming")) if (eq(text(object(entry), "fromElementId"), "$power") && eq(pinName(text(object(entry), "toPin")), "en")) return true;
+        return false;
+    }
+
+    export function incomingChain(id, elements, positions, chain) {
+        if (eq(id, "$power") || !has(positions, id) || has(chain, id) || railAnchored(child(elements, id))) return;
+        put(chain, id, true);
+        for (const entry of list(child(elements, id), "incoming")) incomingChain(text(object(entry), "fromElementId"), elements, positions, chain);
+    }
+
+    export function scene(program, network) {
+        let blocks = object(); let elements = child(network, "elements");
+        for (const id of keys(elements)) if (eq(text(child(elements, id), "kind"), "FUNCTION") || eq(text(child(elements, id), "kind"), "CALL")) put(blocks, id, instructionGeometry(program, network, id));
+        let layout = layoutSized(network, blocks); let positions = child(layout, "positions"); let nextTop = 65;
+        for (const entry of list(network, "rungs")) {
+            let ids = list(object(entry), "elementIds"); let top = nextTop;
+            let first = true;
+            for (const id of byX(ids, positions)) { let extent = has(child(blocks, id), "topExtent") ? number(child(blocks, id), "topExtent") : 65; let value = number(child(positions, id), "y") - extent; top = first ? value : Math.min(top, value); first = false; }
+            let shift = Math.max(0, nextTop - top);
+            for (const id of byX(ids, positions)) put(child(positions, id), "y", number(child(positions, id), "y") + shift);
+            for (const id of byX(ids, positions)) {
+                let block = child(blocks, id); let position = child(positions, id);
+                if (has(blocks, id) && !has(block, "comparison")) {
+                    let nextY = 0;
+                    for (const pinEntry of list(block, "left")) {
+                        let pin = object(pinEntry); let sourceY = number(pin, "y"); let found = false;
+                        let below = number(pin, "rowHeight");
+                        for (const edgeEntry of list(child(elements, id), "incoming")) {
+                            let edge = object(edgeEntry); let source = text(edge, "fromElementId");
+                            if (!eq(pinName(text(edge, "toPin")), pinName(text(pin, "name"))) || !has(positions, source)) continue;
+                            let value = number(child(positions, source), "y") + (has(blocks, source) ? number(pinPoint(child(blocks, source), text(edge, "fromPin"), true), "y") : 0) - number(position, "y");
+                            if (railAnchored(child(elements, id))) {
+                                let chain = object(); incomingChain(source, elements, positions, chain);
+                                if (has(chain, source)) {
+                                    let above = 0;
+                                    let outputY = number(position, "y") + value;
+                                    for (const ancestor of keys(chain)) {
+                                        let size = child(blocks, ancestor);
+                                        let relativeY = number(child(positions, ancestor), "y") - outputY;
+                                        above = Math.max(above, (has(size, "topExtent") ? number(size, "topExtent") : 60) - relativeY);
+                                        below = Math.max(below, relativeY + (has(size, "bottom") ? number(size, "bottom") : 35) + 10);
+                                    }
+                                    let destination = Math.max(sourceY, nextY + above);
+                                    let delta = destination - value;
+                                    for (const ancestor of keys(chain)) put(child(positions, ancestor), "y", number(child(positions, ancestor), "y") + delta);
+                                    value = destination;
+                                }
+                            }
+                            sourceY = found ? Math.max(sourceY, value) : value; found = true;
+                        }
+                        let y = Math.max(nextY, sourceY); put(pin, "y", y); nextY = y + below;
+                    }
+                    put(block, "bottom", Math.max(number(block, "bottom"), nextY - 14));
+                }
+            }
+            let finalTop = nextTop; let firstPosition = true;
+            for (const id of byX(ids, positions)) {
+                let block = child(blocks, id);
+                let value = number(child(positions, id), "y") - (has(block, "topExtent") ? number(block, "topExtent") : 60);
+                finalTop = firstPosition ? value : Math.min(finalTop, value); firstPosition = false;
+            }
+            let compactShift = nextTop - finalTop;
+            for (const id of byX(ids, positions)) {
+                let position = child(positions, id); let block = child(blocks, id);
+                put(position, "y", number(position, "y") + compactShift);
+                nextTop = Math.max(nextTop, number(position, "y") + (has(blocks, id) ? number(block, "bottom") : 35) + 35);
+            }
+        }
+        put(layout, "height", Math.max(185, nextTop));
+        let result = object(); put(result, "layout", layout); put(result, "blocks", blocks); return result;
+    }
+
+    export function svgText(x, y, anchor, fill, size, value) {
+        return "<text x=\"" + numeric(x) + "\" y=\"" + numeric(y) + "\" text-anchor=\"" + anchor + "\" fill=\"" + fill + "\" font-size=\"" + numeric(size) + "\">" + escape(value) + "</text>";
+    }
+
+    export function drawInstruction(element, block, stroke, inputStroke, calculation) {
+        let half = number(block, "halfWidth"); let top = number(block, "top"); let bottom = number(block, "bottom");
+        let svg = "<g font-family=\"Arial\">";
+        if (has(block, "comparison")) {
+            svg += "<rect x=\"" + numeric(-half) + "\" y=\"-16\" width=\"" + numeric(half * 2) + "\" height=\"32\" fill=\"white\"/>";
+            svg += "<path d=\"M " + numeric(-half) + " -16 V 16 M " + numeric(half) + " -16 V 16\" stroke=\"#15212b\"/>";
+            svg += "<line x1=\"" + numeric(-half - 18) + "\" x2=\"" + numeric(-half) + "\"" + wireStyle(inputStroke) + "/><line x1=\"" + numeric(half) + "\" x2=\"" + numeric(half + 18) + "\"" + wireStyle(stroke) + "/>";
+            svg += svgText(0, -3, "middle", "#15212b", 11, text(block, "comparison")) + svgText(0, 11, "middle", "#15212b", 10, join(list(block, "types"), " / "));
+            for (let side = 1; side <= 2; side++) {
+                let lines = list(block, "operand" + numeric(side) + "Lines"); let index = 0;
+                for (const line of lines) { let value = string(line); svg += svgText(0, side == 1 ? -23 - (length(lines) - index - 1) * 12 : 28 + index * 12, "middle", value.startsWith("%") ? "#1599aa" : "#155b8c", 10, value); index++; }
+            }
+        } else {
+            let instances = array(); if (has(element, "instanceDbNumber")) add(instances, "%DB" + numeric(number(element, "instanceDbNumber")));
+            let instance = text(element, "instanceName");
+            for (let offset = 0; offset < stringLength(instance); offset += 26) add(instances, slice(instance, offset, offset + 26));
+            let index = 0; for (const line of instances) { svg += svgText(0, top - 8 - (length(instances) - index - 1) * 12, "middle", index == 0 && has(element, "instanceDbNumber") ? "#1599aa" : "#155b8c", 10, string(line)); index++; }
+            svg += "<rect x=\"" + numeric(-half) + "\" y=\"" + numeric(top) + "\" width=\"" + numeric(half * 2) + "\" height=\"" + numeric(bottom - top) + "\" fill=\"#e1e1e9\" stroke=\"#b9bcc8\"/>";
+            svg += "<rect x=\"" + numeric(-half) + "\" y=\"" + numeric(top) + "\" width=\"" + numeric(half * 2) + "\" height=\"" + numeric(-14 - top) + "\" fill=\"#c8cad7\"/>";
+            let titleOffset = 0;
+            if (eq(text(element, "kind"), "CALL") && has(element, "calleeBlockNumber")) {
+                svg += svgText(0, top + 12, "middle", "#1599aa", 10, "%FC" + numeric(number(element, "calleeBlockNumber")));
+                titleOffset = 14;
+            }
+            svg += svgText(0, top + 12 + titleOffset, "middle", "#15212b", 11, eq(text(element, "instruction"), "") ? text(element, "gate") : text(element, "instruction"));
+            if (length(list(block, "types")) > 0) svg += svgText(0, top + 26 + titleOffset, "middle", "#205c70", 10, join(list(block, "types"), " / "));
+            if (!eq(text(element, "equation"), "")) svg += svgText(0, -19, "middle", "#15212b", 10, text(element, "equation"));
+            for (let side = -1; side <= 1; side += 2) for (const entry of list(block, side < 0 ? "left" : "right")) {
+                let pin = object(entry); let x = side * half; let y = number(pin, "y");
+                let pinStroke = flag(pin, "power") ? side < 0 ? inputStroke : stroke : "#e49a16";
+                if (flag(element, "disableENO") && eq(pinName(text(pin, "name")), "eno")) pinStroke = "#8993a3";
+                svg += "<g transform=\"translate(0," + numeric(y) + ")\"><title>" + escape(text(pin, "name") + ": " + join(list(pin, "connections"), "; ")) + "</title>";
+                svg += "<line x1=\"" + numeric(x) + "\" x2=\"" + numeric(x + side * 18) + "\" stroke-width=\"1.5\"" + wireStyle(pinStroke) + "/>";
+                let label = eq(text(pin, "direction"), "IN_OUT") ? "↔ " + text(pin, "name") : text(pin, "name");
+                if (eq(normalized(label), "box input") || eq(normalized(label), "box output")) label = "";
+                svg += svgText(x - side * 5, 4, side < 0 ? "start" : "end", flag(pin, "power") ? pinStroke : "#15212b", 10, label);
+                if (!flag(pin, "power")) {
+                    svg += "<rect x=\"" + numeric(side < 0 ? x - 20 - number(pin, "cardWidth") : x + 20) + "\" y=\"-10\" width=\"" + numeric(number(pin, "cardWidth")) + "\" height=\"" + numeric(number(pin, "cardHeight")) + "\" rx=\"2\" fill=\"#f8fafc\" stroke=\"#dce2e9\"/>";
+                    let lineIndex = 0;
+                    for (const line of list(pin, "labelLines")) { svg += svgText(x + side * 24, 4 + lineIndex * 12, side < 0 ? "end" : "start", "#155b8c", 10, string(line)); lineIndex++; }
+                }
+                svg += "</g>";
+            }
+        }
+        if (eq(text(element, "instruction"), "CALCULATE") || eq(text(element, "instruction"), "OR")) svg += svgText(0, bottom + 16, "middle", "#155b8c", 11, "OUT: " + (eq(text(calculation, "status"), "OK") ? eq(text(element, "instruction"), "OR") ? text(calculation, "value") : numeric(number(calculation, "value")) : "UNKNOWN"));
+        return svg + "</g>";
+    }
+
+    export function halfWidth(element) { return eq(text(element, "kind"), "OR") ? 0 : eq(text(element, "kind"), "CONTACT") || eq(text(element, "kind"), "COIL") || eq(text(element, "kind"), "NOT") ? 70 : 18; }
+
+    export function renderSvg(program, network, snapshot) {
+        if (eq(text(network, "language"), "SCL")) {
+            let lines = array(); for (const line of parts(text(network, "sclText"), "\n")) add(lines, line);
+            let width = 820;
+            for (const line of lines) width = Math.max(width, measure(string(line), 12) + 60);
+            let svg = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"" + numeric(width) + "\" height=\"" + numeric(Math.max(60, length(lines) * 18 + 30)) + "\"><rect width=\"100%\" height=\"100%\" fill=\"white\"/><g font-family=\"monospace\" xml:space=\"preserve\">";
+            let index = 0;
+            for (const line of lines) { svg += svgText(16, 24 + index * 18, "start", "#15212b", 12, string(line)); index++; }
+            return svg + "</g></svg>";
+        }
+        let drawing = scene(program, network); let layout = child(drawing, "layout"); let blocks = child(drawing, "blocks");
+        let positions = child(layout, "positions"); let elements = child(network, "elements");
+        let width = number(layout, "width"); let height = number(layout, "height");
+        let svg = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 " + numeric(width) + " " + numeric(height) + "\" role=\"img\" aria-label=\"Ladder network " + numeric(number(network, "position")) + ": " + escape(text(network, "title")) + "\" style=\"display:block;width:100%;min-width:" + numeric(width) + "px;font-family:Arial,sans-serif\">";
+        svg += "<rect width=\"" + numeric(width) + "\" height=\"" + numeric(height) + "\" fill=\"white\"/><text x=\"18\" y=\"22\" fill=\"#15212b\" font-size=\"13\" font-weight=\"bold\">" + escape(text(program, "name")) + " · Network " + numeric(number(network, "position")) + ": " + escape(text(network, "title")) + "</text>";
+        svg += "<line x1=\"44\" x2=\"44\" y1=\"65\" y2=\"" + numeric(height - 25) + "\" stroke=\"" + color("$power", snapshot) + "\" stroke-width=\"2\"/>";
+        for (const id of keys(elements)) {
+            for (const entry of list(child(elements, id), "outgoing")) {
+                let edge = object(entry);
+                let from = text(edge, "fromElementId"); let to = text(edge, "toElementId");
+                if (!has(positions, to) || (!has(positions, from) && !eq(from, "$power"))) continue;
+                let source = child(positions, from); let target = child(positions, to);
+                let sourcePin = pinPoint(child(blocks, from), text(edge, "fromPin"), true); let targetPin = pinPoint(child(blocks, to), text(edge, "toPin"), false);
+                let x1 = has(positions, from) ? number(source, "x") + (has(blocks, from) ? number(sourcePin, "x") : halfWidth(child(elements, from))) : 44;
+                let y2 = number(target, "y") + number(targetPin, "y");
+                let y1 = has(positions, from) ? number(source, "y") + number(sourcePin, "y") : y2;
+                let x2 = number(target, "x") + (has(blocks, to) ? number(targetPin, "x") : -halfWidth(child(elements, to)));
+                let bend = eq(text(child(elements, to), "kind"), "OR") ? x2 : x1 + Math.min(48, (x2 - x1) / 2);
+                let path = "M " + numeric(x1) + " " + numeric(y1) + " H " + numeric(x2);
+                if (y1 != y2) path = "M " + numeric(x1) + " " + numeric(y1) + " H " + numeric(bend) + " V " + numeric(y2) + " H " + numeric(x2);
+                let stroke = color(from, snapshot);
+                svg += "<path d=\"" + path + "\" fill=\"none\"" + wireStyle(stroke) + " stroke-width=\"2\"/>";
+            }
+        }
+        for (const id of keys(positions)) {
+            let point = child(positions, id); let element = child(elements, id);
+            let symbol = child(child(program, "symbols"), text(child(element, "operandRefs"), "operand"));
+            let kind = text(element, "kind"); let coil = eq(kind, "COIL");
+            if (eq(kind, "OR")) continue;
+            let negated = contains(list(element, "negatedPins"), "operand");
+            let label = text(symbol, "name"); if (eq(label, "")) label = eq(kind, "OR") ? "" : text(element, "gate");
+            let stroke = color(id, snapshot); let node = child(child(snapshot, "nodes"), id);
+            let pContact = eq(text(element, "instruction"), "--|P|--") || eq(text(element, "gate"), "PContact");
+            let displayState = has(node, "operand") ? text(child(node, "operand"), "state") : "UNKNOWN";
+            if (coil) displayState = has(node, "expectedValue") ? text(node, "expectedValue") : "UNKNOWN";
+            if (eq(kind, "CONTACT") && !pContact && negated) displayState = invert(displayState);
+            let symbolStroke = eq(kind, "CONTACT") ? wireColor(displayState) : stateColor(displayState);
+            if (pContact) symbolStroke = wireColor(text(node, "output"));
+            svg += "<g data-element-id=\"" + escape(id) + "\" transform=\"translate(" + numeric(number(point, "x")) + "," + numeric(number(point, "y")) + ")\"";
+            if (coil) svg += " role=\"button\" tabindex=\"0\" aria-label=\"Explain coil " + escape(label) + "\" style=\"cursor:pointer\"";
+            svg += "><title>" + escape(text(symbol, "address") + " " + label) + "</title>";
+            if (coil) svg += "<rect x=\"-30\" y=\"-65\" width=\"60\" height=\"85\" fill=\"transparent\"/>";
+            if (contains(list(snapshot, "blockingContactIds"), id)) svg += "<rect x=\"-30\" y=\"-18\" width=\"60\" height=\"36\" rx=\"5\" fill=\"#edf0f3\" stroke=\"#2455ff\"/>";
+            if (contains(list(snapshot, "writerIds"), id) || eq(text(snapshot, "coilId"), id)) svg += "<rect x=\"-29\" y=\"-19\" width=\"58\" height=\"38\" rx=\"5\" fill=\"#eef3ff\" stroke=\"#497bcc\"/>";
+            if (eq(kind, "CONTACT") || coil) {
+                svg += "<line x1=\"-70\" x2=\"-18\"" + wireStyle(wireColor(text(node, "input"))) + " stroke-width=\"2\"/><line x1=\"18\" x2=\"70\"" + wireStyle(stroke) + " stroke-width=\"2\"/>";
+                let path = coil ? "M -7 -12 Q -18 0 -7 12 M 7 -12 Q 18 0 7 12" : pContact ? "M -12 -11 V 11 M 12 -11 V 11" : "M -6 -11 V 11 M 6 -11 V 11";
+                let leads = coil || pContact ? "M -18 0 H -12 M 12 0 H 18" : "M -18 0 H -6 M 6 0 H 18";
+                svg += "<g stroke=\"" + symbolStroke + "\" stroke-width=\"2\" fill=\"none\"><path d=\"" + leads + "\"" + wireStyle(symbolStroke) + "/><path d=\"" + path + "\"" + wireStyle(symbolStroke) + "/>";
+                if (negated) svg += "<path d=\"M -10 12 L 10 -12\"" + wireStyle(symbolStroke) + "/>";
+                if (coil && !eq(coilMode(element), "")) svg += "<text x=\"0\" y=\"4\" text-anchor=\"middle\" font-size=\"11\" font-weight=\"normal\" stroke=\"none\" fill=\"" + symbolStroke + "\">" + coilMode(element) + "</text>";
+                if (pContact) svg += "<text x=\"0\" y=\"4\" text-anchor=\"middle\" font-size=\"11\" font-weight=\"normal\" stroke=\"none\" fill=\"" + symbolStroke + "\">P</text>";
+                svg += "</g>";
+            } else if (eq(kind, "OR")) svg += "<line x1=\"-70\" x2=\"0\"" + wireStyle(wireColor(text(node, "input"))) + " stroke-width=\"2\"/><line x1=\"0\" x2=\"70\"" + wireStyle(stroke) + " stroke-width=\"2\"/><circle r=\"3\" fill=\"" + stroke + "\"/>";
+            else if (eq(kind, "NOT")) {
+                svg += "<line x1=\"-70\" x2=\"-18\"" + wireStyle(wireColor(text(node, "input"))) + " stroke-width=\"2\"/><line x1=\"18\" x2=\"70\"" + wireStyle(stroke) + " stroke-width=\"2\"/>";
+                svg += "<path d=\"M -18 -11 V 11 M 18 -11 V 11\" stroke=\"#15212b\" stroke-width=\"2\"/>" + svgText(0, 4, "middle", "#15212b", 10, "NOT");
+            }
+            else if (has(blocks, id)) svg += drawInstruction(element, child(blocks, id), stroke, wireColor(text(node, "input")), child(node, "calculation"));
+            else svg += "<rect x=\"-18\" y=\"-14\" width=\"36\" height=\"28\" fill=\"#fff3d4\" stroke=\"#b67b17\"/><text text-anchor=\"middle\" y=\"4\" fill=\"#80500b\" font-size=\"11\">?</text>";
+            if (!eq(kind, "OR") && !eq(kind, "NOT") && !has(blocks, id)) {
+                svg += "<g font-size=\"12\" text-anchor=\"middle\" fill=\"#007e9b\"><text y=\"-52\">" + escape(text(symbol, "address")) + "</text>";
+                let split = stringLength(label) < 28 ? stringLength(label) : lastDot(label) > 0 ? lastDot(label) + 1 : 27;
+                svg += "<text y=\"-36\">" + escape(slice(label, 0, split)) + "</text>";
+                if (split < stringLength(label)) svg += "<text y=\"-22\">" + escape(slice(label, split, stringLength(label))) + "</text>";
+                svg += "</g>";
+            }
+            if (has(node, "operand") || coil) {
+                svg += "<text y=\"30\" text-anchor=\"middle\" fill=\"#5b6778\" font-size=\"10\">Value: " + escape(displayState);
+                svg += "</text>";
+            }
+            if (flag(point, "terminal")) svg += "<line x1=\"" + numeric(has(blocks, id) ? number(child(blocks, id), "halfWidth") : halfWidth(element)) + "\" x2=\"" + numeric(has(blocks, id) ? number(child(blocks, id), "halfWidth") + 28 : width - 30 - number(point, "x")) + "\"" + wireStyle(stroke) + " stroke-width=\"2\"/>";
+            svg += "</g>";
+        }
+        return svg + "</svg>";
+    }
+    

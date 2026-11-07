@@ -167,6 +167,12 @@ public final class SignalApiTest {
             @Override public synchronized Session getSession(String ip) { return "test-plc".equals(ip) ? session : null; }
         };
         ApiServlet servlet = new ApiServlet(() -> manager);
+        Exchange module = new Exchange("/ladder-renderer", "");
+        Method getModule = ApiServlet.class.getDeclaredMethod("doGet", HttpServletRequest.class, HttpServletResponse.class);
+        getModule.setAccessible(true);
+        getModule.invoke(new ApiServlet(() -> null), module.request, module.response);
+        check(module.status == 200 && module.body.toString().contains("export function renderSvg("), "renderer module is available without a PLC session");
+        check(module.body.toString().contains("export function captureSnapshot("), "renderer module includes execution logic");
         String offsets = "{\"plc_signal\":{\"ip\":\"test-plc\",\"db\":17,\"type\":\"BOOL\",\"offset\":5,\"bit\":0}}";
         Exchange explored = call(servlet, "/exploreSignal", offsets);
         check(!explored.completed && explored.body.toString().isEmpty(), "explore waits for fresh values");
@@ -189,6 +195,26 @@ public final class SignalApiTest {
         check(session.beginSignalRead() == null, "in-flight read cannot be overwritten");
         session.finishSignalRead(response(true), null);
         check(traced.completed && traced.json().getAsJsonObject("trace").get("value").getAsString().equals("true"), "fresh response completes HTTP trace");
+
+        String batchBody = "{\"ip\":\"test-plc\",\"memAddresses\":[\"target\",\"second\",\"target\"]}";
+        second.type = DBValue.DBValueType.REAL;
+        Exchange batch = call(servlet, "/multiSignalTrace", batchBody);
+        check(!batch.completed, "batch waits for fresh readings");
+        check(session.beginSignalRead().equals(Arrays.asList(signal, second)), "batch deduplicates and queues both signals together");
+        S7CommPlusPacket mixed = response(true);
+        mixed.rootObject.add(new S7CommPlusPacket.Attribute(0, new S7CommPlusPacket.RealValue(125.5f)));
+        session.finishSignalRead(mixed, null);
+        JsonObject readings = batch.json().getAsJsonObject("readings");
+        check(batch.completed && readings.size() == 2, "batch returns both readings");
+        check(readings.getAsJsonObject("target").get("actualValue").getAsString().equals("true"), "batch BOOL value");
+        check(readings.getAsJsonObject("second").get("actualValue").getAsFloat() == 125.5f, "batch REAL value");
+        second.type = DBValue.DBValueType.BOOL;
+        check(call(servlet, "/multiSignalTrace", "{\"ip\":\"test-plc\",\"memAddresses\":[]}").status == 400, "empty batch rejected");
+        check(call(servlet, "/multiSignalTrace", "{\"ip\":\"test-plc\",\"memAddresses\":[\"missing\"]}").status == 404, "unknown batch address rejected");
+        check(session.beginSignalRead() == null, "invalid batches enqueue no reads");
+        Exchange batchTimeout = call(servlet, "/multiSignalTrace", batchBody);
+        batchTimeout.listener.onTimeout(new AsyncEvent(batchTimeout.async));
+        check(batchTimeout.status == 504 && session.beginSignalRead() == null, "batch timeout cancels queued read");
 
         CompletableFuture<Object> cancelled = session.readSignal(signal); cancelled.cancel(false);
         CompletableFuture<Object> first = session.readSignal(signal), next = session.readSignal(second);

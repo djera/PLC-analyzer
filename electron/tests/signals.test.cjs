@@ -41,6 +41,9 @@ test.before(async () => {
   fs.mkdirSync(output, { recursive: true });
   fs.writeFileSync(path.join(output, 'classpath.txt'), classpath);
   run(process.execPath, ['electron/scripts/generate-ladder.mjs']);
+  const moduleDirectory = path.join(output, 'djera/analyzer/program');
+  fs.mkdirSync(moduleDirectory, { recursive: true });
+  fs.copyFileSync(path.join(root, 'src/djera/analyzer/program/ladder.generated.js'), path.join(moduleDirectory, 'ladder.generated.js'));
   const generated = fs.readFileSync(path.join(root, 'electron/src/iba/ladder.generated.js'), 'utf8');
   renderer = await import(`data:text/javascript;base64,${Buffer.from(generated).toString('base64')}`);
   if (fs.existsSync(path.join(wiredIba, 'ladder.generated.js'))) installedRenderer = wiredModule('ladder.generated.js');
@@ -154,6 +157,7 @@ test('execution order resolves successive local coils before lower-row contacts'
   assert.equal(result.snapshot.nodes['40'].operand.sourceElementId, '50');
   assert.equal(result.snapshot.nodes['10'].expectedValue, 'OFF');
   assert.ok(result.snapshot.blockingContactIds.includes('60'));
+  assert.ok(!result.snapshot.blockingContactIds.includes('40'), 'A contact continuing an earlier coil must not be highlighted as a blocker');
   assert.ok(!result.snapshot.nodes.later);
   assert.deepEqual(result.snapshot.executionOrder, ['$power', '90', '80', '70', '60', '50', '40', '10']);
   input.readings.b.actualValue = 'true';

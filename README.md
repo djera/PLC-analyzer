@@ -331,6 +331,25 @@ npm.cmd run package:win
 
 The sync replaces the copied UI under `electron/src/iba`, applies the desktop adapters and PLC analyzer heading, and records source hashes. Make shared UI changes in the original frontend before syncing.
 
+## JavaScript ladder renderer API
+
+`POST /api/multiSignalTrace` reads 1–100 signal addresses from one PLC session in a single queued batch. Send JSON `{ "ip": "10.9.250.88", "memAddresses": ["00000050-0BC9", "00000052-000E"] }`. Duplicate addresses are read once. The response is `{ "ip": "...", "readings": { "address": { "actualValue": "true", "lastUpdateTime": 1794050000000 } } }`; values are strings decoded according to the PLC address book, including BOOL and REAL. `readings` can be passed directly into `captureSnapshot`.
+
+Each request waits for fresh PLC readings, with a 10-second timeout. Invalid/empty/oversized requests return 400, unknown sessions or signals return 404, disconnected or failed reads return 503, and timeouts return 504. Poll again after the previous request finishes to avoid accumulating requests. The batch does not guarantee all values belong to the same PLC scan.
+
+`GET /api/ladder-renderer` serves a standalone ES module with the same gate execution and SVG rendering logic as the Java core. It does not require a PLC session. Cross-origin module imports are supported.
+
+```js
+import { captureSnapshot, renderSvg } from 'http://localhost:9000/api/ladder-renderer';
+
+const snapshot = captureSnapshot(program, network, writerIds, readings, connected, Date.now());
+const svg = renderSvg(program, network, snapshot);
+```
+
+`program` and `network` use the application's program graph format. `writerIds` is an array of target element IDs; `readings` maps memory addresses to reading objects (including `actualValue`). The module supplies logic, not PLC data.
+
+After changing `LadderRenderer.java`, run `npm run generate:ladder` in `electron` before rebuilding the Java core. This updates both the frontend module and the classpath resource served by the API. The desktop core preparation script also generates the bundled module automatically.
+
 ## Roadmap
 
 Next step is to record raw signals under session uuid so a later analysis is possible. Thinking of implementing it via grafana, TBD. Also need to break down the MULTI VAR SUB correctly, now it is made just to work and it is ugly. Needs DELETE_OBJECT at the end of the root request to cleanup although the CPU doesnt mind the current process. Also haven't looked yet at CREATE OBJECT subscription for variables, need to do the database part first.

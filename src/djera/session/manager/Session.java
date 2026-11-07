@@ -100,6 +100,12 @@ public class Session extends RealtimeSerializable implements Serializable, WebSt
         return enqueueSignalRead(new ArrayList<>(Collections.singletonList(value)), false);
     }
 
+    public synchronized java.util.concurrent.CompletableFuture<Object> readSignals(ArrayList<DBValue> values) {
+        if (values == null || values.isEmpty() || values.size() > 100)
+            throw new IllegalArgumentException("Provide between 1 and 100 signals");
+        return enqueueSignalRead(new ArrayList<>(values), true);
+    }
+
     private java.util.concurrent.CompletableFuture<Object> enqueueSignalRead(ArrayList<DBValue> values, boolean snapshot) {
         if (!connected) throw new IllegalStateException("PLC is disconnected");
         for (DBValue value : values) {

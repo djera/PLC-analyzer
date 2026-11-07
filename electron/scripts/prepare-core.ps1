@@ -13,6 +13,8 @@ foreach ($name in @('src', 'resources', 'pom.xml')) {
     Copy-Item -LiteralPath (Join-Path $CorePath $name) -Destination $build -Recurse
 }
 # Sanitize the configuration inside the JAR as well as the external template.
+& node (Join-Path $PSScriptRoot 'generate-ladder.mjs') (Join-Path $build 'src/djera/analyzer/program/ladder.generated.js')
+if ($LASTEXITCODE -ne 0) { throw 'Ladder renderer generation failed' }
 $buildConfig = Join-Path $build 'resources/application.properties'
 $buildConfigText = [regex]::Replace([IO.File]::ReadAllText($buildConfig), '(?m)^\s*db-(server|user|password|database)\s*[=:].*$', 'db-$1=')
 [IO.File]::WriteAllText($buildConfig, $buildConfigText)

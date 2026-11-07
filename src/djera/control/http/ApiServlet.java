@@ -52,6 +52,17 @@ public final class ApiServlet extends HttpServlet {
     @Override
     protected void doGet(HttpServletRequest request, HttpServletResponse response) throws IOException {
         prepareJsonResponse(response);
+        if ("/ladder-renderer".equals(request.getPathInfo())) {
+            try (java.io.InputStream module = ApiServlet.class.getResourceAsStream("/djera/analyzer/program/ladder.generated.js")) {
+                if (module == null) { error(response, 503, "Ladder renderer module is not bundled; run generate:ladder and rebuild the core"); return; }
+                response.setContentType("application/javascript");
+                java.io.Reader reader = new java.io.InputStreamReader(module, StandardCharsets.UTF_8);
+                char[] buffer = new char[8192];
+                int count;
+                while ((count = reader.read(buffer)) != -1) response.getWriter().write(buffer, 0, count);
+            }
+            return;
+        }
         if ("/getMachineData".equals(request.getPathInfo())) {
             handleMachineData(request, response);
             return;
@@ -109,6 +120,10 @@ public final class ApiServlet extends HttpServlet {
     @Override
     protected void doPost(HttpServletRequest request, HttpServletResponse response) throws IOException {
         prepareJsonResponse(response);
+        if ("/multiSignalTrace".equals(request.getPathInfo())) {
+            handleMultiSignalTrace(request, response);
+            return;
+        }
         if ("/traceSignal".equals(request.getPathInfo()) || "/exploreSignal".equals(request.getPathInfo())) {
             handleSignal(request, response, "/exploreSignal".equals(request.getPathInfo()));
             return;
@@ -228,6 +243,42 @@ public final class ApiServlet extends HttpServlet {
         try { read = explore ? session.exploreSignal(value) : session.readSignal(value); }
         catch (IllegalArgumentException e) { error(response, 400, e.getMessage()); return; }
         catch (IllegalStateException e) { error(response, 503, e.getMessage()); return; }
+        completeSignalRead(request, response, read, explore, null);
+    }
+
+    private void handleMultiSignalTrace(HttpServletRequest request, HttpServletResponse response) throws IOException {
+        SessionManager manager = managerSupplier.get();
+        if (manager == null) { error(response, 503, "Session manager is not ready"); return; }
+        Session session;
+        java.util.ArrayList<DBValue> values = new java.util.ArrayList<>();
+        try {
+            JsonObject payload = gson.fromJson(request.getReader(), JsonObject.class);
+            String ip = payload.get("ip").getAsString().trim();
+            com.google.gson.JsonArray addresses = payload.getAsJsonArray("memAddresses");
+            if (ip.isEmpty() || addresses == null || addresses.size() == 0 || addresses.size() > 100) throw new IllegalArgumentException();
+            session = manager.getSession(ip);
+            if (session == null) { error(response, 404, "Unknown PLC session"); return; }
+            java.util.Set<String> seen = new java.util.LinkedHashSet<>();
+            for (JsonElement entry : addresses) {
+                if (!entry.isJsonPrimitive() || !entry.getAsJsonPrimitive().isString() || entry.getAsString().trim().isEmpty()) throw new IllegalArgumentException();
+                String address = entry.getAsString().trim();
+                if (!seen.add(address)) continue;
+                DBValue value = session.findSignal(address);
+                if (value == null) { error(response, 404, "Unknown signal: " + address); return; }
+                values.add(value);
+            }
+        } catch (RuntimeException e) {
+            error(response, 400, "Expected ip and memAddresses containing 1 to 100 signal address strings"); return;
+        }
+        CompletableFuture<Object> read;
+        try { read = session.readSignals(values); }
+        catch (IllegalArgumentException e) { error(response, 400, e.getMessage()); return; }
+        catch (IllegalStateException e) { error(response, 503, e.getMessage()); return; }
+        completeSignalRead(request, response, read, false, session.ip);
+    }
+
+    private void completeSignalRead(HttpServletRequest request, HttpServletResponse response,
+            CompletableFuture<Object> read, boolean explore, String batchIp) {
         AsyncContext async = request.startAsync();
         AtomicBoolean finished = new AtomicBoolean();
         async.setTimeout(explore ? 20000 : 10000);
@@ -251,6 +302,11 @@ public final class ApiServlet extends HttpServlet {
                     @SuppressWarnings("unchecked")
                     java.util.Map<String, Object> snapshot = (java.util.Map<String, Object>) result;
                     gson.toJson(SignalExplorer.render(snapshot), response.getWriter());
+                } else if (batchIp != null) {
+                    JsonObject body = new JsonObject();
+                    body.addProperty("ip", batchIp);
+                    body.add("readings", gson.toJsonTree(result));
+                    gson.toJson(body, response.getWriter());
                 } else {
                     JsonObject body = new JsonObject();
                     body.add("trace", gson.toJsonTree(result));
@@ -292,7 +348,7 @@ public final class ApiServlet extends HttpServlet {
 
     @Override
     protected void doOptions(HttpServletRequest request, HttpServletResponse response) throws ServletException, IOException {
-        if ("/getMachineData".equals(request.getPathInfo())) {
+        if ("/getMachineData".equals(request.getPathInfo()) || "/ladder-renderer".equals(request.getPathInfo())) {
             prepareJsonResponse(response);
             response.setHeader("Allow", "GET, OPTIONS");
             response.setHeader("Access-Control-Allow-Methods", "GET, OPTIONS");
@@ -301,7 +357,8 @@ public final class ApiServlet extends HttpServlet {
             return;
         }
         if (!"/getDB".equals(request.getPathInfo()) && !"/traceSignals".equals(request.getPathInfo())
-                && !"/traceSignal".equals(request.getPathInfo()) && !"/exploreSignal".equals(request.getPathInfo())) {
+                && !"/traceSignal".equals(request.getPathInfo()) && !"/exploreSignal".equals(request.getPathInfo())
+                && !"/multiSignalTrace".equals(request.getPathInfo())) {
             super.doOptions(request, response);
             return;
         }
