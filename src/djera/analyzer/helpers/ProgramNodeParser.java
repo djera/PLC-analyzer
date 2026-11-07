@@ -359,11 +359,11 @@ public final class ProgramNodeParser {
             network.elements.put(rail.id, rail);
             return network;
         }
-        System.out.printf("------------ RAW NETWORK BEGIN: FC=%d program=%s network=%d refId=%s ----------%n",
-                blockNumber, programName, network.position, network.refId);
-        System.out.println(source.toPrettyString());
-        System.out.printf("------------ RAW NETWORK END: FC=%d network=%d refId=%s ----------%n",
-                blockNumber, network.position, network.refId);
+//        System.out.printf("------------ RAW NETWORK BEGIN: FC=%d program=%s network=%d refId=%s ----------%n",
+//                blockNumber, programName, network.position, network.refId);
+//        System.out.println(source.toPrettyString());
+//        System.out.printf("------------ RAW NETWORK END: FC=%d network=%d refId=%s ----------%n",
+//                blockNumber, network.position, network.refId);
         JsonNode diagram = source.path("FlgNet");
         if (!"LAD_CLASSIC".equals(network.language))
             network.issues.add("Unsupported diagram language: " + network.language);

@@ -614,8 +614,9 @@ public final class LadderRenderer {
         if (has(visited, id) || !has(nodes, id) || !eq(text(child(nodes, id), "output"), "OFF")) return;
         put(visited, id, true);
         JsonObject node = child(nodes, id);
-        if (eq(text(node, "kind"), "CONTACT") && eq(text(node, "condition"), "OFF")) add(blockers, id);
         String source = text(child(node, "operand"), "sourceElementId");
+        // A local coil dependency continues the trace; it is not another root blocker.
+        if (eq(text(node, "kind"), "CONTACT") && eq(text(node, "condition"), "OFF") && eq(source, "")) add(blockers, id);
         if (!eq(source, "")) traceOff(source, network, nodes, visited, blockers);
         for (JsonElement edge : list(child(child(network, "elements"), id), "incoming")) traceOff(text(object(edge), "fromElementId"), network, nodes, visited, blockers);
     }
