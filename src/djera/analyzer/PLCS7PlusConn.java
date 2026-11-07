@@ -969,7 +969,9 @@ public class PLCS7PlusConn implements Runnable {
                         break;
 					case V3_GET_MULTIVARIABLE_PEEK_SENT:
 						try {
-                            if (this.owner.activePeekItem.type == DBValue.DBValueType.STRUCT || this.owner.activePeekItem.type == DBValue.DBValueType.ARRAY) {
+                            if (djera.analyzer.models.IecTimerInspection.isTimer(this.owner.activePeekItem)) {
+                                this.owner.captureTimerInspection(this.owner.activePeekItem, v3p);
+                            } else if (this.owner.activePeekItem.type == DBValue.DBValueType.STRUCT || this.owner.activePeekItem.type == DBValue.DBValueType.ARRAY) {
                                 ArrayList<DBValue> flatten = DBValue.flattenChildren(this.owner.activePeekItem);
                                 this.owner.updatePackedVariables(this.rootObject, v3p, flatten);
                             } else this.owner.updateScalarPeek(v3p, this.owner.activePeekItem);

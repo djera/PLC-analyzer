@@ -93,7 +93,7 @@ function MonitoringNode({
   const selected = !structEntry && (selectedObjectPathSet?.has(JSON.stringify(keyPath)) || false);
   const entries = branch
     ? Object.entries(value)
-        .filter(([key]) => key !== 'relationId' && key !== 'memAddress')
+        .filter(([key]) => key !== 'relationId' && key !== 'memAddress' && key !== 'packedInspection')
         .filter(([key, child]) => !structEntry || (MEMBER_FIELDS.includes(key) && child !== null && typeof child === 'object'))
         .filter(([key]) => !databaseEntry || (key !== 'name' && key !== 'dbNumber'))
         .sort(([a], [b]) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' }))
@@ -172,7 +172,7 @@ function MonitoringNode({
         )}
         {valueEntry ? (
           <span className="iba-db-entry-details">
-            <span className="iba-db-entry-type" title="Type">
+            <span className="iba-db-entry-type" title={value.packedOnly ? 'Inspect the parent IEC_TIMER to read its packed CPU response' : 'Type'}>
               {displayType}
             </span>
             <span className="iba-db-entry-offset" title="Offset">
@@ -182,7 +182,7 @@ function MonitoringNode({
         ) : (
           <span className="iba-db-value">{branch ? (entries.length ? '' : Array.isArray(value) ? '[]' : '{}') : String(value)}</span>
         )}
-        {showWriteInputs && valueEntry && !structEntry && String(value.type).trim().toUpperCase() !== 'UNKNOWN' && (
+        {showWriteInputs && valueEntry && !structEntry && !value.packedOnly && String(value.type).trim().toUpperCase() !== 'UNKNOWN' && (
           <>
             <input
               className={`iba-db-reading iba-db-write-input${writeValue !== '' ? ' has-actual-value' : ''}`}
@@ -229,6 +229,7 @@ function MonitoringNode({
               type="checkbox"
               style={String(value.type).trim().toUpperCase() === 'UNKNOWN' || value.readable === false ? { visibility: 'hidden' } : undefined}
               checked={selected}
+              disabled={value.packedOnly}
               aria-label={`Select ${displayLabel}`}
               onChange={() => onSelectObject(item)}
             />
@@ -260,6 +261,11 @@ function MonitoringNode({
           </button>
         )}
       </div>
+      {open && value?.packedInspection && (
+        <pre style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', padding: '8px 16px', userSelect: 'text' }}>
+          {JSON.stringify(value.packedInspection, null, 2)}
+        </pre>
+      )}
       {branch && open && (
         <ul className="iba-db-children">
           {entries.map(([key, child]) => (

@@ -87,6 +87,7 @@ public class SessionManager extends RealtimeSerializable implements Serializable
         sessionState.put("connected", session.connected);
         sessionState.put("secure", session.isSecure());
         sessionState.put("lastException", session.lastException);
+        sessionState.put("packedInspection", session.lastPackedInspection);
         sessionStates.put(entry.getKey(), sessionState);
         Map<String, Object> recordingState = new LinkedHashMap<>();
         RecordingSession recording = session.recordingSession;
@@ -281,6 +282,7 @@ public class SessionManager extends RealtimeSerializable implements Serializable
         root.lid = new long[0];
         root.memAddress = DBValue.addressKey(block.relationId, root.lid);
         root.children = block.values;
+        if (!block.values.isEmpty() && block.values.stream().allMatch(value -> value.packedOnly)) root.structName = "IEC_TIMER";
         block.memAddress = root.memAddress;
         flatList.put(root.memAddress, root);
     }
@@ -291,7 +293,7 @@ public class SessionManager extends RealtimeSerializable implements Serializable
 				ArrayList<S7AddressList> addressBook = s.rootObject != null ? s.rootObject.addressBookList : null;
 				boolean addressBookFinished = s.rootObject != null ? s.rootObject.addressBookFinished : false;
 				boolean addressBookCompiled = s.rootObject != null ? s.rootObject.addressBookCompiled : false;
-//				addressBookCompiled = false;
+				addressBookCompiled = false;
 				
 				HashMap<String, DBValue> flatList = new HashMap<>();
 				if ((addressBook != null && addressBookFinished && !addressBookCompiled) || firstPass) {
@@ -302,15 +304,20 @@ public class SessionManager extends RealtimeSerializable implements Serializable
 							int dbNumber = item.fetchDBNum();
 							long relationId = item.relationId;
 							
+							
 							if (item.isDataBlock() || relationId < IQMAREA) {
 								ArrayList<JsonNode> jsonObjects = item.getJsonValues();
 								ArrayList<DBValue> dbValues = parseFromJson(jsonObjects, dbNumber, item.relationId, flatList);
 								String name = item.fetchName();
-							
+								
+								if (dbNumber == 127) {
+									System.out.println("LELE");
+								}
 								if (dbValues.size() > 0) {
 									DataBlock dataBlock = new DataBlock(dbNumber, name, dbValues, item.relationId);
 									entireList.add(dataBlock);
 		                            indexBlockRoot(dataBlock, flatList);
+                                    s.restorePackedInspections(dataBlock, flatList);
 								}
 							}
 						
@@ -367,6 +374,9 @@ public class SessionManager extends RealtimeSerializable implements Serializable
 		Map<String, Map<String, String>> interfaceComments = parseInterfaceComments(nodes);
 		ret = parsePartMembers(part, new HashSet<JsonNode>(), relationId, new long[0], true, flatList, null, "", interfaceComments);
 		DBValue.assignOffsets(ret, dbNumber);
+        if (ret.isEmpty() && djera.analyzer.models.IecTimerInspection.isTimerReference(part))
+            ret = djera.analyzer.models.IecTimerInspection.members();
+        else djera.analyzer.models.IecTimerInspection.addDisplayMembers(ret);
 		return ret;
 	}
 
@@ -479,6 +489,11 @@ public class SessionManager extends RealtimeSerializable implements Serializable
         value.rid = memberAttribute(member, "RID");
         value.stdO = memberAttribute(member, "StdO");
         value.type = DBValue.DBValueType.fromRid(value.rid);
+        if ("IEC_TIMER".equalsIgnoreCase(memberAttribute(member, "Type"))
+                || (value.type == DBValue.DBValueType.STRUCT && !value.rid.isEmpty())) {
+            value.type = DBValue.DBValueType.STRUCT;
+            value.structName = "IEC_TIMER";
+        }
         applyStringType(value, memberAttribute(member, "Type"));
         if (value.type == DBValue.DBValueType.UNKNOWN) {
             value.type = arrayElementType(memberAttribute(member, "Type"));
@@ -556,7 +571,8 @@ public class SessionManager extends RealtimeSerializable implements Serializable
         value.missingLid = value.lid.length == 0;
         value.readable = dbReadable && !value.missingLid
                 && value.type != DBValue.DBValueType.UNKNOWN
-                && (value.type != DBValue.DBValueType.STRUCT || !value.children.isEmpty());
+                && (value.type != DBValue.DBValueType.STRUCT || !value.children.isEmpty()
+                    || djera.analyzer.models.IecTimerInspection.isTimer(value));
         if (!value.missingLid) {
             value.memAddress = DBValue.addressKey(relationId, value.lid);
             if (value.readable) flatList.put(value.memAddress, value);

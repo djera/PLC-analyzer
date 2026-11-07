@@ -14,6 +14,8 @@ import java.util.Arrays;
 import java.util.Comparator;
 import java.util.Date;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
@@ -402,6 +404,39 @@ public final class S7CommPlusPacket extends RealtimeSerializable {
         }
 
         protected abstract String getString();
+
+        /** Preserve all returned struct/blob segments for offline inspection. */
+        public final Map<String, Object> inspection() {
+            Map<String, Object> result = new LinkedHashMap<>();
+            result.put("kind", getClass().getSimpleName());
+            result.put("datatype", dataType); result.put("flags", flags); result.put("id", idNumber);
+            ByteArrayOutputStream bytes = new ByteArrayOutputStream(); encodePayload(bytes);
+            byte[] payload = bytes.toByteArray();
+            result.put("encodedPayloadLength", payload.length);
+            result.put("encodedPayloadHex", hex(payload));
+            if (this instanceof BlobValue) {
+                BlobValue blob = (BlobValue) this;
+                result.put("rootId", blob.rootId);
+                result.put("byteLength", blob.value.length);
+                result.put("payloadHex", hex(blob.value));
+            } else if (this instanceof MultiVarStructValue) {
+                MultiVarStructValue struct = (MultiVarStructValue) this;
+                result.put("interfaceId", struct.interfaceId);
+                List<Map<String, Object>> children = new ArrayList<>();
+                for (S7Value child : struct.children) children.add(child.inspection());
+                result.put("children", children);
+            } else result.put("value", getString());
+            return Collections.unmodifiableMap(result);
+        }
+
+        private static String hex(byte[] bytes) {
+            StringBuilder text = new StringBuilder(bytes.length * 3);
+            for (byte value : bytes) {
+                if (text.length() > 0) text.append(' ');
+                text.append(String.format(java.util.Locale.ROOT, "%02X", value & 255));
+            }
+            return text.toString();
+        }
 
 		final void encode(ByteArrayOutputStream out) {
             writeU8(out, flags);

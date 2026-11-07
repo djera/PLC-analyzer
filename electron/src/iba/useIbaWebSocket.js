@@ -5,6 +5,7 @@ import { createReadingStore } from './readingStore';
 import { ACTUAL_VALUES_ENCODING, decodeActualValues } from './actualValuesProtocol';
 import { startGraphDiagnostics } from './graphDiagnostics';
 import normalizeSubgroups from './normalizeSubgroups';
+import { applyPackedInspection } from './peekItem';
 import { getSchemaCacheVersions, serializeMonitoringCache, readSessionCache, writeSessionCache } from './sessionCache';
 
 export function decodeSessionData(payload) {
@@ -255,7 +256,9 @@ export default function useIbaWebSocket() {
               const next = Object.fromEntries(
                 ips.map((ip) => {
                   const exists = hasSession(ip);
-                  const session = exists ? current[ip] : { schemaHash: 0 };
+                  const previous = exists ? current[ip] : { schemaHash: 0 };
+                  const session = applyPackedInspection(previous, state.sessions[ip]?.packedInspection);
+                  if (session !== previous) changed = true;
                   const connectionState = state.sessions[ip]?.connectionState;
                   const connected = state.sessions[ip]?.connected === true;
                   const lastException = state.sessions[ip]?.lastException ?? '';

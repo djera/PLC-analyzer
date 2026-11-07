@@ -12,6 +12,7 @@ import djera.analyzer.program.LadderRenderer;
 import djera.analyzer.program.elements.ElementRegistry;
 import djera.analyzer.helpers.ProgramNodeParser;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import djera.control.http.ApiServlet;
 import djera.session.manager.*;
@@ -46,7 +47,47 @@ public final class SignalApiTest {
         }
         gateAliases();
         apiAndQueue();
+        timerInspection();
         System.out.println("Signal API and queue tests passed");
+    }
+
+    private static void timerInspection() throws Exception {
+        ObjectMapper mapper = new ObjectMapper();
+        ArrayList<JsonNode> nodes = new ArrayList<>();
+        nodes.add(mapper.readTree("{\"BlockInterface\":{\"Part\":{\"@Kind\":\"Values\",\"Payload\":\"\",\"SubParts\":{\"Part\":{\"@Block\":\"IEC_TIMER\"}}}}}"));
+        HashMap<String, DBValue> flat = new HashMap<>();
+        ArrayList<DBValue> fields = SessionManager.parseFromJson(nodes, 127, 0x8a0e007fL, flat);
+        check(fields.size() == 4 && fields.get(0).name.equals("IN") && fields.get(3).name.equals("ET"), "library-only timer exposes display fields");
+        for (DBValue field : fields) check(field.packedOnly && !field.readable && field.missingLid && field.lid.length == 0 && field.offset.isEmpty(), "display fields have no invented addresses or offsets");
+        check(flat.isEmpty(), "timer members are not indexed as readable signals");
+        DataBlock block = new DataBlock(127, "Timer", fields, 0x8a0e007fL);
+        Method index = SessionManager.class.getDeclaredMethod("indexBlockRoot", DataBlock.class, HashMap.class);
+        index.setAccessible(true); index.invoke(null, block, flat);
+        DBValue timer = flat.get(block.memAddress);
+        check(djera.analyzer.models.IecTimerInspection.isTimer(timer), "timer DB root can be inspected");
+        Session session = new Session(); session.ip = "test-plc"; session.dbList.add(block); session.updateHashMap(flat);
+        byte[] bytes = new byte[16]; for (int i = 0; i < bytes.length; i++) bytes[i] = (byte)i;
+        S7CommPlusPacket packet = response();
+        packet.rootObject.add(new S7CommPlusPacket.Attribute(7, new S7CommPlusPacket.BlobValue(31, bytes)));
+        session.captureTimerInspection(timer, packet);
+        String captured = GSON.toJson(block.packedInspection);
+        check(captured.contains("00 01 02 03 04 05 06 07 08 09 0A 0B 0C 0D 0E 0F") && captured.contains("byteLength\":16"), "inspection preserves exact packed bytes");
+        check(captured.contains("attributeId\":7"), "inspection preserves returned attribute ID");
+        DataBlock rebuilt = new DataBlock(127, "Timer", fields, timer.relationId);
+        session.restorePackedInspections(rebuilt, flat);
+        check(rebuilt.packedInspection == block.packedInspection, "inspection survives address-book recompilation");
+        DBValue nested = new DBValue(); nested.name = "timer"; nested.structName = "IEC_TIMER"; nested.type = DBValue.DBValueType.STRUCT;
+        DBValue following = new DBValue(); following.type = DBValue.DBValueType.DINT;
+        DBValue.assignOffsets(Arrays.asList(nested, following), 1);
+        check(following.offset.equals("DB1.DBD16"), "timer reserves its full 16-byte storage");
+        djera.analyzer.models.IecTimerInspection.addDisplayMembers(Arrays.asList(nested));
+        check(nested.children.size() == 4 && nested.children.get(0).offset.isEmpty(), "nested timer fields remain display-only");
+        nodes.clear();
+        nodes.add(mapper.readTree("{\"BlockInterface\":{\"Part\":{\"Payload\":{\"Root\":{\"Member\":{\"@Name\":\"Delay\",\"@RID\":\"0x0200001F\",\"@LID\":\"17\"}}}}}}"));
+        flat.clear();
+        DBValue declared = SessionManager.parseFromJson(nodes, 1, 0x8a0e0001L, flat).get(0);
+        check(declared.readable && declared.children.size() == 4 && flat.get(declared.memAddress) == declared, "nested timer uses its declared parent LID for packed inspection");
+        check(flat.size() == 1, "no synthetic member LIDs enter the address index");
     }
 
     private static void gateAliases() throws Exception {

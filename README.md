@@ -333,6 +333,8 @@ The sync replaces the copied UI under `electron/src/iba`, applies the desktop ad
 
 ## JavaScript ladder renderer API
 
+IEC_TIMER inspection: library-only timer DBs and timer members show display-only `IN`, `PT`, `Q`, and `ET` fields. Use the magnifying glass on the timer block to read its packed CPU response. The expanded block shows a `packedInspection` JSON capture with the instance address, timestamp, returned datatype/IDs, and each blob's `byteLength` and `payloadHex`. The DB JSON download also includes the capture. Individual placeholder fields have no fabricated LIDs or offsets and cannot be selected, dragged, or written. Their values remain unknown until the actual CPU payload layout is verified. Refresh the address book after rebuilding the core to discover timer DBs that were previously omitted.
+
 `POST /api/multiSignalTrace` reads 1–100 signal addresses from one PLC session in a single queued batch. Send JSON `{ "ip": "10.9.250.88", "memAddresses": ["00000050-0BC9", "00000052-000E"] }`. Duplicate addresses are read once. The response is `{ "ip": "...", "readings": { "address": { "actualValue": "true", "lastUpdateTime": 1794050000000 } } }`; values are strings decoded according to the PLC address book, including BOOL and REAL. `readings` can be passed directly into `captureSnapshot`.
 
 Each request waits for fresh PLC readings, with a 10-second timeout. Invalid/empty/oversized requests return 400, unknown sessions or signals return 404, disconnected or failed reads return 503, and timeouts return 504. Poll again after the previous request finishes to avoid accumulating requests. The batch does not guarantee all values belong to the same PLC scan.

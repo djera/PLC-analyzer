@@ -198,6 +198,49 @@ public class Session extends RealtimeSerializable implements Serializable, WebSt
 	public transient volatile S7CommPlusPacket rootObject;
     public transient volatile DBValue peekItem;
     public transient volatile DBValue activePeekItem;
+    public transient volatile Map<String, Object> lastPackedInspection;
+    private transient java.util.concurrent.ConcurrentMap<String, Map<String, Object>> packedInspections = new java.util.concurrent.ConcurrentHashMap<>();
+
+    private synchronized java.util.concurrent.ConcurrentMap<String, Map<String, Object>> packedInspections() {
+        if (packedInspections == null) packedInspections = new java.util.concurrent.ConcurrentHashMap<>();
+        return packedInspections;
+    }
+
+    public void captureTimerInspection(DBValue timer, S7CommPlusPacket response) {
+        if (response == null || response.rootObject == null || response.rootObject.attributes.isEmpty())
+            throw new IllegalArgumentException("Empty IEC_TIMER packed response");
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("ip", ip); result.put("memAddress", timer.memAddress);
+        result.put("relationId", timer.relationId); result.put("lid", timer.lid.clone());
+        result.put("capturedAt", System.currentTimeMillis());
+        result.put("status", "Raw CPU response; IN/PT/Q/ET layout has not been decoded");
+        List<Map<String, Object>> attributes = new ArrayList<>();
+        for (S7CommPlusPacket.Attribute attribute : response.rootObject.attributes) {
+            Map<String, Object> entry = new LinkedHashMap<>();
+            entry.put("attributeId", attribute.getId()); entry.put("value", attribute.value.inspection());
+            attributes.add(entry);
+        }
+        result.put("attributes", attributes);
+        Map<String, Object> captured = Collections.unmodifiableMap(result);
+        packedInspections().put(timer.memAddress, captured);
+        timer.packedInspection = captured;
+        lastPackedInspection = captured;
+        for (DataBlock block : dbList) restorePackedInspections(block, flatList);
+    }
+
+    public void restorePackedInspections(DataBlock block, Map<String, DBValue> indexed) {
+        block.packedInspection = packedInspections().get(block.memAddress);
+        DBValue root = indexed.get(block.memAddress);
+        if (root != null) root.packedInspection = block.packedInspection;
+        restorePackedChildren(block.values);
+    }
+
+    private void restorePackedChildren(List<DBValue> values) {
+        for (DBValue value : values) {
+            value.packedInspection = packedInspections().get(value.memAddress);
+            restorePackedChildren(value.children);
+        }
+    }
     private transient LinkedHashMap<String, DBValue> tracePeekQueue;
 
     public synchronized void enqueueTraceSignals(List<String> addresses) {
@@ -460,6 +503,8 @@ public class Session extends RealtimeSerializable implements Serializable, WebSt
 
     public void updatePackedVariables(S7CommPlusPacket root, S7CommPlusPacket ret, ArrayList<DBValue> flat) {
 		try {
+            if (flat.stream().anyMatch(value -> value.packedOnly))
+                throw new IllegalArgumentException("Inspect the IEC_TIMER block directly; its internal packed layout is not decoded yet");
 			if (ret == null || ret.rootObject == null || ret.rootObject.attributes.isEmpty())
                 throw new IllegalArgumentException("Packed response requires a non empty response");
 			

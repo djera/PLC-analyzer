@@ -74,6 +74,7 @@ public class DBValue extends RealtimeSerializable {
             if (value == 0x02000035L) return UINT;
             if (value == 0x02000097L) return WORD; // HW_SUBMODULE is a WORD-based hardware identifier.
             if (value == 0x02000013L) return STRING;
+            if (value == 0x0200001FL) return STRUCT; // IEC_TIMER: packed inspection only.
             if (value < 0x02000001L || value > 0x0200000BL) return UNKNOWN;
             switch ((int) value) {
                 case 0x02000001: return BOOL;
@@ -131,6 +132,8 @@ public class DBValue extends RealtimeSerializable {
 	public String offset = "";
 	public String name = "";
 	public String structName = "";
+    public boolean packedOnly;
+    public volatile Map<String, Object> packedInspection;
     public Map<String, String> comments = new LinkedHashMap<>();
 	/** Complete symbolic path from the DB to this member; empty when unavailable. */
 	public long[] lid = new long[0];
@@ -180,6 +183,7 @@ public class DBValue extends RealtimeSerializable {
                 flat.offset = child.offset;
                 flat.name = child.name;
                 flat.structName = child.structName;
+                flat.packedOnly = child.packedOnly;
                 if (child.comments != null) flat.comments.putAll(child.comments);
                 flat.lid = child.lid == null ? null : child.lid.clone();
                 flat.missingLid = child.missingLid;
@@ -243,6 +247,7 @@ public class DBValue extends RealtimeSerializable {
     }
 
     public int storageSizeInBytes() {
+        if (IecTimerInspection.isTimer(this)) return 16;
         if (type != DBValueType.STRING) return type.getSizeInBytes();
         if (stringMaxLength == null) return 0;
         if (stringMaxLength < 0 || stringMaxLength > 254)
@@ -300,7 +305,7 @@ public class DBValue extends RealtimeSerializable {
                     byteOffset = Math.max(byteOffset, (start / 2 + 1) * 2);
                 } else {
                     value.offset = "DB" + dbNumber + ".DB" + getSizePrefix(sizeInBytes) + start;
-                    int end = value.type == DBValueType.STRUCT || value.type == DBValueType.ARRAY
+                    int end = !IecTimerInspection.isTimer(value) && (value.type == DBValueType.STRUCT || value.type == DBValueType.ARRAY)
                             ? assignOffsets(value.children, dbNumber, start, start) : start + sizeInBytes;
                     byteOffset = Math.max(byteOffset, end);
                 }
@@ -313,7 +318,7 @@ public class DBValue extends RealtimeSerializable {
                 byteOffset += ((boolCount + 15) / 16) * 2;
                 boolCount = 0;
                 value.offset = "DB" + String.valueOf(dbNumber) + ".DB" + getSizePrefix(sizeInBytes) + byteOffset;
-                if (value.type == DBValueType.STRUCT || value.type == DBValueType.ARRAY) {
+                if (!IecTimerInspection.isTimer(value) && (value.type == DBValueType.STRUCT || value.type == DBValueType.ARRAY)) {
                     byteOffset = assignOffsets(value.children, dbNumber, byteOffset,
                             value.isInterfaceSection() ? layoutBase : byteOffset);
                 } else {

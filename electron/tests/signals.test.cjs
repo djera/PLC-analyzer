@@ -50,6 +50,9 @@ test.before(async () => {
   run(java('javac'), ['-encoding', 'UTF-8', '-cp', classpath, '-d', output, '-sourcepath', output,
     'src/djera/analyzer/program/LadderRenderer.java', 'src/djera/session/manager/SignalExplorer.java',
     'src/djera/session/manager/Session.java', 'src/djera/control/http/ApiServlet.java',
+    'src/djera/session/manager/SessionManager.java', 'src/djera/analyzer/models/DBValue.java',
+    'src/djera/analyzer/models/DataBlock.java', 'src/djera/analyzer/models/IecTimerInspection.java',
+    'src/djera/analyzer/models/S7CommPlusPacket.java',
     'src/djera/analyzer/program/elements/ElementRegistry.java', 'src/djera/analyzer/helpers/ProgramNodeParser.java',
     'src/djera/analyzer/models/ProgramNode.java', 'src/djera/analyzer/program/elements/ProgramElementFactory.java',
     'src/djera/analyzer/program/elements/instructions/CalculateElement.java',
@@ -472,6 +475,50 @@ test('frontend renders the generated SVG and captures readings through its exist
   assert.ok(markup.startsWith('<div><svg'));
   assert.ok(markup.includes('data-element-id="10"'));
   assert.ok(!markup.includes('<script>'));
+});
+
+test('IEC_TIMER inspection shows members without enabling individual actions', () => {
+  const React = require('react');
+  const { renderToStaticMarkup } = require('react-dom/server');
+  const code = require('esbuild').buildSync({
+    entryPoints: [path.join(root, 'electron/src/iba/MonitoringTable.js')],
+    bundle: true, platform: 'node', format: 'cjs', write: false,
+    packages: 'external', loader: { '.js': 'jsx', '.css': 'empty' }, jsx: 'automatic'
+  }).outputFiles[0].text;
+  const module = { exports: {} };
+  new Function('module', 'exports', 'require', code)(module, module.exports, require);
+  const children = ['IN', 'PT', 'Q', 'ET'].map(name => ({
+    name, type: name === 'IN' || name === 'Q' ? 'BOOL' : 'TIME', packedOnly: true,
+    readable: false, actualValue: '', children: []
+  }));
+  const markup = renderToStaticMarkup(React.createElement(module.exports.default, {
+    data: { name: 'Timer', type: 'STRUCT', structName: 'IEC_TIMER', children,
+      packedInspection: { payloadHex: '00 01 02', byteLength: 3 } },
+    keyPath: ['test-plc', 'dbList', 0, 'values', 0], showWriteInputs: true,
+    onPeekItem() {}, onSelectObject() {}, onWriteValue() {}
+  }));
+  assert.ok(markup.includes('Peek Timer'));
+  assert.ok(markup.includes('00 01 02'));
+  for (const name of ['IN', 'PT', 'Q', 'ET']) {
+    assert.ok(markup.includes(`Select ${name}`));
+    assert.ok(!markup.includes(`Peek ${name}`));
+    assert.ok(!markup.includes(`Value to download for ${name}`));
+    assert.ok(!markup.includes(`Drag ${name} to a group`));
+  }
+  assert.equal((markup.match(/disabled=""/g) || []).length, 4);
+  const helperCode = require('esbuild').buildSync({
+    entryPoints: [path.join(root, 'electron/src/iba/peekItem.js')],
+    bundle: true, platform: 'node', format: 'cjs', write: false
+  }).outputFiles[0].text;
+  const helper = { exports: {} };
+  new Function('module', 'exports', 'require', helperCode)(helper, helper.exports, require);
+  const session = { schemaHash: 'unchanged', dbList: [{ memAddress: 'DB1', values: [{ memAddress: 'timer', children }] }] };
+  const inspection = { memAddress: 'timer', capturedAt: 100, payloadHex: '00 01 02' };
+  const updated = helper.exports.applyPackedInspection(session, inspection);
+  assert.equal(updated.dbList[0].values[0].packedInspection, inspection);
+  assert.equal(updated.schemaHash, session.schemaHash);
+  assert.equal(session.dbList[0].values[0].packedInspection, undefined);
+  assert.equal(helper.exports.applyPackedInspection(updated, inspection), updated);
 });
 
 const ibaSource = JSON.parse(fs.readFileSync(path.join(root, 'electron/react-baseline.json'), 'utf8')).source;

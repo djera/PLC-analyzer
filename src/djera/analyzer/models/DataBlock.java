@@ -14,6 +14,7 @@ public class DataBlock extends RealtimeSerializable {
 	public long relationId;
 	public String memAddress;
 	public ArrayList<DBValue> values;
+    public volatile java.util.Map<String, Object> packedInspection;
 	
 	public DataBlock(int dbNumber, String name, ArrayList<DBValue> dbValues, long relationId) {
 		this.dbNumber = dbNumber;
