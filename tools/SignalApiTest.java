@@ -61,6 +61,7 @@ public final class SignalApiTest {
         for (DBValue field : fields) check(field.packedOnly && !field.readable && field.missingLid && field.lid.length == 0 && field.offset.isEmpty(), "display fields have no invented addresses or offsets");
         check(flat.isEmpty(), "timer members are not indexed as readable signals");
         DataBlock block = new DataBlock(127, "Timer", fields, 0x8a0e007fL);
+        check(block.systemDb, "standalone timer DB is classified as systemDb");
         Method index = SessionManager.class.getDeclaredMethod("indexBlockRoot", DataBlock.class, HashMap.class);
         index.setAccessible(true); index.invoke(null, block, flat);
         DBValue timer = flat.get(block.memAddress);
@@ -88,6 +89,39 @@ public final class SignalApiTest {
         DBValue declared = SessionManager.parseFromJson(nodes, 1, 0x8a0e0001L, flat).get(0);
         check(declared.readable && declared.children.size() == 4 && flat.get(declared.memAddress) == declared, "nested timer uses its declared parent LID for packed inspection");
         check(flat.size() == 1, "no synthetic member LIDs enter the address index");
+        check(!new DataBlock(1, "OrdinaryDB", new ArrayList<>(Arrays.asList(declared)), declared.relationId).systemDb, "ordinary DB containing a timer stays visible");
+        // DB126 CPU capture: item 1, Struct(0x17), DB wrapper with optimized blob 5.
+        String wire = "01 00 17 00 00 05 FD 01 00 12 02 00 40 1F 06 00 05 88 F0 ED 85 B6 C9 D4 A2 1C 03 00 14 00 00 04 00 14 00 00 05 00 14 00 18 1F 00 00 02 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00";
+        wire += " 00"; // Struct item-list terminator, after the 24-byte blob.
+        String[] hex = wire.split(" "); byte[] capturedBytes = new byte[hex.length];
+        for (int i = 0; i < hex.length; i++) capturedBytes[i] = (byte)Integer.parseInt(hex[i], 16);
+        S7CommPlusPacket.Cursor cursor = new S7CommPlusPacket.Cursor(capturedBytes);
+        Method parse = S7CommPlusPacket.class.getDeclaredMethod("parseValueGetMultiVar", S7CommPlusPacket.Cursor.class, int.class);
+        parse.setAccessible(true);
+        S7CommPlusPacket.MultiVarStructValue parsed = (S7CommPlusPacket.MultiVarStructValue)parse.invoke(null, cursor, 3);
+        check(cursor.remaining() == 0 && parsed.getInterfaceId() == 1533, "captured GetMultiVariables item is consumed exactly");
+        check(parsed.getChildren().size() == 5, "DB wrapper preserves all returned fields");
+        check(parsed.getChildren().get(0).inspection().get("value").equals(Long.toString(0x0200401fL)), "CPU returns timer type-information RID");
+        check(parsed.getLargestBlob().idNumber == 5 && parsed.getLargestBlob().getValue().length == 24, "CPU returned 24-byte optimized blob, not a bare 16-byte timer");
+        S7CommPlusPacket capturedPacket = response();
+        capturedPacket.rootObject.add(new S7CommPlusPacket.Attribute(1, parsed));
+        session.captureTimerInspection(timer, capturedPacket);
+        check(fields.get(0).actualValue.equals("false") && fields.get(1).actualValue.equals("0"), "CPU zero capture receives provisional values");
+        byte[] provisional = new byte[] {31, 0, 0, 2, 0, 0, 0, 0, (byte)232, 3, 0, 0, (byte)250, 0, 0, 0, 6, 0, 0, 0, 0, 0, 0, 0};
+        S7CommPlusPacket known = response();
+        known.rootObject.add(new S7CommPlusPacket.Attribute(1, new S7CommPlusPacket.BlobValue(0, provisional)));
+        session.captureTimerInspection(timer, known);
+        check(fields.get(0).actualValue.equals("true") && fields.get(2).actualValue.equals("true"), "provisional IN and Q bit masks");
+        check(fields.get(1).actualValue.equals("1000") && fields.get(3).actualValue.equals("250"), "provisional little-endian TIME values in milliseconds");
+        check(GSON.toJson(block.packedInspection).contains("PROVISIONAL"), "export labels guessed layout");
+        check(Arrays.equals(provisional, ((S7CommPlusPacket.BlobValue)known.rootObject.attributes.get(0).value).getValue()), "decoding never changes raw bytes");
+        provisional[16] = 2;
+        java.nio.ByteBuffer.wrap(provisional).order(java.nio.ByteOrder.LITTLE_ENDIAN).putInt(8, -1000);
+        known = response(); known.rootObject.add(new S7CommPlusPacket.Attribute(1, new S7CommPlusPacket.BlobValue(0, provisional)));
+        session.captureTimerInspection(timer, known);
+        check(fields.get(0).actualValue.equals("true") && fields.get(2).actualValue.equals("false") && fields.get(1).actualValue.equals("-1000"), "bits are independent and TIME remains signed");
+        session.captureTimerInspection(timer, packet);
+        check(fields.get(0).actualValue.isEmpty() && fields.get(1).lastUpdateTime == 0, "unsupported payload clears stale provisional readings and retains raw capture");
     }
 
     private static void gateAliases() throws Exception {

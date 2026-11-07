@@ -1,6 +1,8 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
+import Switch from '@mui/material/Switch';
+import FormControlLabel from '@mui/material/FormControlLabel';
 import CircularProgress from '@mui/material/CircularProgress';
 import IconButton from '@mui/material/IconButton';
 import SvgIcon from '@mui/material/SvgIcon';
@@ -142,6 +144,7 @@ function IBA(props) {
   }, [embeddedInInfotainment]);
   const [plcIp, setPlcIp] = useState('');
   const [databaseFilter, setDatabaseFilter] = useState('');
+  const [showSystemStructs, setShowSystemStructs] = useState(false);
   const revealMonitoringItem = (item) => {
     setActiveView('address-book');
     const ip = item.keyPath[0];
@@ -352,9 +355,18 @@ function IBA(props) {
             <Paper variant="outlined" sx={{ flex: 1, minHeight: 0, overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
               <Box sx={{ px: 2, py: 1.25, display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 2, borderBottom: '1px solid #344154', flexShrink: 0 }}>
                 <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5 }}>
+                  <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
                   <Typography variant="subtitle1" sx={{ fontWeight: 600 }}>
                     PLC analyzer
                   </Typography>
+                  {activeView === 'address-book' && (
+                    <FormControlLabel
+                      label="Show system structs"
+                      sx={{ m: 0, ml: 1, '& .MuiFormControlLabel-label': { fontSize: 12, whiteSpace: 'nowrap' } }}
+                      control={<Switch size="small" checked={showSystemStructs} onChange={(event) => setShowSystemStructs(event.target.checked)} />}
+                    />
+                  )}
+                  </Box>
                   <Box role="status" sx={{ display: 'flex', alignItems: 'center', gap: 0.75, fontSize: 12, color: 'text.secondary', whiteSpace: 'nowrap' }}>
                     <Box component="span" aria-hidden="true" sx={{ width: 9, height: 9, borderRadius: '50%', bgcolor: connected ? '#63df87' : '#f06b75', flexShrink: 0 }} />
                     {connected ? 'Connected' : 'Disconnected'}
@@ -399,6 +411,7 @@ function IBA(props) {
                     />
                   </Box>
                   <Ipv4Input value={plcIp} onChange={setPlcIp} />
+
                   <Button variant="contained" disabled={!isValidPlcIp} onClick={() => sendMessage({ ip: plcIp }, 'iba-address-book')}>
                     Read PLC
                   </Button>
@@ -410,6 +423,7 @@ function IBA(props) {
                     <MonitoringTable
                       key={selectedSession}
                       data={monitoringData}
+                      showSystemStructs={showSystemStructs}
                       databaseFilter={databaseFilter}
                       onSelectObject={togglePendingObject}
                       selectedObjectPathSet={selectedPathSet}

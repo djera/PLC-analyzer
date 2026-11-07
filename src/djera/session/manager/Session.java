@@ -213,7 +213,8 @@ public class Session extends RealtimeSerializable implements Serializable, WebSt
         result.put("ip", ip); result.put("memAddress", timer.memAddress);
         result.put("relationId", timer.relationId); result.put("lid", timer.lid.clone());
         result.put("capturedAt", System.currentTimeMillis());
-        result.put("status", "Raw CPU response; IN/PT/Q/ET layout has not been decoded");
+        result.put("status", "Provisional IEC_TIMER decoding; offsets are unverified; raw CPU response retained");
+        result.put("decoding", djera.analyzer.models.IecTimerInspection.decode(response.rootObject.attributes.get(0).value));
         List<Map<String, Object>> attributes = new ArrayList<>();
         for (S7CommPlusPacket.Attribute attribute : response.rootObject.attributes) {
             Map<String, Object> entry = new LinkedHashMap<>();
@@ -232,12 +233,14 @@ public class Session extends RealtimeSerializable implements Serializable, WebSt
         block.packedInspection = packedInspections().get(block.memAddress);
         DBValue root = indexed.get(block.memAddress);
         if (root != null) root.packedInspection = block.packedInspection;
+        djera.analyzer.models.IecTimerInspection.applyValues(block.values, block.packedInspection);
         restorePackedChildren(block.values);
     }
 
     private void restorePackedChildren(List<DBValue> values) {
         for (DBValue value : values) {
             value.packedInspection = packedInspections().get(value.memAddress);
+            djera.analyzer.models.IecTimerInspection.applyValues(value.children, value.packedInspection);
             restorePackedChildren(value.children);
         }
     }

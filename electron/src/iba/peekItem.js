@@ -1,17 +1,43 @@
 /** Adapt a database root to the DBValue shape expected by peek-item. */
 export function applyPackedInspection(session, inspection) {
-  if (!inspection || (session.packedInspection?.capturedAt === inspection.capturedAt &&
-      session.packedInspection?.memAddress === inspection.memAddress)) return session;
+  if (!inspection) return session;
+  const sameCapture = value => value?.capturedAt === inspection.capturedAt && value?.memAddress === inspection.memAddress;
   const attach = value => {
+    if (!value || typeof value !== 'object') return value;
     let next = value;
     for (const field of ['values', 'children']) {
       if (!Array.isArray(value[field])) continue;
       const children = value[field].map(attach);
       if (children.some((child, index) => child !== value[field][index])) next = { ...next, [field]: children };
     }
-    return value.memAddress === inspection.memAddress ? { ...next, packedInspection: inspection } : next;
+    if (value.memAddress === inspection.memAddress) {
+      for (const field of ['values', 'children']) {
+        if (!Array.isArray(next[field])) continue;
+        const fields = next[field].map(member => {
+          if (!member?.packedOnly) return member;
+          const actualValue = inspection.decoding?.values?.[member.name] ?? '';
+          const lastUpdateTime = actualValue === '' ? 0 : inspection.capturedAt;
+          return member.actualValue === actualValue && member.lastUpdateTime === lastUpdateTime
+            ? member : { ...member, actualValue, lastUpdateTime };
+        });
+        if (fields.some((member, index) => member !== next[field][index])) next = { ...next, [field]: fields };
+      }
+      if (!sameCapture(value.packedInspection)) next = { ...next, packedInspection: inspection };
+    }
+    return next;
   };
-  return { ...session, packedInspection: inspection, dbList: session.dbList?.map(attach) };
+  const dbList = session.dbList?.map(attach);
+  const changed = dbList?.some((block, index) => block !== session.dbList[index]);
+  if (!changed && sameCapture(session.packedInspection)) return session;
+  return { ...session, packedInspection: inspection, ...(changed ? { dbList } : {}) };
+}
+
+/** Schema/cache responses can arrive after a capture; hydrate them before publication. */
+export function mergePackedInspection(previous, incoming) {
+  const before = previous?.packedInspection;
+  const after = incoming.packedInspection;
+  const latest = !after || (before && before.capturedAt > after.capturedAt) ? before : after;
+  return applyPackedInspection(incoming, latest);
 }
 
 export function createPeekPayload({ keyPath, value }) {

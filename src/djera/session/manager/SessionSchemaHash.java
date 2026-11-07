@@ -40,13 +40,14 @@ final class SessionSchemaHash {
                 public void write(int value) { }
                 public void write(byte[] bytes, int offset, int length) { }
             }, digest));
-            text(out, "iba-schema-v4");
+            text(out, "iba-schema-v5");
             out.writeInt(blocks == null ? -1 : blocks.size());
             if (blocks != null) for (DataBlock block : blocks) {
                 out.writeBoolean(block != null);
                 if (block == null) continue;
                 out.writeInt(block.dbNumber);
                 text(out, block.name);
+                out.writeBoolean(block.systemDb);
                 out.writeLong(block.relationId);
                 members(out, block.values, true, true);
             }

@@ -51,6 +51,7 @@ test.before(async () => {
     'src/djera/analyzer/program/LadderRenderer.java', 'src/djera/session/manager/SignalExplorer.java',
     'src/djera/session/manager/Session.java', 'src/djera/control/http/ApiServlet.java',
     'src/djera/session/manager/SessionManager.java', 'src/djera/analyzer/models/DBValue.java',
+    'src/djera/session/manager/SessionSchemaHash.java',
     'src/djera/analyzer/models/DataBlock.java', 'src/djera/analyzer/models/IecTimerInspection.java',
     'src/djera/analyzer/models/S7CommPlusPacket.java',
     'src/djera/analyzer/program/elements/ElementRegistry.java', 'src/djera/analyzer/helpers/ProgramNodeParser.java',
@@ -478,10 +479,11 @@ test('frontend renders the generated SVG and captures readings through its exist
 });
 
 test('IEC_TIMER inspection shows members without enabling individual actions', () => {
+  const inspectionDirectory = process.env.IBA_INSPECTION_DIR || path.join(root, 'electron/src/iba');
   const React = require('react');
   const { renderToStaticMarkup } = require('react-dom/server');
   const code = require('esbuild').buildSync({
-    entryPoints: [path.join(root, 'electron/src/iba/MonitoringTable.js')],
+    entryPoints: [path.join(inspectionDirectory, 'MonitoringTable.js')],
     bundle: true, platform: 'node', format: 'cjs', write: false,
     packages: 'external', loader: { '.js': 'jsx', '.css': 'empty' }, jsx: 'automatic'
   }).outputFiles[0].text;
@@ -507,7 +509,7 @@ test('IEC_TIMER inspection shows members without enabling individual actions', (
   }
   assert.equal((markup.match(/disabled=""/g) || []).length, 4);
   const helperCode = require('esbuild').buildSync({
-    entryPoints: [path.join(root, 'electron/src/iba/peekItem.js')],
+    entryPoints: [path.join(inspectionDirectory, 'peekItem.js')],
     bundle: true, platform: 'node', format: 'cjs', write: false
   }).outputFiles[0].text;
   const helper = { exports: {} };
@@ -519,6 +521,49 @@ test('IEC_TIMER inspection shows members without enabling individual actions', (
   assert.equal(updated.schemaHash, session.schemaHash);
   assert.equal(session.dbList[0].values[0].packedInspection, undefined);
   assert.equal(helper.exports.applyPackedInspection(updated, inspection), updated);
+  // A current-state capture may precede the requested session schema.
+  const pending = helper.exports.applyPackedInspection({ schemaHash: 'unchanged' }, inspection);
+  const lateSchema = { ...pending, dbList: session.dbList };
+  const attached = helper.exports.applyPackedInspection(lateSchema, inspection);
+  assert.equal(attached.dbList[0].values[0].packedInspection, inspection);
+  // A later schema response must not erase the live capture or let an older one replace it.
+  const merged = helper.exports.mergePackedInspection(updated, session);
+  assert.equal(merged.dbList[0].values[0].packedInspection, inspection);
+  const stale = helper.exports.mergePackedInspection(updated, { ...session,
+    packedInspection: { ...inspection, capturedAt: 99, payloadHex: 'old' } });
+  assert.equal(stale.dbList[0].values[0].packedInspection.payloadHex, '00 01 02');
+  const rootInspection = { ...inspection, memAddress: 'DB1' };
+  const rootSession = helper.exports.mergePackedInspection({ packedInspection: rootInspection }, session);
+  const exportJson = JSON.parse(JSON.stringify(rootSession.dbList[0]));
+  assert.deepEqual(exportJson.packedInspection, rootInspection, 'DB export includes the captured payload');
+  const decoded = { ...rootInspection, capturedAt: 101, decoding: {
+    status: 'PROVISIONAL', values: { IN: 'true', PT: '1000', Q: 'false', ET: '250' }
+  } };
+  const decodedSchema = { dbList: [{ memAddress: 'DB1', values: children }] };
+  const hydrated = helper.exports.mergePackedInspection({ packedInspection: decoded }, decodedSchema);
+  assert.deepEqual(hydrated.dbList[0].values.map(field => field.actualValue), ['true', '1000', 'false', '250']);
+  assert.ok(hydrated.dbList[0].values.every(field => field.readable === false && field.lastUpdateTime === 101));
+  const decodedMarkup = renderToStaticMarkup(React.createElement(module.exports.default, {
+    data: { name: 'Timer', type: 'STRUCT', structName: 'IEC_TIMER', children: hydrated.dbList[0].values },
+    keyPath: ['test-plc', 'dbList', 0, 'values', 0], showWriteInputs: true,
+    onPeekItem() {}, onSelectObject() {}, onWriteValue() {}
+  }));
+  assert.equal((decodedMarkup.match(/>provisional</g) || []).length, 4);
+  assert.ok(decodedMarkup.includes('1000') && decodedMarkup.includes('250'));
+  const renderDatabases = showSystemStructs => renderToStaticMarkup(React.createElement(module.exports.default, {
+    data: { dbList: [
+      { name: 'NormalDB', dbNumber: 1, memAddress: 'normal', values: [] },
+      { name: 'SystemTimer', dbNumber: 126, memAddress: 'DB1', systemDb: true, values: children }
+    ] }, keyPath: ['test-plc'], showSystemStructs, onPeekItem() {}
+  }));
+  const hiddenSystems = renderDatabases(undefined);
+  assert.ok(hiddenSystems.includes('NormalDB') && !hiddenSystems.includes('SystemTimer'), 'system DBs are hidden by default');
+  const visibleSystems = renderDatabases(true);
+  assert.ok(visibleSystems.includes('NormalDB') && visibleSystems.includes('SystemTimer'), 'switch reveals system DBs');
+  const unsupported = helper.exports.applyPackedInspection(hydrated, {
+    ...decoded, capturedAt: 102, decoding: { status: 'UNSUPPORTED' }
+  });
+  assert.ok(unsupported.dbList[0].values.every(field => field.actualValue === '' && field.lastUpdateTime === 0));
 });
 
 const ibaSource = JSON.parse(fs.readFileSync(path.join(root, 'electron/react-baseline.json'), 'utf8')).source;

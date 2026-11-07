@@ -5,7 +5,7 @@ import { createReadingStore } from './readingStore';
 import { ACTUAL_VALUES_ENCODING, decodeActualValues } from './actualValuesProtocol';
 import { startGraphDiagnostics } from './graphDiagnostics';
 import normalizeSubgroups from './normalizeSubgroups';
-import { applyPackedInspection } from './peekItem';
+import { applyPackedInspection, mergePackedInspection } from './peekItem';
 import { getSchemaCacheVersions, serializeMonitoringCache, readSessionCache, writeSessionCache } from './sessionCache';
 
 export function decodeSessionData(payload) {
@@ -39,7 +39,16 @@ export default function useIbaWebSocket() {
   useEffect(() => readingStore.startStaleChecks(), [readingStore]);
   const sessionsRef = useRef(sessions);
   const updateSessions = useCallback((update) => {
-    const next = typeof update === 'function' ? update(sessionsRef.current) : update;
+    const previous = sessionsRef.current;
+    const received = typeof update === 'function' ? update(previous) : update;
+    let next = received;
+    for (const [ip, session] of Object.entries(received)) {
+      const hydrated = mergePackedInspection(previous[ip], session);
+      if (hydrated !== session) {
+        if (next === received) next = { ...received };
+        next[ip] = hydrated;
+      }
+    }
     sessionsRef.current = next;
     setSessions(next);
   }, []);

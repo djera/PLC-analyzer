@@ -1,4 +1,4 @@
-import { memo, useEffect, useRef, useState } from 'react';
+import { createContext, memo, useContext, useEffect, useRef, useState } from 'react';
 import PropTypes from 'prop-types';
 import Box from '@mui/material/Box';
 import DragIndicatorIcon from '@mui/icons-material/DragIndicator';
@@ -7,6 +7,7 @@ import ReadingField from './ReadingField';
 import MonitoringWriteButton from './MonitoringWriteButton';
 
 const MEMBER_FIELDS = ['values', 'children', 'members'];
+const SystemStructVisibility = createContext(false);
 export const isValidWriteValue = (input, type) =>
   String(type ?? '')
     .trim()
@@ -47,6 +48,7 @@ function MonitoringNode({
   expandRequest
 }) {
   const [writeValue, setWriteValue] = useState('');
+  const showSystemStructs = useContext(SystemStructVisibility);
   const validWriteValue = isValidWriteValue(writeValue, value?.type);
   const [open, setOpen] = useState(defaultOpen);
   const rowRef = useRef(null);
@@ -73,6 +75,7 @@ function MonitoringNode({
     ? String(value.structName)
     : String(value?.type ?? '');
   const databaseEntry = object && !Array.isArray(value) && keyPath[keyPath.length - 2] === 'dbList';
+  if (databaseEntry && value.systemDb && !showSystemStructs) return null;
   const query = databaseFilter.trim().toLowerCase();
   if (
     databaseEntry &&
@@ -198,6 +201,9 @@ function MonitoringNode({
           </>
         )}
         {valueEntry && <ReadingField ip={keyPath[0]} value={value} label={displayLabel} hidden={structEntry} />}
+        {value?.packedOnly && String(value.actualValue ?? '').length > 0 && (
+          <small title="Unverified IEC_TIMER packed offsets; TIME values are milliseconds" style={{ color: '#d6ad62', marginLeft: 4 }}>provisional</small>
+        )}
         {databaseEntry && (
           <button
             className="iba-db-download"
@@ -325,6 +331,7 @@ function MonitoringTable({
   databaseFilter = '',
   constrainWidth = false,
   showWriteInputs = false,
+  showSystemStructs = false,
   onWriteValue,
   onPeekItem
 }) {
@@ -334,6 +341,7 @@ function MonitoringTable({
     onPeekItem?.(item);
   };
   return (
+    <SystemStructVisibility.Provider value={showSystemStructs}>
     <Box className={`iba-db-tree${constrainWidth ? ' iba-db-tree-contained' : ''}`} sx={{ height: fillHeight ? '100%' : 'auto', overflow: 'auto', ...(constrainWidth ? { overflowX: 'hidden' } : {}) }}>
       <ul className="iba-db-root" aria-label="Monitoring data">
         <MonitoringNode
@@ -355,10 +363,12 @@ function MonitoringTable({
         />
       </ul>
     </Box>
+    </SystemStructVisibility.Provider>
   );
 }
 
 MonitoringTable.propTypes = {
+  showSystemStructs: PropTypes.bool,
   constrainWidth: PropTypes.bool,
   databaseFilter: PropTypes.string,
   groupedAncestorPathSet: PropTypes.instanceOf(Set),

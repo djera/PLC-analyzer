@@ -14,12 +14,14 @@ public class DataBlock extends RealtimeSerializable {
 	public long relationId;
 	public String memAddress;
 	public ArrayList<DBValue> values;
+    public boolean systemDb;
     public volatile java.util.Map<String, Object> packedInspection;
 	
 	public DataBlock(int dbNumber, String name, ArrayList<DBValue> dbValues, long relationId) {
 		this.dbNumber = dbNumber;
 		this.name = name;
 		this.values = dbValues;
+        this.systemDb = !dbValues.isEmpty() && dbValues.stream().allMatch(value -> value.packedOnly);
 		this.relationId = relationId;
 		this.memAddress = Long.toHexString(relationId).toUpperCase();
 	}
