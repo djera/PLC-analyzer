@@ -293,7 +293,7 @@ public class SessionManager extends RealtimeSerializable implements Serializable
 				ArrayList<S7AddressList> addressBook = s.rootObject != null ? s.rootObject.addressBookList : null;
 				boolean addressBookFinished = s.rootObject != null ? s.rootObject.addressBookFinished : false;
 				boolean addressBookCompiled = s.rootObject != null ? s.rootObject.addressBookCompiled : false;
-				addressBookCompiled = false;
+//				addressBookCompiled = false;
 				
 				HashMap<String, DBValue> flatList = new HashMap<>();
 				if ((addressBook != null && addressBookFinished && !addressBookCompiled) || firstPass) {
@@ -309,10 +309,7 @@ public class SessionManager extends RealtimeSerializable implements Serializable
 								ArrayList<JsonNode> jsonObjects = item.getJsonValues();
 								ArrayList<DBValue> dbValues = parseFromJson(jsonObjects, dbNumber, item.relationId, flatList);
 								String name = item.fetchName();
-								
-								if (dbNumber == 127) {
-									System.out.println("LELE");
-								}
+							
 								if (dbValues.size() > 0) {
 									DataBlock dataBlock = new DataBlock(dbNumber, name, dbValues, item.relationId);
 									entireList.add(dataBlock);
