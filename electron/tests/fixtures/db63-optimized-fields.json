@@ -1,0 +1,619 @@
+[
+  {
+    "name": "Allowance",
+    "type": "BOOL",
+    "reportedOffset": "608",
+    "stdO": "0",
+    "lid": [
+      9
+    ],
+    "memAddress": "8A0E003F-0009",
+    "relationId": 2316173375,
+    "readable": true,
+    "children": []
+  },
+  {
+    "name": "QSP",
+    "type": "BOOL",
+    "reportedOffset": "616",
+    "stdO": "1",
+    "lid": [
+      10
+    ],
+    "memAddress": "8A0E003F-000A",
+    "relationId": 2316173375,
+    "readable": true,
+    "children": []
+  },
+  {
+    "name": "Reset",
+    "type": "BOOL",
+    "reportedOffset": "624",
+    "stdO": "2",
+    "lid": [
+      11
+    ],
+    "memAddress": "8A0E003F-000B",
+    "relationId": 2316173375,
+    "readable": true,
+    "children": []
+  },
+  {
+    "name": "Reset_pos_B9",
+    "type": "BOOL",
+    "reportedOffset": "632",
+    "stdO": "3",
+    "lid": [
+      12
+    ],
+    "memAddress": "8A0E003F-000C",
+    "relationId": 2316173375,
+    "readable": true,
+    "children": []
+  },
+  {
+    "name": "FW",
+    "type": "BOOL",
+    "reportedOffset": "640",
+    "stdO": "4",
+    "lid": [
+      13
+    ],
+    "memAddress": "8A0E003F-000D",
+    "relationId": 2316173375,
+    "readable": true,
+    "children": []
+  },
+  {
+    "name": "BW",
+    "type": "BOOL",
+    "reportedOffset": "648",
+    "stdO": "5",
+    "lid": [
+      14
+    ],
+    "memAddress": "8A0E003F-000E",
+    "relationId": 2316173375,
+    "readable": true,
+    "children": []
+  },
+  {
+    "name": "Fast",
+    "type": "BOOL",
+    "reportedOffset": "656",
+    "stdO": "6",
+    "lid": [
+      15
+    ],
+    "memAddress": "8A0E003F-000F",
+    "relationId": 2316173375,
+    "readable": true,
+    "children": []
+  },
+  {
+    "name": "Fast-speed",
+    "type": "REAL",
+    "reportedOffset": "0",
+    "stdO": "16",
+    "lid": [
+      16
+    ],
+    "memAddress": "8A0E003F-0010",
+    "relationId": 2316173375,
+    "readable": true,
+    "children": []
+  },
+  {
+    "name": "Slow-speed",
+    "type": "REAL",
+    "reportedOffset": "32",
+    "stdO": "48",
+    "lid": [
+      17
+    ],
+    "memAddress": "8A0E003F-0011",
+    "relationId": 2316173375,
+    "readable": true,
+    "children": []
+  },
+  {
+    "name": "torque-lim-FW",
+    "type": "REAL",
+    "reportedOffset": "64",
+    "stdO": "80",
+    "lid": [
+      18
+    ],
+    "memAddress": "8A0E003F-0012",
+    "relationId": 2316173375,
+    "readable": true,
+    "children": []
+  },
+  {
+    "name": "torque-lim-BW",
+    "type": "REAL",
+    "reportedOffset": "96",
+    "stdO": "112",
+    "lid": [
+      19
+    ],
+    "memAddress": "8A0E003F-0013",
+    "relationId": 2316173375,
+    "readable": true,
+    "children": []
+  },
+  {
+    "name": "Motor-Freq",
+    "type": "INT",
+    "reportedOffset": "576",
+    "stdO": "144",
+    "lid": [
+      20
+    ],
+    "memAddress": "8A0E003F-0014",
+    "relationId": 2316173375,
+    "readable": true,
+    "children": []
+  },
+  {
+    "name": "Standstill",
+    "type": "BOOL",
+    "reportedOffset": "664",
+    "stdO": "160",
+    "lid": [
+      21
+    ],
+    "memAddress": "8A0E003F-0015",
+    "relationId": 2316173375,
+    "readable": true,
+    "children": []
+  },
+  {
+    "name": "SetSpeed-Reached",
+    "type": "BOOL",
+    "reportedOffset": "672",
+    "stdO": "161",
+    "lid": [
+      22
+    ],
+    "memAddress": "8A0E003F-0016",
+    "relationId": 2316173375,
+    "readable": true,
+    "children": []
+  },
+  {
+    "name": "Trip-Error",
+    "type": "BOOL",
+    "reportedOffset": "680",
+    "stdO": "162",
+    "lid": [
+      23
+    ],
+    "memAddress": "8A0E003F-0017",
+    "relationId": 2316173375,
+    "readable": true,
+    "children": []
+  },
+  {
+    "name": "Bus-Error",
+    "type": "BOOL",
+    "reportedOffset": "688",
+    "stdO": "163",
+    "lid": [
+      24
+    ],
+    "memAddress": "8A0E003F-0018",
+    "relationId": 2316173375,
+    "readable": true,
+    "children": []
+  },
+  {
+    "name": "I-Max",
+    "type": "BOOL",
+    "reportedOffset": "696",
+    "stdO": "164",
+    "lid": [
+      25
+    ],
+    "memAddress": "8A0E003F-0019",
+    "relationId": 2316173375,
+    "readable": true,
+    "children": []
+  },
+  {
+    "name": "STO_active",
+    "type": "BOOL",
+    "reportedOffset": "704",
+    "stdO": "165",
+    "lid": [
+      26
+    ],
+    "memAddress": "8A0E003F-001A",
+    "relationId": 2316173375,
+    "readable": true,
+    "children": []
+  },
+  {
+    "name": "Actual-speed",
+    "type": "REAL",
+    "reportedOffset": "128",
+    "stdO": "176",
+    "lid": [
+      27
+    ],
+    "memAddress": "8A0E003F-001B",
+    "relationId": 2316173375,
+    "readable": true,
+    "children": []
+  },
+  {
+    "name": "Actual-Current",
+    "type": "REAL",
+    "reportedOffset": "160",
+    "stdO": "208",
+    "lid": [
+      28
+    ],
+    "memAddress": "8A0E003F-001C",
+    "relationId": 2316173375,
+    "readable": true,
+    "children": []
+  },
+  {
+    "name": "Actual-torque",
+    "type": "REAL",
+    "reportedOffset": "192",
+    "stdO": "240",
+    "lid": [
+      29
+    ],
+    "memAddress": "8A0E003F-001D",
+    "relationId": 2316173375,
+    "readable": true,
+    "children": []
+  },
+  {
+    "name": "Act-pos",
+    "type": "REAL",
+    "reportedOffset": "224",
+    "stdO": "272",
+    "lid": [
+      30
+    ],
+    "memAddress": "8A0E003F-001E",
+    "relationId": 2316173375,
+    "readable": true,
+    "children": []
+  },
+  {
+    "name": "ACC",
+    "type": "REAL",
+    "reportedOffset": "256",
+    "stdO": "304",
+    "lid": [
+      31
+    ],
+    "memAddress": "8A0E003F-001F",
+    "relationId": 2316173375,
+    "readable": true,
+    "children": []
+  },
+  {
+    "name": "DCC",
+    "type": "REAL",
+    "reportedOffset": "288",
+    "stdO": "336",
+    "lid": [
+      32
+    ],
+    "memAddress": "8A0E003F-0020",
+    "relationId": 2316173375,
+    "readable": true,
+    "children": []
+  },
+  {
+    "name": "movingFW",
+    "type": "BOOL",
+    "reportedOffset": "712",
+    "stdO": "368",
+    "lid": [
+      33
+    ],
+    "memAddress": "8A0E003F-0021",
+    "relationId": 2316173375,
+    "readable": true,
+    "children": []
+  },
+  {
+    "name": "movingBw",
+    "type": "BOOL",
+    "reportedOffset": "720",
+    "stdO": "369",
+    "lid": [
+      34
+    ],
+    "memAddress": "8A0E003F-0022",
+    "relationId": 2316173375,
+    "readable": true,
+    "children": []
+  },
+  {
+    "name": "Error_code",
+    "type": "UINT",
+    "reportedOffset": "592",
+    "stdO": "384",
+    "lid": [
+      35
+    ],
+    "memAddress": "8A0E003F-0023",
+    "relationId": 2316173375,
+    "readable": true,
+    "children": []
+  },
+  {
+    "name": "OP",
+    "type": "STRUCT",
+    "reportedOffset": "320",
+    "stdO": "400",
+    "lid": [
+      36
+    ],
+    "memAddress": "8A0E003F-0024",
+    "relationId": 2316173375,
+    "readable": true,
+    "children": [
+      {
+        "name": "FW",
+        "type": "BOOL",
+        "reportedOffset": "224",
+        "stdO": "0",
+        "lid": [
+          36,
+          9
+        ],
+        "memAddress": "8A0E003F-0024-0009",
+        "relationId": 2316173375,
+        "readable": true,
+        "children": []
+      },
+      {
+        "name": "BW",
+        "type": "BOOL",
+        "reportedOffset": "232",
+        "stdO": "1",
+        "lid": [
+          36,
+          10
+        ],
+        "memAddress": "8A0E003F-0024-000A",
+        "relationId": 2316173375,
+        "readable": true,
+        "children": []
+      },
+      {
+        "name": "Set_speed",
+        "type": "REAL",
+        "reportedOffset": "0",
+        "stdO": "16",
+        "lid": [
+          36,
+          11
+        ],
+        "memAddress": "8A0E003F-0024-000B",
+        "relationId": 2316173375,
+        "readable": true,
+        "children": []
+      },
+      {
+        "name": "mirror",
+        "type": "STRUCT",
+        "reportedOffset": "32",
+        "stdO": "48",
+        "lid": [
+          36,
+          12
+        ],
+        "memAddress": "8A0E003F-0024-000C",
+        "relationId": 2316173375,
+        "readable": true,
+        "children": [
+          {
+            "name": "Allowance",
+            "type": "BOOL",
+            "reportedOffset": "112",
+            "stdO": "0",
+            "lid": [
+              36,
+              12,
+              9
+            ],
+            "memAddress": "8A0E003F-0024-000C-0009",
+            "relationId": 2316173375,
+            "readable": true,
+            "children": []
+          },
+          {
+            "name": "QSP",
+            "type": "BOOL",
+            "reportedOffset": "120",
+            "stdO": "1",
+            "lid": [
+              36,
+              12,
+              10
+            ],
+            "memAddress": "8A0E003F-0024-000C-000A",
+            "relationId": 2316173375,
+            "readable": true,
+            "children": []
+          },
+          {
+            "name": "movingFW",
+            "type": "BOOL",
+            "reportedOffset": "128",
+            "stdO": "2",
+            "lid": [
+              36,
+              12,
+              11
+            ],
+            "memAddress": "8A0E003F-0024-000C-000B",
+            "relationId": 2316173375,
+            "readable": true,
+            "children": []
+          },
+          {
+            "name": "movingBW",
+            "type": "BOOL",
+            "reportedOffset": "136",
+            "stdO": "3",
+            "lid": [
+              36,
+              12,
+              12
+            ],
+            "memAddress": "8A0E003F-0024-000C-000C",
+            "relationId": 2316173375,
+            "readable": true,
+            "children": []
+          },
+          {
+            "name": "setSpeedReached",
+            "type": "BOOL",
+            "reportedOffset": "144",
+            "stdO": "4",
+            "lid": [
+              36,
+              12,
+              13
+            ],
+            "memAddress": "8A0E003F-0024-000C-000D",
+            "relationId": 2316173375,
+            "readable": true,
+            "children": []
+          },
+          {
+            "name": "Set_speed",
+            "type": "REAL",
+            "reportedOffset": "0",
+            "stdO": "16",
+            "lid": [
+              36,
+              12,
+              14
+            ],
+            "memAddress": "8A0E003F-0024-000C-000E",
+            "relationId": 2316173375,
+            "readable": true,
+            "children": []
+          },
+          {
+            "name": "Standstill",
+            "type": "BOOL",
+            "reportedOffset": "152",
+            "stdO": "48",
+            "lid": [
+              36,
+              12,
+              15
+            ],
+            "memAddress": "8A0E003F-0024-000C-000F",
+            "relationId": 2316173375,
+            "readable": true,
+            "children": []
+          },
+          {
+            "name": "Trip-Error",
+            "type": "BOOL",
+            "reportedOffset": "160",
+            "stdO": "49",
+            "lid": [
+              36,
+              12,
+              16
+            ],
+            "memAddress": "8A0E003F-0024-000C-0010",
+            "relationId": 2316173375,
+            "readable": true,
+            "children": []
+          },
+          {
+            "name": "Bus-Error",
+            "type": "BOOL",
+            "reportedOffset": "168",
+            "stdO": "50",
+            "lid": [
+              36,
+              12,
+              17
+            ],
+            "memAddress": "8A0E003F-0024-000C-0011",
+            "relationId": 2316173375,
+            "readable": true,
+            "children": []
+          },
+          {
+            "name": "STO_active",
+            "type": "BOOL",
+            "reportedOffset": "176",
+            "stdO": "51",
+            "lid": [
+              36,
+              12,
+              18
+            ],
+            "memAddress": "8A0E003F-0024-000C-0012",
+            "relationId": 2316173375,
+            "readable": true,
+            "children": []
+          },
+          {
+            "name": "Actual-speed",
+            "type": "REAL",
+            "reportedOffset": "32",
+            "stdO": "64",
+            "lid": [
+              36,
+              12,
+              19
+            ],
+            "memAddress": "8A0E003F-0024-000C-0013",
+            "relationId": 2316173375,
+            "readable": true,
+            "children": []
+          },
+          {
+            "name": "Actual-Current",
+            "type": "REAL",
+            "reportedOffset": "64",
+            "stdO": "96",
+            "lid": [
+              36,
+              12,
+              20
+            ],
+            "memAddress": "8A0E003F-0024-000C-0014",
+            "relationId": 2316173375,
+            "readable": true,
+            "children": []
+          },
+          {
+            "name": "Error_code",
+            "type": "UINT",
+            "reportedOffset": "96",
+            "stdO": "128",
+            "lid": [
+              36,
+              12,
+              21
+            ],
+            "memAddress": "8A0E003F-0024-000C-0015",
+            "relationId": 2316173375,
+            "readable": true,
+            "children": []
+          }
+        ]
+      }
+    ]
+  }
+]

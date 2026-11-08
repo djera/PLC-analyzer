@@ -599,6 +599,17 @@ test('IEC_TIMER inspection shows members without enabling individual actions', (
   assert.equal(exportJson.optimized, true, 'DB export includes detected optimized layout');
   const standard = helper.exports.applyPackedInspection(rootSession, { ...rootInspection, capturedAt: 101, optimized: false });
   assert.equal(standard.dbList[0].optimized, false);
+  const formatted = helper.exports.formatOptimizedMembers([
+    { name: 'Act_pos', type: 'REAL', reportedOffset: '448', offset: 'DB123.DBD60', memAddress: '8A0E007B-0037', children: [] },
+    { name: 'Switch_on', type: 'BOOL', reportedOffset: '736', children: [] },
+    { name: 'Nested', type: 'STRUCT', reportedOffset: '320', children: [
+      { name: 'Value', type: 'REAL', reportedOffset: '32', children: [] }
+    ] }
+  ], 123);
+  assert.equal(formatted[0].offset, 'ODB123.DBD448');
+  assert.equal(formatted[0].memAddress, '8A0E007B-0037');
+  assert.equal(formatted[1].offset, 'ODB123.DBX736');
+  assert.equal(formatted[2].children[0].offset, 'ODB123.DBD352');
   const decoded = { ...rootInspection, capturedAt: 101, decoding: {
     status: 'PROVISIONAL', values: { IN: 'true', PT: '1000', Q: 'false', ET: '250' }
   } };

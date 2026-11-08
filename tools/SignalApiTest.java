@@ -49,6 +49,7 @@ public final class SignalApiTest {
         apiAndQueue();
         timerInspection();
         optimizedDB123();
+        optimizedDB63();
         System.out.println("Signal API and queue tests passed");
     }
 
@@ -178,11 +179,60 @@ public final class SignalApiTest {
         for (DBValue field : fields) if (field.type == DBValue.DBValueType.BOOL && field.actualValue.equals("true")) enabled.add(field.name);
         check(enabled.equals(new HashSet<>(Arrays.asList("RelPos_TP", "Dig_1", "Dig_3"))), "BOOLs use the same corrected origin");
         check(Arrays.equals(payload, blob.getValue()), "raw packed bytes stay unchanged");
+        ProgramNode program = new ProgramNode();
+        DataBlock block = new DataBlock(123, "M_EA30+470+1+LIFT", new ArrayList<>(Arrays.asList(fields)), 0x8a0e007bL);
+        for (DBValue field : fields) {
+            ProgramNode.Symbol symbol = new ProgramNode.Symbol(); symbol.type = field.type.name();
+            symbol.name = "\"" + block.name + "\"." + field.name;
+            long bits = Long.parseLong(field.reportedOffset) + 64;
+            symbol.address = "%DB123.DB" + (field.type == DBValue.DBValueType.BOOL ? "X" + bits / 8 + "." + bits % 8 : "D" + bits / 8);
+            program.symbols.put(field.name, symbol);
+            field.applyOptimizedLayout(true, 123);
+        }
+        ProgramNodeParser.bindAddresses(program, Arrays.asList(fields), Arrays.asList(block));
+        for (DBValue field : fields) check(field.memAddress.equals(program.symbols.get(field.name).memAddress), "qualified name binding agrees with flat list for " + field.name);
+        check(program.symbols.get("Switch_on").memAddress.equals("8A0E007B-0009"), "Switch_on must not bind to Auto_speed LID 17");
+        check(named.get("Act_pos").offset.equals("ODB123.DBD448"), "optimized debug address uses decimal bit offset");
+        check(program.symbols.get("Act_pos").address.equals("ODB123.DBD448"), "program export uses optimized debug address too");
+        check(named.get("Switch_on").offset.equals("ODB123.DBX736"), "BOOL debug address does not convert bits to bytes");
         byte[] direct = Arrays.copyOfRange(payload, 8, payload.length);
         check(Session.optimizedDataOffset(direct, Arrays.asList(fields)) == 0, "headerless payload is not shifted");
         check(Session.optimizedDataOffset(Arrays.copyOf(payload, 139), Arrays.asList(fields)) == 0, "inexact layout does not trigger prefix inference");
         DBValue existing = new DBValue(); existing.type = DBValue.DBValueType.REAL; existing.reportedOffset = "32";
         check(Session.optimizedDataOffset(new byte[16], Arrays.asList(existing)) == 0, "existing offset tables already including a prefix are preserved");
+    }
+
+    private static void optimizedDB63() throws Exception {
+        DBValue root = new DBValue();
+        try (java.io.Reader file = new java.io.InputStreamReader(new java.io.FileInputStream("electron/tests/fixtures/db63-optimized-fields.json"), StandardCharsets.UTF_8)) {
+            root.children = new ArrayList<>(Arrays.asList(GSON.fromJson(file, DBValue[].class)));
+        }
+        String hex = new String(java.nio.file.Files.readAllBytes(java.nio.file.Paths.get("electron/tests/fixtures/db63-optimized-payload.hex")), StandardCharsets.UTF_8).trim();
+        String[] parts = hex.split("\\s+"); byte[] payload = new byte[parts.length];
+        for (int i = 0; i < parts.length; i++) payload[i] = (byte)Integer.parseInt(parts[i], 16);
+        ArrayList<DBValue> flat = DBValue.flattenChildren(root);
+        check(payload.length == 100 && Session.optimizedDataOffset(payload, flat) == 8, "DB63 recognizes prefix despite trailing alignment padding");
+        S7CommPlusPacket.BlobValue blob = new S7CommPlusPacket.BlobValue(0, payload); blob.idNumber = 5;
+        java.lang.reflect.Constructor<S7CommPlusPacket.MultiVarStructValue> ctor = S7CommPlusPacket.MultiVarStructValue.class.getDeclaredConstructor(int.class, int.class, long.class, List.class, byte[].class);
+        ctor.setAccessible(true);
+        S7CommPlusPacket packet = response(); packet.rootObject.add(new S7CommPlusPacket.Attribute(1,
+            ctor.newInstance(0, 1, 1533L, Arrays.asList(blob), new byte[0])));
+        HashMap<String, DBValue> index = new HashMap<>();
+        for (DBValue field : flat) index.put(field.memAddress, field);
+        Session session = new Session(); session.updateHashMap(index);
+        session.updatePackedVariables(null, packet, flat);
+        check(flat.stream().allMatch(field -> field.lastUpdateTime > 0), "all packed DB63 values were published");
+        int verified = 0;
+        for (DBValue field : flat) {
+            if (field.name.equals("ACC") && field.lid.length == 1) { check(field.actualValue.equals("1.0"), "ACC uses corrected byte origin"); verified++; }
+            if (field.name.equals("DCC") && field.lid.length == 1) { check(field.actualValue.equals("2.0"), "DCC uses corrected byte origin"); verified++; }
+            if (field.name.equals("Set_speed") && field.lid.length == 3) { check(field.actualValue.equals("10.0"), "nested mirror Set_speed includes parent offsets and prefix"); verified++; }
+        }
+        check(verified == 3, "all reference fields were found");
+        for (DBValue field : root.children) field.applyOptimizedLayout(true, 63);
+        DBValue mirrorSpeed = root.children.get(root.children.size() - 1).children.get(3).children.stream().filter(field -> field.name.equals("Actual-speed")).findFirst().get();
+        check(mirrorSpeed.offset.equals("ODB63.DBD384"), "nested optimized debug address accumulates parent bit offsets");
+        check(Arrays.equals(payload, blob.getValue()), "DB63 raw capture remains unchanged");
     }
 
     private static void gateAliases() throws Exception {

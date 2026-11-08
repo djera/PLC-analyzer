@@ -680,6 +680,14 @@ public final class ProgramNodeParser {
     }
 
     public static void bindAddresses(ProgramNode program, Collection<DBValue> values, Collection<DataBlock> blocks) {
+        Map<String, String> qualified = new LinkedHashMap<>();
+        Map<String, String> optimizedAddresses = new LinkedHashMap<>();
+        for (DBValue value : values) if (Boolean.TRUE.equals(value.optimized)) optimizedAddresses.put(value.memAddress, value.offset);
+        Set<String> ambiguousNames = new HashSet<>(); Set<String> blockNames = new HashSet<>();
+        for (DataBlock block : blocks) {
+            String name = bindingName(block.name); blockNames.add(name);
+            indexQualifiedMembers(block.values, name, qualified, ambiguousNames);
+        }
         for (Network network : program.networks) for (ProgramNode.Element element : network.elements.values()) {
             if (!"TON".equals(element.instruction) && !"TOF".equals(element.instruction)) continue;
             element.logicImplemented = true;
@@ -731,10 +739,42 @@ public final class ProgramNodeParser {
             if (previous != null && !previous.equals(value.memAddress)) ambiguous.add(address);
         }
         for (Symbol symbol : program.symbols.values()) {
+            String qualifiedName = bindingName(symbol.name);
+            DBValue.DBValueType symbolType = scalarType(symbol.type);
+            String qualifiedKey = qualifiedName + "|" + (symbolType == null ? "" : symbolType.name());
+            if (qualified.containsKey(qualifiedKey) || ambiguousNames.contains(qualifiedKey)) {
+                symbol.memAddress = ambiguousNames.contains(qualifiedKey) ? null : qualified.get(qualifiedKey);
+                if (optimizedAddresses.containsKey(symbol.memAddress)) symbol.address = optimizedAddresses.get(symbol.memAddress);
+                continue;
+            }
+            // A known DB-qualified name must never silently bind to a different
+            // declaration just because its two offset coordinate systems overlap.
+            boolean knownBlock = false;
+            for (String name : blockNames) if (qualifiedName.startsWith(name + ".")) knownBlock = true;
+            if (knownBlock) { symbol.memAddress = null; continue; }
             String address = symbol.address.startsWith("%") ? symbol.address.substring(1) : symbol.address;
             DBValue.DBValueType type = scalarType(symbol.type);
             String key = address + "|" + (type == null ? "" : type.name());
             symbol.memAddress = address.isEmpty() || ambiguous.contains(key) ? null : addresses.get(key);
+            if (optimizedAddresses.containsKey(symbol.memAddress)) symbol.address = optimizedAddresses.get(symbol.memAddress);
+        }
+    }
+
+    private static String bindingName(String name) {
+        return name == null ? "" : name.replace("\"", "").trim();
+    }
+
+    private static void indexQualifiedMembers(List<DBValue> values, String parent,
+            Map<String, String> qualified, Set<String> ambiguous) {
+        if (values == null) return;
+        for (DBValue value : values) {
+            String path = value.isInterfaceSection() ? parent : parent + (value.name.startsWith("[") ? "" : ".") + bindingName(value.name);
+            if (value.readable && value.memAddress != null && scalarType(value.type.name()) != null) {
+                String key = path + "|" + value.type.name();
+                String previous = qualified.put(key, value.memAddress);
+                if (previous != null && !previous.equals(value.memAddress)) ambiguous.add(key);
+            }
+            indexQualifiedMembers(value.children, path, qualified, ambiguous);
         }
     }
 

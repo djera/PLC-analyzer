@@ -1,4 +1,20 @@
 /** Adapt a database root to the DBValue shape expected by peek-item. */
+export function formatOptimizedMembers(members, dbNumber, parentBits = 0) {
+  return members.map(member => {
+    const section = member.type === 'STRUCT' && !member.rid && !member.lid?.length &&
+      ['Input', 'Output', 'InOut', 'Static', 'Temp', 'Return', 'Constant'].includes(member.name);
+    const relative = member.reportedOffset == null || member.reportedOffset === '' ? NaN : Number(member.reportedOffset);
+    const bits = section ? parentBits : parentBits >= 0 && Number.isSafeInteger(relative) && relative >= 0 ? parentBits + relative : -1;
+    const prefix = member.type === 'BOOL' ? 'X' : ['BYTE', 'CHAR', 'USINT'].includes(member.type) ? 'B'
+      : ['WORD', 'INT', 'UINT'].includes(member.type) ? 'W' : ['DWORD', 'DINT', 'REAL', 'TIME', 'UDINT', 'RID'].includes(member.type) ? 'D' : 'U';
+    const offset = bits < 0 || member.packedOnly ? '' : `ODB${dbNumber}.DB${prefix}${bits}`;
+    const children = Array.isArray(member.children) ? formatOptimizedMembers(member.children, dbNumber, bits) : member.children;
+    const childrenChanged = children?.some((child, index) => child !== member.children[index]);
+    return member.optimized === true && member.offset === offset && !childrenChanged ? member
+      : { ...member, optimized: true, offset, ...(childrenChanged ? { children } : {}) };
+  });
+}
+
 export function applyPackedInspection(session, inspection) {
   if (!inspection) return session;
   const sameCapture = value => value?.capturedAt === inspection.capturedAt && value?.memAddress === inspection.memAddress;
@@ -13,6 +29,10 @@ export function applyPackedInspection(session, inspection) {
     if (value.memAddress === inspection.memAddress) {
       if (Array.isArray(value.values) && Object.prototype.hasOwnProperty.call(inspection, 'optimized') && value.optimized !== inspection.optimized)
         next = { ...next, optimized: inspection.optimized };
+      if (Array.isArray(next.values) && next.optimized === true && Number.isInteger(next.dbNumber)) {
+        const values = formatOptimizedMembers(next.values, next.dbNumber);
+        if (values.some((member, index) => member !== next.values[index])) next = { ...next, values };
+      }
       for (const field of ['values', 'children']) {
         if (!Array.isArray(next[field])) continue;
         const fields = next[field].map(member => {

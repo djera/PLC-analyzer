@@ -252,17 +252,24 @@ public class Session extends RealtimeSerializable implements Serializable, WebSt
         }
         result.put("attributes", attributes);
         Map<String, Object> captured = Collections.unmodifiableMap(result);
+        Map<String, Object> previous = packedInspections().get(timer.memAddress);
         packedInspections().put(timer.memAddress, captured);
         timer.packedInspection = captured;
         lastPackedInspection = captured;
         for (DataBlock block : dbList) restorePackedInspections(block, flatList);
+        if (!java.util.Objects.equals(previous == null ? null : previous.get("optimized"), result.get("optimized"))) {
+            for (ProgramNode program : programNodes)
+                djera.analyzer.helpers.ProgramNodeParser.bindAddresses(program, flatList.values(), dbList);
+            updateProgramNodes(programNodes);
+        }
     }
 
     public void restorePackedInspections(DataBlock block, Map<String, DBValue> indexed) {
         block.packedInspection = packedInspections().get(block.memAddress);
         if (block.packedInspection != null) block.optimized = (Boolean)block.packedInspection.get("optimized");
         DBValue root = indexed.get(block.memAddress);
-        if (root != null) root.packedInspection = block.packedInspection;
+        if (root != null) { root.packedInspection = block.packedInspection; root.optimized = block.optimized; }
+        for (DBValue value : block.values) value.applyOptimizedLayout(block.optimized, block.dbNumber);
         djera.analyzer.models.IecTimerInspection.applyValues(block.values, block.packedInspection);
         restorePackedChildren(block.values);
     }
@@ -586,7 +593,8 @@ public class Session extends RealtimeSerializable implements Serializable, WebSt
 
     /** Some CPU offset tables are relative to the data following an 8-byte prefix.
      * Older tables already account for the prefix. Only adjust a zero-origin,
-     * complete fixed-width layout whose exact extent identifies the extra bytes.
+     * complete fixed-width layout, including up to three bytes of trailing
+     * alignment padding, whose extent identifies the extra bytes.
      */
     public static int optimizedDataOffset(byte[] payload, List<DBValue> fields) {
         long first = Long.MAX_VALUE, end = 0;
@@ -600,7 +608,8 @@ public class Session extends RealtimeSerializable implements Serializable, WebSt
             first = Math.min(first, bits / 8);
             end = Math.max(end, bits / 8 + size);
         }
-        return first == 0 && end == (long)payload.length - 8 ? 8 : 0;
+        long alignedEnd = (end + 3) / 4 * 4;
+        return first == 0 && (end == (long)payload.length - 8 || alignedEnd == (long)payload.length - 8) ? 8 : 0;
     }
 
     /** Existing callers retain standard decoding until they explicitly select a layout. */

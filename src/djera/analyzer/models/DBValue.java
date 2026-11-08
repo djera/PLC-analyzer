@@ -130,6 +130,23 @@ public class DBValue extends RealtimeSerializable {
 	
 	private static final long serialVersionUID = 6422456553458298693L;
 	public String offset = "";
+    public Boolean optimized;
+    private transient String standardAddress;
+
+    public void applyOptimizedLayout(Boolean layout, int dbNumber) {
+        applyOptimizedLayout(layout, dbNumber, 0);
+    }
+
+    private void applyOptimizedLayout(Boolean layout, int dbNumber, long parentBits) {
+        optimized = layout;
+        long bits = isInterfaceSection() ? parentBits : parentBits >= 0 && reportedOffset != null && !reportedOffset.isEmpty()
+            ? Math.addExact(parentBits, Long.parseLong(reportedOffset)) : -1;
+        if (Boolean.TRUE.equals(layout)) {
+            if (offset != null && !offset.isEmpty() && !offset.startsWith("ODB")) standardAddress = offset;
+            offset = bits < 0 || packedOnly ? "" : "ODB" + dbNumber + ".DB" + (type == DBValueType.BOOL ? "X" : getSizePrefix(storageSizeInBytes())) + bits;
+        } else if (standardAddress != null && (offset == null || offset.isEmpty() || offset.startsWith("ODB"))) offset = standardAddress;
+        if (children != null) for (DBValue child : children) child.applyOptimizedLayout(layout, dbNumber, bits);
+    }
 	public String name = "";
 	public String structName = "";
     public boolean packedOnly;
@@ -181,6 +198,7 @@ public class DBValue extends RealtimeSerializable {
             if (child.type != DBValueType.STRUCT && child.type != DBValueType.ARRAY) {
                 DBValue flat = new DBValue();
                 flat.offset = child.offset;
+                flat.optimized = child.optimized;
                 flat.name = child.name;
                 flat.structName = child.structName;
                 flat.packedOnly = child.packedOnly;
@@ -226,7 +244,7 @@ public class DBValue extends RealtimeSerializable {
         }
     }
 
-    private boolean isInterfaceSection() {
+    public boolean isInterfaceSection() {
         return type == DBValueType.STRUCT && (rid == null || rid.isEmpty())
                 && (lid == null || lid.length == 0)
                 && ("Input".equals(name) || "Output".equals(name) || "InOut".equals(name)
