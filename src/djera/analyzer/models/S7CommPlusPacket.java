@@ -404,6 +404,7 @@ public final class S7CommPlusPacket extends RealtimeSerializable {
         }
 
         protected abstract String getString();
+        public final int getFlags() { return flags; }
 
         /** Preserve all returned struct/blob segments for offline inspection. */
         public final Map<String, Object> inspection() {
@@ -891,6 +892,8 @@ public final class S7CommPlusPacket extends RealtimeSerializable {
     
     /** Wireshark datatype 0x14 (Struct) */
     public static final class BlobValue extends S7Value {
+        private boolean typedStructure;
+        public boolean isTypedStructure() { return typedStructure; }
         /**
 		 * 
 		 */
@@ -1880,7 +1883,9 @@ public final class S7CommPlusPacket extends RealtimeSerializable {
                 	int arraySize = 0;
                 	if (isArray) arraySize = (int) in.readVlq();
                 	int payloadCount = (int) in.readVlq();
-                	return new BlobValue(transportFlags, 0, in.readBytes(payloadCount), idNumber, new ArrayList<JsonNode>());
+                    BlobValue packed = new BlobValue(transportFlags, 0, in.readBytes(payloadCount), idNumber, new ArrayList<JsonNode>());
+                    packed.typedStructure = true;
+                    return packed;
                 }
                 List<S7Value> children = new ArrayList<S7Value>();
                 while (true) {

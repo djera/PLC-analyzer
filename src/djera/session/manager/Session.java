@@ -554,6 +554,11 @@ public class Session extends RealtimeSerializable implements Serializable, WebSt
 			if (ret.rootObject.attributes.get(0).value instanceof BlobValue) {
 				// inner parts of DB
 				b = (BlobValue) ret.rootObject.attributes.get(0).value;
+                if (b.isTypedStructure()) {
+                    if (b.getFlags() != 2)
+                        throw new IllegalArgumentException("Unsupported typed-structure packed format");
+                    dbType = DBType.REPORTED_BIG_ENDIAN;
+                }
 			}
 			
 			if (ret.rootObject.attributes.get(0).value instanceof MultiVarStructValue) {
@@ -589,7 +594,7 @@ public class Session extends RealtimeSerializable implements Serializable, WebSt
 	
 	}
 
-    public enum DBType { STANDARD, OPTIMIZED }
+    public enum DBType { STANDARD, OPTIMIZED, REPORTED_BIG_ENDIAN }
 
     /** Some CPU offset tables are relative to the data following an 8-byte prefix.
      * Older tables already account for the prefix. Only adjust a zero-origin,
@@ -622,18 +627,21 @@ public class Session extends RealtimeSerializable implements Serializable, WebSt
      * order with two-byte BOOL blocks when offsets are absent.
      * OPTIMIZED: little-endian numeric fields at reported offsets; strings retain
      * byte order. flattenChildren resolves nested offsets to the payload origin.
+     * REPORTED_BIG_ENDIAN: direct typed-structure format 2 uses reported offsets
+     * relative to the selected structure, big-endian numbers, and no DB prefix.
      */
     public static ArrayList<String> decodePackedValues(Cursor in, List<DBValue> flat, DBType dbType) {
         if (in == null || flat == null) throw new IllegalArgumentException("Cursor and fields are required");
         if (dbType == null) throw new IllegalArgumentException("DBType is required");
-        if (dbType == DBType.OPTIMIZED) return decodeOffsetValues(in, flat, true);
+        if (dbType == DBType.OPTIMIZED) return decodeOffsetValues(in, flat, true, true);
+        if (dbType == DBType.REPORTED_BIG_ENDIAN) return decodeOffsetValues(in, flat, true, false);
         boolean hasStandardOffsets = !flat.isEmpty();
         for (DBValue field : flat) {
             if (field == null || field.type == null) throw new IllegalArgumentException("Missing packed field type");
             if (field.type != DBValue.DBValueType.UNKNOWN && (field.stdO == null || field.stdO.trim().isEmpty()))
                 hasStandardOffsets = false;
         }
-        return hasStandardOffsets ? decodeOffsetValues(in, flat, false) : decodeSequentialValues(in, flat);
+        return hasStandardOffsets ? decodeOffsetValues(in, flat, false, false) : decodeSequentialValues(in, flat);
     }
 
     private static ArrayList<String> decodeSequentialValues(Cursor in, List<DBValue> flat) {
@@ -718,7 +726,7 @@ public class Session extends RealtimeSerializable implements Serializable, WebSt
         return true;
     }
 
-    private static ArrayList<String> decodeOffsetValues(Cursor in, List<DBValue> flat, boolean optimized) {
+    private static ArrayList<String> decodeOffsetValues(Cursor in, List<DBValue> flat, boolean reported, boolean littleEndian) {
         ArrayList<String> values = new ArrayList<>();
         int consumed = 0;
         for (DBValue field : flat) {
@@ -727,8 +735,8 @@ public class Session extends RealtimeSerializable implements Serializable, WebSt
                 values.add(null);
                 continue;
             }
-            String offsetText = optimized ? field.reportedOffset : field.stdO;
-            String offsetName = optimized ? "reportedOffset" : "StdO";
+            String offsetText = reported ? field.reportedOffset : field.stdO;
+            String offsetName = reported ? "reportedOffset" : "StdO";
             if (offsetText == null || offsetText.trim().isEmpty())
                 throw new IllegalArgumentException("Missing " + offsetName + " for " + field.name);
             long bitOffset;
@@ -752,7 +760,7 @@ public class Session extends RealtimeSerializable implements Serializable, WebSt
                 // Only optimized numeric fields need byte reversal.
                 byte[] fieldBytes = new byte[size];
                 for (int i = 0; i < size; i++) {
-                    int index = optimized && field.type != DBValue.DBValueType.STRING ? size - 1 - i : i;
+                    int index = littleEndian && field.type != DBValue.DBValueType.STRING ? size - 1 - i : i;
                     fieldBytes[index] = (byte) in.peekU8N(offset + i);
                 }
                 values.add(decodeSequentialValues(new Cursor(fieldBytes), Collections.singletonList(field)).get(0));

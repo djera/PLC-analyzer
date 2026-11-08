@@ -229,10 +229,49 @@ public final class SignalApiTest {
             if (field.name.equals("Set_speed") && field.lid.length == 3) { check(field.actualValue.equals("10.0"), "nested mirror Set_speed includes parent offsets and prefix"); verified++; }
         }
         check(verified == 3, "all reference fields were found");
+        S7CommPlusPacket fullRoot = S7CommPlusPacket.parseS7CommPlus(readHexFixture("db63-root-response.hex"));
+        check(fullRoot.rootObject != null && fullRoot.rootObject.attributes.size() == 1, "full root response parses");
+        S7CommPlusPacket.MultiVarStructValue rootValue = (S7CommPlusPacket.MultiVarStructValue)fullRoot.rootObject.attributes.get(0).value;
+        check(Arrays.equals(rootValue.getLargestBlob().getValue(), payload), "full root response has the captured 100-byte data blob");
+        session.updatePackedVariables(null, fullRoot, flat);
+        DBValue mirror = root.children.get(root.children.size() - 1).children.get(3);
+        Map<String, String> rootMirrorValues = new HashMap<>();
+        for (DBValue field : DBValue.flattenChildren(mirror)) rootMirrorValues.put(field.memAddress, index.get(field.memAddress).actualValue);
+        String mirrorHex = new String(java.nio.file.Files.readAllBytes(java.nio.file.Paths.get("electron/tests/fixtures/db63-mirror-payload.hex")), StandardCharsets.UTF_8).trim();
+        String[] mirrorParts = mirrorHex.split("\\s+"); byte[] mirrorBytes = new byte[mirrorParts.length];
+        for (int i = 0; i < mirrorParts.length; i++) mirrorBytes[i] = (byte)Integer.parseInt(mirrorParts[i], 16);
+        ByteArrayOutputStream wire = new ByteArrayOutputStream();
+        wire.write(new byte[] {1, 0, 0x17, (byte)0x91, 0, 0, 2}); // item, datatype, type RID
+        wire.write(new byte[8]); wire.write(2); wire.write(mirrorBytes.length); wire.write(mirrorBytes);
+        Method parse = S7CommPlusPacket.class.getDeclaredMethod("parseValueGetMultiVar", S7CommPlusPacket.Cursor.class, int.class);
+        parse.setAccessible(true);
+        S7CommPlusPacket.Cursor cursor = new S7CommPlusPacket.Cursor(wire.toByteArray());
+        S7CommPlusPacket.BlobValue direct = (S7CommPlusPacket.BlobValue)parse.invoke(null, cursor, 3);
+        check(direct.isTypedStructure() && direct.getFlags() == 2 && cursor.remaining() == 0, "typed mirror response preserves its format marker");
+        S7CommPlusPacket directPacket = S7CommPlusPacket.parseS7CommPlus(readHexFixture("db63-mirror-response.hex"));
+        check(directPacket.rootObject != null && directPacket.rootObject.attributes.size() == 1, "full mirror response parses");
+        direct = (S7CommPlusPacket.BlobValue)directPacket.rootObject.attributes.get(0).value;
+        check(direct.isTypedStructure() && direct.getFlags() == 2 && direct.getValue().length == 23, "full mirror response identifies typed big-endian structure");
+        session.updatePackedVariables(null, directPacket, DBValue.flattenChildren(mirror));
+        check(rootMirrorValues.size() == 13, "captured mirror has thirteen fields");
+        for (Map.Entry<String, String> entry : rootMirrorValues.entrySet())
+            check(entry.getValue().equals(index.get(entry.getKey()).actualValue), "root and mirror peeks agree for " + entry.getKey());
+        for (DBValue field : DBValue.flattenChildren(mirror)) {
+            if (field.name.equals("Set_speed")) check(index.get(field.memAddress).actualValue.equals("10.0"), "direct mirror Set_speed is big-endian 10");
+            if (field.name.equals("Error_code")) check(index.get(field.memAddress).actualValue.equals("32928"), "direct mirror UINT uses big-endian byte order");
+        }
+        check(Arrays.equals(mirrorBytes, direct.getValue()), "direct mirror raw bytes retained");
         for (DBValue field : root.children) field.applyOptimizedLayout(true, 63);
         DBValue mirrorSpeed = root.children.get(root.children.size() - 1).children.get(3).children.stream().filter(field -> field.name.equals("Actual-speed")).findFirst().get();
         check(mirrorSpeed.offset.equals("ODB63.DBD384"), "nested optimized debug address accumulates parent bit offsets");
         check(Arrays.equals(payload, blob.getValue()), "DB63 raw capture remains unchanged");
+    }
+
+    private static byte[] readHexFixture(String name) throws Exception {
+        String hex = new String(java.nio.file.Files.readAllBytes(java.nio.file.Paths.get("electron/tests/fixtures", name)), StandardCharsets.UTF_8).replaceAll("\\s+", "");
+        byte[] bytes = new byte[hex.length() / 2];
+        for (int i = 0; i < bytes.length; i++) bytes[i] = (byte)Integer.parseInt(hex.substring(i * 2, i * 2 + 2), 16);
+        return bytes;
     }
 
     private static void gateAliases() throws Exception {
