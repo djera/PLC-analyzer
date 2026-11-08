@@ -75,6 +75,7 @@ function MonitoringNode({
     : structEntry && String(value.structName ?? '').trim().length > 0
     ? String(value.structName)
     : String(value?.type ?? '');
+  const interfaceSection = structEntry && !value.rid && (!value.lid || value.lid.length === 0) && ['Input', 'Output', 'InOut', 'Static', 'Temp', 'Constant', 'Return'].includes(String(value.name ?? '').replace(/\[\]$/, ''));
   const databaseEntry = object && !Array.isArray(value) && keyPath[keyPath.length - 2] === 'dbList';
   const layoutLetter = value?.optimized === true ? 'O' : '';
   const layoutTitle = value?.optimized === true ? 'Optimized DB' : value?.optimized === false ? 'Non-optimized DB' : 'DB layout unknown — inspect the DB to identify it';
@@ -225,7 +226,7 @@ function MonitoringNode({
             </svg>
           </button>
         )}
-        {(databaseEntry || structEntry) && onPeekItem ? (
+        {(databaseEntry || (structEntry && !interfaceSection)) && onPeekItem ? (
           <button className="iba-db-peek" type="button" aria-label={`Peek ${displayLabel}`} title={`Expand and peek ${displayLabel}`} onClick={() => onPeekItem(item)}>
             <svg width="11" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
               <circle cx="6.5" cy="6.5" r="4.5" />
