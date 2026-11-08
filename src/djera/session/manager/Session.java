@@ -543,8 +543,14 @@ public class Session extends RealtimeSerializable implements Serializable, WebSt
 
     public void updatePackedVariables(S7CommPlusPacket root, S7CommPlusPacket ret, ArrayList<DBValue> flat) {
 		try {
-            if (flat.stream().anyMatch(value -> value.packedOnly))
-                throw new IllegalArgumentException("Inspect the IEC_TIMER block directly; its internal packed layout is not decoded yet");
+            // Timer placeholders have no independently readable layout. Decode
+            // other fields only when their offsets make skipping timers safe.
+            if (flat.stream().anyMatch(value -> value.packedOnly)) {
+                flat = new ArrayList<>(flat);
+                flat.removeIf(value -> value.packedOnly);
+                if (flat.isEmpty()) return;
+                if (flat.stream().anyMatch(value -> value.stdO == null || value.stdO.trim().isEmpty())) return;
+            }
 			if (ret == null || ret.rootObject == null || ret.rootObject.attributes.isEmpty())
                 throw new IllegalArgumentException("Packed response requires a non empty response");
 			
