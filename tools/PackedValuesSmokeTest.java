@@ -7,6 +7,7 @@ import djera.analyzer.models.S7CommPlusPacket.Cursor;
 public class PackedValuesSmokeTest {
     static DBValue field(DBValueType type) { DBValue v = new DBValue(); v.type = type; return v; }
     public static void main(String[] args) {
+        if (args.length > 0 && "optimized".equals(args[0])) { testOptimizedDB2(); return; }
         testOptimizedDB2();
         List<DBValue> fields = Arrays.asList(field(DBValueType.BOOL), field(DBValueType.BOOL),
             field(DBValueType.INT), field(DBValueType.REAL), field(DBValueType.BOOL), field(DBValueType.DINT));

@@ -7,6 +7,7 @@ import ReadingField from './ReadingField';
 import MonitoringWriteButton from './MonitoringWriteButton';
 
 const MEMBER_FIELDS = ['values', 'children', 'members'];
+const SHOW_PACKED_INSPECTION_DEBUG = false;
 const SystemStructVisibility = createContext(false);
 export const isValidWriteValue = (input, type) =>
   String(type ?? '')
@@ -19,7 +20,7 @@ export const isValidWriteValue = (input, type) =>
 
 function downloadDataBlock(value, plcIP) {
   const { dbNumber, ...structure } = value;
-  const json = JSON.stringify({ plcIP, DBNumber: dbNumber, ...structure }, null, 2);
+  const json = JSON.stringify({ plcIP, DBNumber: dbNumber, ...structure, optimized: value.optimized ?? null }, null, 2);
   const url = URL.createObjectURL(new Blob([json + '\n'], { type: 'application/json;charset=utf-8' }));
   const link = document.createElement('a');
   link.href = url;
@@ -75,6 +76,8 @@ function MonitoringNode({
     ? String(value.structName)
     : String(value?.type ?? '');
   const databaseEntry = object && !Array.isArray(value) && keyPath[keyPath.length - 2] === 'dbList';
+  const layoutLetter = value?.optimized === true ? 'O' : '';
+  const layoutTitle = value?.optimized === true ? 'Optimized DB' : value?.optimized === false ? 'Non-optimized DB' : 'DB layout unknown — inspect the DB to identify it';
   if (databaseEntry && value.systemDb && !showSystemStructs) return null;
   const query = databaseFilter.trim().toLowerCase();
   if (
@@ -96,7 +99,7 @@ function MonitoringNode({
   const selected = !structEntry && (selectedObjectPathSet?.has(JSON.stringify(keyPath)) || false);
   const entries = branch
     ? Object.entries(value)
-        .filter(([key]) => key !== 'relationId' && key !== 'memAddress' && key !== 'packedInspection' && key !== 'systemDb')
+        .filter(([key]) => key !== 'relationId' && key !== 'memAddress' && key !== 'packedInspection' && key !== 'systemDb' && key !== 'optimized')
         .filter(([key, child]) => !structEntry || (MEMBER_FIELDS.includes(key) && child !== null && typeof child === 'object'))
         .filter(([key]) => !databaseEntry || (key !== 'name' && key !== 'dbNumber'))
         .sort(([a], [b]) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' }))
@@ -159,11 +162,14 @@ function MonitoringNode({
           <span className="iba-db-toggle-space" />
         )}
         <span
-          className={`iba-db-icon ${branch && !valueEntry ? 'is-database' : 'is-value'}${boolEntry ? ' is-bool' : ''}${structEntry ? ' is-struct' : ''}${
+          className={`iba-db-icon ${branch && !valueEntry ? 'is-database' : 'is-value'}${databaseEntry ? ' has-layout-marker' : ''}${boolEntry ? ' is-bool' : ''}${structEntry ? ' is-struct' : ''}${
             branch && !valueEntry && groupedAncestorPathSet?.has(JSON.stringify(keyPath)) ? ' has-group-items' : ''
           }`}
-          aria-hidden="true"
-        />
+          aria-hidden={databaseEntry ? undefined : true}
+          role={databaseEntry ? 'img' : undefined}
+          aria-label={databaseEntry ? layoutTitle : undefined}
+          title={databaseEntry ? layoutTitle : undefined}
+        >{databaseEntry ? layoutLetter : null}</span>
         {branch ? (
           <button className="iba-db-label" type="button" onClick={() => setOpen(!open)} aria-expanded={open} title={`${debugLabel}\n${path}`}>
             {debugLabel}
@@ -201,7 +207,7 @@ function MonitoringNode({
           </>
         )}
         {valueEntry && <ReadingField ip={keyPath[0]} value={value} label={displayLabel} hidden={structEntry} />}
-        {value?.packedOnly && String(value.actualValue ?? '').length > 0 && (
+        {SHOW_PACKED_INSPECTION_DEBUG && value?.packedOnly && String(value.actualValue ?? '').length > 0 && (
           <small title="Unverified IEC_TIMER packed offsets; TIME values are milliseconds" style={{ color: '#d6ad62', marginLeft: 4 }}>provisional</small>
         )}
         {databaseEntry && (
@@ -267,7 +273,7 @@ function MonitoringNode({
           </button>
         )}
       </div>
-      {open && value?.packedInspection && (
+      {SHOW_PACKED_INSPECTION_DEBUG && open && value?.packedInspection && (
         <pre style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', padding: '8px 16px', userSelect: 'text' }}>
           {JSON.stringify(value.packedInspection, null, 2)}
         </pre>

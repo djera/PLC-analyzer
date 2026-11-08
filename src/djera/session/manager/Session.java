@@ -8,6 +8,7 @@ import java.io.ObjectInputStream;
 import java.io.Serializable;
 import java.math.BigInteger;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.Date;
 import java.util.HashMap;
@@ -217,14 +218,32 @@ public class Session extends RealtimeSerializable implements Serializable, WebSt
     }
 
     public void captureTimerInspection(DBValue timer, S7CommPlusPacket response) {
+        capturePackedInspection(timer, response, true);
+    }
+
+    public static Boolean packedLayout(DBValue value, S7CommPlusPacket.S7Value response) {
+        if (value.lid == null || value.lid.length != 0 || !(response instanceof MultiVarStructValue)) return null;
+        BlobValue blob = ((MultiVarStructValue)response).getLargestBlob();
+        if (blob == null || blob.getValue().length == 0) return null;
+        if (blob.idNumber == 5) return true;
+        if (blob.idNumber == 3 || blob.idNumber == 4) return false;
+        return null;
+    }
+
+    public void capturePackedInspection(DBValue timer, S7CommPlusPacket response, boolean timerDecode) {
         if (response == null || response.rootObject == null || response.rootObject.attributes.isEmpty())
-            throw new IllegalArgumentException("Empty IEC_TIMER packed response");
+            throw new IllegalArgumentException("Empty packed inspection response");
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("ip", ip); result.put("memAddress", timer.memAddress);
         result.put("relationId", timer.relationId); result.put("lid", timer.lid.clone());
         result.put("capturedAt", System.currentTimeMillis());
-        result.put("status", "Provisional IEC_TIMER decoding; offsets are unverified; raw CPU response retained");
-        result.put("decoding", djera.analyzer.models.IecTimerInspection.decode(response.rootObject.attributes.get(0).value));
+        result.put("optimized", packedLayout(timer, response.rootObject.attributes.get(0).value));
+        if (!timerDecode && Boolean.TRUE.equals(result.get("optimized"))) {
+            BlobValue blob = ((MultiVarStructValue)response.rootObject.attributes.get(0).value).getLargestBlob();
+            result.put("packedDataOffset", optimizedDataOffset(blob.getValue(), DBValue.flattenChildren(timer)));
+        }
+        result.put("status", timerDecode ? "Provisional IEC_TIMER decoding; offsets are unverified; raw CPU response retained" : "Raw packed DB response retained");
+        if (timerDecode) result.put("decoding", djera.analyzer.models.IecTimerInspection.decode(response.rootObject.attributes.get(0).value));
         List<Map<String, Object>> attributes = new ArrayList<>();
         for (S7CommPlusPacket.Attribute attribute : response.rootObject.attributes) {
             Map<String, Object> entry = new LinkedHashMap<>();
@@ -241,6 +260,7 @@ public class Session extends RealtimeSerializable implements Serializable, WebSt
 
     public void restorePackedInspections(DataBlock block, Map<String, DBValue> indexed) {
         block.packedInspection = packedInspections().get(block.memAddress);
+        if (block.packedInspection != null) block.optimized = (Boolean)block.packedInspection.get("optimized");
         DBValue root = indexed.get(block.memAddress);
         if (root != null) root.packedInspection = block.packedInspection;
         djera.analyzer.models.IecTimerInspection.applyValues(block.values, block.packedInspection);
@@ -538,7 +558,10 @@ public class Session extends RealtimeSerializable implements Serializable, WebSt
 			
 			if (b == null)  throw new IllegalArgumentException("Packed response - no data provided");
             
-			ArrayList<String> decoded = decodePackedValues(new Cursor(b.getValue()), flat, dbType);
+            byte[] packed = b.getValue();
+            int dataOffset = dbType == DBType.OPTIMIZED && ret.rootObject.attributes.get(0).value instanceof MultiVarStructValue
+                ? optimizedDataOffset(packed, flat) : 0;
+            ArrayList<String> decoded = decodePackedValues(new Cursor(Arrays.copyOfRange(packed, dataOffset, packed.length)), flat, dbType);
             long timestamp = System.currentTimeMillis();
 			
 			for (int i=0; i<flat.size(); i++) {
@@ -560,6 +583,25 @@ public class Session extends RealtimeSerializable implements Serializable, WebSt
 	}
 
     public enum DBType { STANDARD, OPTIMIZED }
+
+    /** Some CPU offset tables are relative to the data following an 8-byte prefix.
+     * Older tables already account for the prefix. Only adjust a zero-origin,
+     * complete fixed-width layout whose exact extent identifies the extra bytes.
+     */
+    public static int optimizedDataOffset(byte[] payload, List<DBValue> fields) {
+        long first = Long.MAX_VALUE, end = 0;
+        for (DBValue field : fields) {
+            if (field.packedOnly || field.type == null || field.type == DBValue.DBValueType.STRING
+                    || field.reportedOffset == null || field.reportedOffset.isEmpty()) return 0;
+            int size = field.type == DBValue.DBValueType.BOOL ? 1 : field.storageSizeInBytes();
+            if (size == 0) return 0;
+            long bits = Long.parseLong(field.reportedOffset);
+            if (bits < 0) return 0;
+            first = Math.min(first, bits / 8);
+            end = Math.max(end, bits / 8 + size);
+        }
+        return first == 0 && end == (long)payload.length - 8 ? 8 : 0;
+    }
 
     /** Existing callers retain standard decoding until they explicitly select a layout. */
     public static ArrayList<String> decodePackedValues(Cursor in, List<DBValue> flat) {

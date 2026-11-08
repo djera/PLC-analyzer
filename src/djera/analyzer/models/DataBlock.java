@@ -15,6 +15,8 @@ public class DataBlock extends RealtimeSerializable {
 	public String memAddress;
 	public ArrayList<DBValue> values;
     public boolean systemDb;
+    /** null until a whole-DB packed response identifies its layout. */
+    public volatile Boolean optimized;
     public volatile java.util.Map<String, Object> packedInspection;
 	
 	public DataBlock(int dbNumber, String name, ArrayList<DBValue> dbValues, long relationId) {

@@ -11,6 +11,8 @@ export function applyPackedInspection(session, inspection) {
       if (children.some((child, index) => child !== value[field][index])) next = { ...next, [field]: children };
     }
     if (value.memAddress === inspection.memAddress) {
+      if (Array.isArray(value.values) && Object.prototype.hasOwnProperty.call(inspection, 'optimized') && value.optimized !== inspection.optimized)
+        next = { ...next, optimized: inspection.optimized };
       for (const field of ['values', 'children']) {
         if (!Array.isArray(next[field])) continue;
         const fields = next[field].map(member => {

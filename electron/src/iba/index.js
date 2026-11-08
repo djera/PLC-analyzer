@@ -380,7 +380,7 @@ function IBA(props) {
                 </Box>
                 <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap', minWidth: 0 }}>
                   {['address-book', 'program', 'graph', 'records'].map((view) => (
-                    <Button key={view} variant={activeView === view ? 'contained' : 'outlined'} aria-pressed={activeView === view} onClick={() => setActiveView(view)}>
+                    <Button key={view} variant={activeView === view ? 'contained' : 'outlined'} aria-pressed={activeView === view} onClick={() => { if (view !== activeView) setDatabaseFilter(''); setActiveView(view); }}>
                       {view === 'address-book' ? 'ADDRESS BOOK' : view.toUpperCase()}
                     </Button>
                   ))}

@@ -61,7 +61,7 @@ test.before(async () => {
     'src/djera/analyzer/program/elements/instructions/PositiveEdgeContactElement.java',
     'src/djera/analyzer/program/elements/instructions/NormallyOpenContactElement.java',
     'src/djera/analyzer/program/elements/instructions/NormallyClosedContactElement.java',
-    'src/djera/analyzer/PLCS7PlusConn.java', 'src/djera/control/ws/WsServer.java', 'tools/SignalApiTest.java']);
+    'src/djera/analyzer/PLCS7PlusConn.java', 'src/djera/control/ws/WsServer.java', 'tools/SignalApiTest.java', 'tools/PackedValuesSmokeTest.java']);
 });
 
 function fixture() {
@@ -143,7 +143,7 @@ test('TON and TOF use provisional packed Q and expose PT/ET without simulating t
   assert.equal(result.snapshot.nodes.coil.expectedValue, 'OFF');
   assert.equal(result.snapshot.nodes.timer.timer.status, 'PROVISIONAL');
   assert.equal(result.snapshot.nodes.timer.dataOutputs.ET, '250');
-  assert.ok(result.svg.includes('provisional') && result.svg.includes('250/1000'));
+  assert.ok(!result.svg.includes('provisional') && !result.svg.includes('250/1000'), 'timer diagnostics are disabled while snapshot data remains available');
   input.readings['timer-db'].timerValues.Q = 'true'; input.readings['timer-db'].timerValues.ET = '1000';
   result = compare(input);
   assert.equal(result.snapshot.nodes.coil.expectedValue, 'ON');
@@ -511,6 +511,7 @@ test('several writers and rungs preserve one frozen capture and highlight every 
 });
 test('API routes, offset lookup, writer grouping, one-shot reads, disconnects, and timeout cancellation', () => {
   assert.match(run(java('java'), [...javaOptions, '-cp', classpath, 'SignalApiTest']), /Signal API and queue tests passed/);
+  assert.match(run(java('java'), [...javaOptions, '-cp', classpath, 'PackedValuesSmokeTest', 'optimized']), /Optimized DB2: all nine values/);
 });
 
 test('frontend renders the generated SVG and captures readings through its existing interface', () => {
@@ -559,7 +560,7 @@ test('IEC_TIMER inspection shows members without enabling individual actions', (
     onPeekItem() {}, onSelectObject() {}, onWriteValue() {}
   }));
   assert.ok(markup.includes('Peek Timer'));
-  assert.ok(markup.includes('00 01 02'));
+  assert.ok(!markup.includes('00 01 02'), 'raw packed inspection printout is disabled');
   for (const name of ['IN', 'PT', 'Q', 'ET']) {
     assert.ok(markup.includes(`Select ${name}`));
     assert.ok(!markup.includes(`Peek ${name}`));
@@ -591,10 +592,13 @@ test('IEC_TIMER inspection shows members without enabling individual actions', (
   const stale = helper.exports.mergePackedInspection(updated, { ...session,
     packedInspection: { ...inspection, capturedAt: 99, payloadHex: 'old' } });
   assert.equal(stale.dbList[0].values[0].packedInspection.payloadHex, '00 01 02');
-  const rootInspection = { ...inspection, memAddress: 'DB1' };
+  const rootInspection = { ...inspection, memAddress: 'DB1', optimized: true };
   const rootSession = helper.exports.mergePackedInspection({ packedInspection: rootInspection }, session);
   const exportJson = JSON.parse(JSON.stringify(rootSession.dbList[0]));
   assert.deepEqual(exportJson.packedInspection, rootInspection, 'DB export includes the captured payload');
+  assert.equal(exportJson.optimized, true, 'DB export includes detected optimized layout');
+  const standard = helper.exports.applyPackedInspection(rootSession, { ...rootInspection, capturedAt: 101, optimized: false });
+  assert.equal(standard.dbList[0].optimized, false);
   const decoded = { ...rootInspection, capturedAt: 101, decoding: {
     status: 'PROVISIONAL', values: { IN: 'true', PT: '1000', Q: 'false', ET: '250' }
   } };
@@ -607,7 +611,7 @@ test('IEC_TIMER inspection shows members without enabling individual actions', (
     keyPath: ['test-plc', 'dbList', 0, 'values', 0], showWriteInputs: true,
     onPeekItem() {}, onSelectObject() {}, onWriteValue() {}
   }));
-  assert.equal((decodedMarkup.match(/>provisional</g) || []).length, 4);
+  assert.equal((decodedMarkup.match(/>provisional</g) || []).length, 0);
   assert.ok(decodedMarkup.includes('1000') && decodedMarkup.includes('250'));
   const renderDatabases = showSystemStructs => renderToStaticMarkup(React.createElement(module.exports.default, {
     data: { dbList: [

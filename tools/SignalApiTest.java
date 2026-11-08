@@ -48,6 +48,7 @@ public final class SignalApiTest {
         gateAliases();
         apiAndQueue();
         timerInspection();
+        optimizedDB123();
         System.out.println("Signal API and queue tests passed");
     }
 
@@ -62,6 +63,7 @@ public final class SignalApiTest {
         check(flat.isEmpty(), "timer members are not indexed as readable signals");
         DataBlock block = new DataBlock(127, "Timer", fields, 0x8a0e007fL);
         check(block.systemDb, "standalone timer DB is classified as systemDb");
+        check(block.optimized == null, "layout starts unknown before packed inspection");
         Method index = SessionManager.class.getDeclaredMethod("indexBlockRoot", DataBlock.class, HashMap.class);
         index.setAccessible(true); index.invoke(null, block, flat);
         DBValue timer = flat.get(block.memAddress);
@@ -122,6 +124,16 @@ public final class SignalApiTest {
         S7CommPlusPacket capturedPacket = response();
         capturedPacket.rootObject.add(new S7CommPlusPacket.Attribute(1, parsed));
         session.captureTimerInspection(timer, capturedPacket);
+        check(Boolean.TRUE.equals(block.optimized), "optimized blob marks the inspected DB optimized");
+        session.restorePackedInspections(rebuilt, flat);
+        check(Boolean.TRUE.equals(rebuilt.optimized), "layout survives address-book rebuild");
+        parsed.getLargestBlob().idNumber = 3;
+        session.capturePackedInspection(timer, capturedPacket, false);
+        check(Boolean.FALSE.equals(block.optimized), "standard packed blob marks DB non-optimized");
+        parsed.getLargestBlob().idNumber = 5;
+        DBValue nestedInspection = new DBValue(); nestedInspection.lid = new long[] {17};
+        check(Session.packedLayout(nestedInspection, parsed) == null, "nested packed responses cannot classify the containing DB");
+        session.captureTimerInspection(timer, capturedPacket);
         check(fields.get(0).actualValue.equals("false") && fields.get(1).actualValue.equals("0"), "CPU zero capture receives provisional values");
         byte[] provisional = new byte[] {31, 0, 0, 2, 0, 0, 0, 0, (byte)232, 3, 0, 0, (byte)250, 0, 0, 0, 6, 0, 0, 0, 0, 0, 0, 0};
         S7CommPlusPacket known = response();
@@ -137,7 +149,40 @@ public final class SignalApiTest {
         session.captureTimerInspection(timer, known);
         check(fields.get(0).actualValue.equals("true") && fields.get(2).actualValue.equals("false") && fields.get(1).actualValue.equals("-1000"), "bits are independent and TIME remains signed");
         session.captureTimerInspection(timer, packet);
+        check(block.optimized == null, "direct unclassified blob does not guess the DB layout");
         check(fields.get(0).actualValue.isEmpty() && fields.get(1).lastUpdateTime == 0, "unsupported payload clears stale provisional readings and retains raw capture");
+    }
+
+    private static void optimizedDB123() throws Exception {
+        DBValue[] fields;
+        try (java.io.Reader file = new java.io.InputStreamReader(new java.io.FileInputStream("electron/tests/fixtures/db123-optimized-fields.json"), StandardCharsets.UTF_8)) {
+            fields = GSON.fromJson(file, DBValue[].class);
+        }
+        String hex = new String(java.nio.file.Files.readAllBytes(java.nio.file.Paths.get("electron/tests/fixtures/db123-optimized-payload.hex")), StandardCharsets.UTF_8).trim();
+        String[] parts = hex.split("\\s+"); byte[] payload = new byte[parts.length];
+        for (int i = 0; i < parts.length; i++) payload[i] = (byte)Integer.parseInt(parts[i], 16);
+        check(payload.length == 140 && fields.length == 63, "captured DB123 fixture sizes");
+        check(Session.optimizedDataOffset(payload, Arrays.asList(fields)) == 8, "DB123 zero-origin table excludes the eight-byte packed prefix");
+        S7CommPlusPacket.BlobValue blob = new S7CommPlusPacket.BlobValue(0, payload); blob.idNumber = 5;
+        java.lang.reflect.Constructor<S7CommPlusPacket.MultiVarStructValue> ctor = S7CommPlusPacket.MultiVarStructValue.class.getDeclaredConstructor(int.class, int.class, long.class, List.class, byte[].class);
+        ctor.setAccessible(true);
+        S7CommPlusPacket.MultiVarStructValue wrapper = ctor.newInstance(0, 1, 1533L, Arrays.asList(blob), new byte[0]);
+        S7CommPlusPacket packet = response(); packet.rootObject.add(new S7CommPlusPacket.Attribute(1, wrapper));
+        HashMap<String, DBValue> index = new HashMap<>(); Map<String, DBValue> named = new HashMap<>();
+        for (DBValue field : fields) { index.put(field.memAddress, field); named.put(field.name, field); }
+        Session session = new Session(); session.updateHashMap(index);
+        session.updatePackedVariables(null, packet, new ArrayList<>(Arrays.asList(fields)));
+        check(named.get("Set_pos").actualValue.equals("0.0"), "type prefix is not decoded as first REAL");
+        check(named.get("Act_pos").actualValue.equals("167773.42") && named.get("Act_speed").actualValue.equals("10066.33"), "captured REAL values use corrected data origin");
+        Set<String> enabled = new HashSet<>();
+        for (DBValue field : fields) if (field.type == DBValue.DBValueType.BOOL && field.actualValue.equals("true")) enabled.add(field.name);
+        check(enabled.equals(new HashSet<>(Arrays.asList("RelPos_TP", "Dig_1", "Dig_3"))), "BOOLs use the same corrected origin");
+        check(Arrays.equals(payload, blob.getValue()), "raw packed bytes stay unchanged");
+        byte[] direct = Arrays.copyOfRange(payload, 8, payload.length);
+        check(Session.optimizedDataOffset(direct, Arrays.asList(fields)) == 0, "headerless payload is not shifted");
+        check(Session.optimizedDataOffset(Arrays.copyOf(payload, 139), Arrays.asList(fields)) == 0, "inexact layout does not trigger prefix inference");
+        DBValue existing = new DBValue(); existing.type = DBValue.DBValueType.REAL; existing.reportedOffset = "32";
+        check(Session.optimizedDataOffset(new byte[16], Arrays.asList(existing)) == 0, "existing offset tables already including a prefix are preserved");
     }
 
     private static void gateAliases() throws Exception {

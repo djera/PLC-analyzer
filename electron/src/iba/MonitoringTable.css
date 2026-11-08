@@ -109,6 +109,14 @@
   border-radius: 2px;
   background: repeating-linear-gradient(135deg, #adff61 0, #adff61 1px, #45ce13 1px, #45ce13 3px);
 }
+.iba-db-icon.has-layout-marker {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding-top: 1px;
+  color: #12233f;
+  font: bold 8px/1 Tahoma, Arial, sans-serif;
+}
 .iba-db-icon.is-database.has-group-items {
   border-color: #63df87;
   background: linear-gradient(90deg, #c5f5d3, #63df87 55%, #299c50);

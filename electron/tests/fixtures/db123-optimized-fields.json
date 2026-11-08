@@ -1,0 +1,758 @@
+[
+  {
+    "name": "Switch_on",
+    "type": "BOOL",
+    "reportedOffset": "736",
+    "stdO": "0",
+    "lid": [
+      9
+    ],
+    "memAddress": "8A0E007B-0009",
+    "relationId": 2316173435,
+    "readable": true
+  },
+  {
+    "name": "Blocade",
+    "type": "BOOL",
+    "reportedOffset": "744",
+    "stdO": "1",
+    "lid": [
+      10
+    ],
+    "memAddress": "8A0E007B-000A",
+    "relationId": 2316173435,
+    "readable": true
+  },
+  {
+    "name": "QSP",
+    "type": "BOOL",
+    "reportedOffset": "752",
+    "stdO": "2",
+    "lid": [
+      11
+    ],
+    "memAddress": "8A0E007B-000B",
+    "relationId": 2316173435,
+    "readable": true
+  },
+  {
+    "name": "Auto_pos",
+    "type": "BOOL",
+    "reportedOffset": "760",
+    "stdO": "3",
+    "lid": [
+      12
+    ],
+    "memAddress": "8A0E007B-000C",
+    "relationId": 2316173435,
+    "readable": true
+  },
+  {
+    "name": "RelPos_TP",
+    "type": "BOOL",
+    "reportedOffset": "768",
+    "stdO": "4",
+    "lid": [
+      13
+    ],
+    "memAddress": "8A0E007B-000D",
+    "relationId": 2316173435,
+    "readable": true
+  },
+  {
+    "name": "Start_pos",
+    "type": "BOOL",
+    "reportedOffset": "776",
+    "stdO": "5",
+    "lid": [
+      14
+    ],
+    "memAddress": "8A0E007B-000E",
+    "relationId": 2316173435,
+    "readable": true
+  },
+  {
+    "name": "Abort_pos",
+    "type": "BOOL",
+    "reportedOffset": "784",
+    "stdO": "6",
+    "lid": [
+      15
+    ],
+    "memAddress": "8A0E007B-000F",
+    "relationId": 2316173435,
+    "readable": true
+  },
+  {
+    "name": "Restart_pos",
+    "type": "BOOL",
+    "reportedOffset": "792",
+    "stdO": "7",
+    "lid": [
+      16
+    ],
+    "memAddress": "8A0E007B-0010",
+    "relationId": 2316173435,
+    "readable": true
+  },
+  {
+    "name": "Auto_speed",
+    "type": "BOOL",
+    "reportedOffset": "800",
+    "stdO": "8",
+    "lid": [
+      17
+    ],
+    "memAddress": "8A0E007B-0011",
+    "relationId": 2316173435,
+    "readable": true
+  },
+  {
+    "name": "Man_FW",
+    "type": "BOOL",
+    "reportedOffset": "808",
+    "stdO": "9",
+    "lid": [
+      18
+    ],
+    "memAddress": "8A0E007B-0012",
+    "relationId": 2316173435,
+    "readable": true
+  },
+  {
+    "name": "Man_BW",
+    "type": "BOOL",
+    "reportedOffset": "816",
+    "stdO": "10",
+    "lid": [
+      19
+    ],
+    "memAddress": "8A0E007B-0013",
+    "relationId": 2316173435,
+    "readable": true
+  },
+  {
+    "name": "Ref",
+    "type": "BOOL",
+    "reportedOffset": "824",
+    "stdO": "11",
+    "lid": [
+      20
+    ],
+    "memAddress": "8A0E007B-0014",
+    "relationId": 2316173435,
+    "readable": true
+  },
+  {
+    "name": "Error_reset",
+    "type": "BOOL",
+    "reportedOffset": "832",
+    "stdO": "12",
+    "lid": [
+      21
+    ],
+    "memAddress": "8A0E007B-0015",
+    "relationId": 2316173435,
+    "readable": true
+  },
+  {
+    "name": "Speed_follow",
+    "type": "BOOL",
+    "reportedOffset": "840",
+    "stdO": "13",
+    "lid": [
+      22
+    ],
+    "memAddress": "8A0E007B-0016",
+    "relationId": 2316173435,
+    "readable": true
+  },
+  {
+    "name": "Torque_follow",
+    "type": "BOOL",
+    "reportedOffset": "848",
+    "stdO": "14",
+    "lid": [
+      23
+    ],
+    "memAddress": "8A0E007B-0017",
+    "relationId": 2316173435,
+    "readable": true
+  },
+  {
+    "name": "Pos_follow",
+    "type": "BOOL",
+    "reportedOffset": "856",
+    "stdO": "15",
+    "lid": [
+      24
+    ],
+    "memAddress": "8A0E007B-0018",
+    "relationId": 2316173435,
+    "readable": true
+  },
+  {
+    "name": "Homing_mark",
+    "type": "BOOL",
+    "reportedOffset": "864",
+    "stdO": "16",
+    "lid": [
+      25
+    ],
+    "memAddress": "8A0E007B-0019",
+    "relationId": 2316173435,
+    "readable": true
+  },
+  {
+    "name": "Ready",
+    "type": "BOOL",
+    "reportedOffset": "872",
+    "stdO": "17",
+    "lid": [
+      26
+    ],
+    "memAddress": "8A0E007B-001A",
+    "relationId": 2316173435,
+    "readable": true
+  },
+  {
+    "name": "Trip_error",
+    "type": "BOOL",
+    "reportedOffset": "880",
+    "stdO": "18",
+    "lid": [
+      27
+    ],
+    "memAddress": "8A0E007B-001B",
+    "relationId": 2316173435,
+    "readable": true
+  },
+  {
+    "name": "Standstill",
+    "type": "BOOL",
+    "reportedOffset": "888",
+    "stdO": "19",
+    "lid": [
+      28
+    ],
+    "memAddress": "8A0E007B-001C",
+    "relationId": 2316173435,
+    "readable": true
+  },
+  {
+    "name": "In_pos",
+    "type": "BOOL",
+    "reportedOffset": "896",
+    "stdO": "20",
+    "lid": [
+      29
+    ],
+    "memAddress": "8A0E007B-001D",
+    "relationId": 2316173435,
+    "readable": true
+  },
+  {
+    "name": "Ref_OK",
+    "type": "BOOL",
+    "reportedOffset": "904",
+    "stdO": "21",
+    "lid": [
+      30
+    ],
+    "memAddress": "8A0E007B-001E",
+    "relationId": 2316173435,
+    "readable": true
+  },
+  {
+    "name": "Bus_error",
+    "type": "BOOL",
+    "reportedOffset": "912",
+    "stdO": "22",
+    "lid": [
+      31
+    ],
+    "memAddress": "8A0E007B-001F",
+    "relationId": 2316173435,
+    "readable": true
+  },
+  {
+    "name": "Safety_OK",
+    "type": "BOOL",
+    "reportedOffset": "920",
+    "stdO": "23",
+    "lid": [
+      32
+    ],
+    "memAddress": "8A0E007B-0020",
+    "relationId": 2316173435,
+    "readable": true
+  },
+  {
+    "name": "Dig_1",
+    "type": "BOOL",
+    "reportedOffset": "928",
+    "stdO": "24",
+    "lid": [
+      33
+    ],
+    "memAddress": "8A0E007B-0021",
+    "relationId": 2316173435,
+    "readable": true
+  },
+  {
+    "name": "Dig_2",
+    "type": "BOOL",
+    "reportedOffset": "936",
+    "stdO": "25",
+    "lid": [
+      34
+    ],
+    "memAddress": "8A0E007B-0022",
+    "relationId": 2316173435,
+    "readable": true
+  },
+  {
+    "name": "Dig_3",
+    "type": "BOOL",
+    "reportedOffset": "944",
+    "stdO": "26",
+    "lid": [
+      35
+    ],
+    "memAddress": "8A0E007B-0023",
+    "relationId": 2316173435,
+    "readable": true
+  },
+  {
+    "name": "Dig_4",
+    "type": "BOOL",
+    "reportedOffset": "952",
+    "stdO": "27",
+    "lid": [
+      36
+    ],
+    "memAddress": "8A0E007B-0024",
+    "relationId": 2316173435,
+    "readable": true
+  },
+  {
+    "name": "Dig_5",
+    "type": "BOOL",
+    "reportedOffset": "960",
+    "stdO": "28",
+    "lid": [
+      37
+    ],
+    "memAddress": "8A0E007B-0025",
+    "relationId": 2316173435,
+    "readable": true
+  },
+  {
+    "name": "Follow_active",
+    "type": "BOOL",
+    "reportedOffset": "968",
+    "stdO": "29",
+    "lid": [
+      38
+    ],
+    "memAddress": "8A0E007B-0026",
+    "relationId": 2316173435,
+    "readable": true
+  },
+  {
+    "name": "Follow_error_plus",
+    "type": "BOOL",
+    "reportedOffset": "976",
+    "stdO": "30",
+    "lid": [
+      39
+    ],
+    "memAddress": "8A0E007B-0027",
+    "relationId": 2316173435,
+    "readable": true
+  },
+  {
+    "name": "Follow_error_minus",
+    "type": "BOOL",
+    "reportedOffset": "984",
+    "stdO": "31",
+    "lid": [
+      40
+    ],
+    "memAddress": "8A0E007B-0028",
+    "relationId": 2316173435,
+    "readable": true
+  },
+  {
+    "name": "Set_pos",
+    "type": "REAL",
+    "reportedOffset": "0",
+    "stdO": "32",
+    "lid": [
+      41
+    ],
+    "memAddress": "8A0E007B-0029",
+    "relationId": 2316173435,
+    "readable": true
+  },
+  {
+    "name": "Set_offset_pos",
+    "type": "REAL",
+    "reportedOffset": "32",
+    "stdO": "64",
+    "lid": [
+      42
+    ],
+    "memAddress": "8A0E007B-002A",
+    "relationId": 2316173435,
+    "readable": true
+  },
+  {
+    "name": "Max_speed",
+    "type": "REAL",
+    "reportedOffset": "64",
+    "stdO": "96",
+    "lid": [
+      43
+    ],
+    "memAddress": "8A0E007B-002B",
+    "relationId": 2316173435,
+    "readable": true
+  },
+  {
+    "name": "Max_moment",
+    "type": "REAL",
+    "reportedOffset": "96",
+    "stdO": "128",
+    "lid": [
+      44
+    ],
+    "memAddress": "8A0E007B-002C",
+    "relationId": 2316173435,
+    "readable": true
+  },
+  {
+    "name": "Follow_offset",
+    "type": "REAL",
+    "reportedOffset": "128",
+    "stdO": "160",
+    "lid": [
+      45
+    ],
+    "memAddress": "8A0E007B-002D",
+    "relationId": 2316173435,
+    "readable": true
+  },
+  {
+    "name": "Width_offset",
+    "type": "REAL",
+    "reportedOffset": "160",
+    "stdO": "192",
+    "lid": [
+      46
+    ],
+    "memAddress": "8A0E007B-002E",
+    "relationId": 2316173435,
+    "readable": true
+  },
+  {
+    "name": "Homing_mark_pos",
+    "type": "REAL",
+    "reportedOffset": "192",
+    "stdO": "224",
+    "lid": [
+      47
+    ],
+    "memAddress": "8A0E007B-002F",
+    "relationId": 2316173435,
+    "readable": true
+  },
+  {
+    "name": "DCC_ramp",
+    "type": "REAL",
+    "reportedOffset": "224",
+    "stdO": "256",
+    "lid": [
+      48
+    ],
+    "memAddress": "8A0E007B-0030",
+    "relationId": 2316173435,
+    "readable": true
+  },
+  {
+    "name": "ACC_ramp",
+    "type": "REAL",
+    "reportedOffset": "256",
+    "stdO": "288",
+    "lid": [
+      49
+    ],
+    "memAddress": "8A0E007B-0031",
+    "relationId": 2316173435,
+    "readable": true
+  },
+  {
+    "name": "TP_pos",
+    "type": "REAL",
+    "reportedOffset": "288",
+    "stdO": "320",
+    "lid": [
+      50
+    ],
+    "memAddress": "8A0E007B-0032",
+    "relationId": 2316173435,
+    "readable": true
+  },
+  {
+    "name": "Lengh_correction",
+    "type": "REAL",
+    "reportedOffset": "320",
+    "stdO": "352",
+    "lid": [
+      51
+    ],
+    "memAddress": "8A0E007B-0033",
+    "relationId": 2316173435,
+    "readable": true
+  },
+  {
+    "name": "Start_pos_X7_IN",
+    "type": "REAL",
+    "reportedOffset": "352",
+    "stdO": "384",
+    "lid": [
+      52
+    ],
+    "memAddress": "8A0E007B-0034",
+    "relationId": 2316173435,
+    "readable": true
+  },
+  {
+    "name": "Speed_temp",
+    "type": "REAL",
+    "reportedOffset": "384",
+    "stdO": "416",
+    "lid": [
+      53
+    ],
+    "memAddress": "8A0E007B-0035",
+    "relationId": 2316173435,
+    "readable": true
+  },
+  {
+    "name": "Calc_temp",
+    "type": "REAL",
+    "reportedOffset": "416",
+    "stdO": "448",
+    "lid": [
+      54
+    ],
+    "memAddress": "8A0E007B-0036",
+    "relationId": 2316173435,
+    "readable": true
+  },
+  {
+    "name": "Act_pos",
+    "type": "REAL",
+    "reportedOffset": "448",
+    "stdO": "480",
+    "lid": [
+      55
+    ],
+    "memAddress": "8A0E007B-0037",
+    "relationId": 2316173435,
+    "readable": true
+  },
+  {
+    "name": "Act_speed",
+    "type": "REAL",
+    "reportedOffset": "480",
+    "stdO": "512",
+    "lid": [
+      56
+    ],
+    "memAddress": "8A0E007B-0038",
+    "relationId": 2316173435,
+    "readable": true
+  },
+  {
+    "name": "Act_moment",
+    "type": "REAL",
+    "reportedOffset": "512",
+    "stdO": "544",
+    "lid": [
+      57
+    ],
+    "memAddress": "8A0E007B-0039",
+    "relationId": 2316173435,
+    "readable": true
+  },
+  {
+    "name": "Follow_error",
+    "type": "REAL",
+    "reportedOffset": "544",
+    "stdO": "576",
+    "lid": [
+      58
+    ],
+    "memAddress": "8A0E007B-003A",
+    "relationId": 2316173435,
+    "readable": true
+  },
+  {
+    "name": "Act_encoder_pos",
+    "type": "REAL",
+    "reportedOffset": "576",
+    "stdO": "608",
+    "lid": [
+      59
+    ],
+    "memAddress": "8A0E007B-003B",
+    "relationId": 2316173435,
+    "readable": true
+  },
+  {
+    "name": "Act_speed_temp",
+    "type": "REAL",
+    "reportedOffset": "608",
+    "stdO": "640",
+    "lid": [
+      60
+    ],
+    "memAddress": "8A0E007B-003C",
+    "relationId": 2316173435,
+    "readable": true
+  },
+  {
+    "name": "Act_calc_temp",
+    "type": "REAL",
+    "reportedOffset": "640",
+    "stdO": "672",
+    "lid": [
+      61
+    ],
+    "memAddress": "8A0E007B-003D",
+    "relationId": 2316173435,
+    "readable": true
+  },
+  {
+    "name": "Act_speed_op",
+    "type": "REAL",
+    "reportedOffset": "672",
+    "stdO": "704",
+    "lid": [
+      62
+    ],
+    "memAddress": "8A0E007B-003E",
+    "relationId": 2316173435,
+    "readable": true
+  },
+  {
+    "name": "m-ref-done",
+    "type": "BOOL",
+    "reportedOffset": "992",
+    "stdO": "736",
+    "lid": [
+      63
+    ],
+    "memAddress": "8A0E007B-003F",
+    "relationId": 2316173435,
+    "readable": true
+  },
+  {
+    "name": "m-ref-ok",
+    "type": "BOOL",
+    "reportedOffset": "1000",
+    "stdO": "737",
+    "lid": [
+      64
+    ],
+    "memAddress": "8A0E007B-0040",
+    "relationId": 2316173435,
+    "readable": true
+  },
+  {
+    "name": "op-REF",
+    "type": "BOOL",
+    "reportedOffset": "1008",
+    "stdO": "738",
+    "lid": [
+      65
+    ],
+    "memAddress": "8A0E007B-0041",
+    "relationId": 2316173435,
+    "readable": true
+  },
+  {
+    "name": "p-ref-start",
+    "type": "BOOL",
+    "reportedOffset": "1016",
+    "stdO": "739",
+    "lid": [
+      66
+    ],
+    "memAddress": "8A0E007B-0042",
+    "relationId": 2316173435,
+    "readable": true
+  },
+  {
+    "name": "op-speed",
+    "type": "REAL",
+    "reportedOffset": "704",
+    "stdO": "752",
+    "lid": [
+      67
+    ],
+    "memAddress": "8A0E007B-0043",
+    "relationId": 2316173435,
+    "readable": true
+  },
+  {
+    "name": "m-max-torque-reched",
+    "type": "BOOL",
+    "reportedOffset": "1024",
+    "stdO": "784",
+    "lid": [
+      68
+    ],
+    "memAddress": "8A0E007B-0044",
+    "relationId": 2316173435,
+    "readable": true
+  },
+  {
+    "name": "OP-FW",
+    "type": "BOOL",
+    "reportedOffset": "1032",
+    "stdO": "785",
+    "lid": [
+      69
+    ],
+    "memAddress": "8A0E007B-0045",
+    "relationId": 2316173435,
+    "readable": true
+  },
+  {
+    "name": "OP-BW",
+    "type": "BOOL",
+    "reportedOffset": "1040",
+    "stdO": "786",
+    "lid": [
+      70
+    ],
+    "memAddress": "8A0E007B-0046",
+    "relationId": 2316173435,
+    "readable": true
+  },
+  {
+    "name": "n-ref-done",
+    "type": "BOOL",
+    "reportedOffset": "1048",
+    "stdO": "787",
+    "lid": [
+      71
+    ],
+    "memAddress": "8A0E007B-0047",
+    "relationId": 2316173435,
+    "readable": true
+  }
+]

@@ -468,6 +468,8 @@ public final class LadderRenderer {
         return eq(text(element, "instruction"), "TON") || eq(text(element, "instruction"), "TOF");
     }
 
+    public static boolean timerDiagnosticsEnabled() { return false; }
+
     public static JsonObject timerReading(JsonObject element, JsonObject readings) {
         JsonObject result = object(); String address = text(element, "timerMemAddress");
         JsonObject reading = child(readings, address); JsonObject values = child(reading, "timerValues");
@@ -542,7 +544,7 @@ public final class LadderRenderer {
         if (packedTimer(element)) {
             calculation = timerReading(element, readings); output = text(calculation, "output"); condition = output;
             put(samples, "$timer:" + id, copy(calculation));
-            add(issues, text(element, "instruction") + " " + id + ": " + text(calculation, "reason"));
+            if (eq(output, "UNKNOWN") || timerDiagnosticsEnabled()) add(issues, text(element, "instruction") + " " + id + ": " + text(calculation, "reason"));
         }
         else if (eq(kind, "POWER_RAIL")) output = "ON";
         else if (eq(kind, "NOT")) output = invert(input);
@@ -844,9 +846,9 @@ public final class LadderRenderer {
             put(result, "comparison", cmp); put(result, "halfWidth", half); put(result, "top", -16);
             put(result, "bottom", 25 + length(list(result, "operand2Lines")) * 12); put(result, "topExtent", 25 + length(list(result, "operand1Lines")) * 12);
         }
-        if (packedTimer(element)) { leftExtent = Math.max(leftExtent, 110); rightExtent = Math.max(rightExtent, 110); }
+        if (packedTimer(element) && timerDiagnosticsEnabled()) { leftExtent = Math.max(leftExtent, 110); rightExtent = Math.max(rightExtent, 110); }
         put(result, "leftExtent", leftExtent); put(result, "rightExtent", rightExtent); put(result, "width", leftExtent + rightExtent);
-        put(result, "height", number(result, "bottom") + (packedTimer(element) ? 30 : 0));
+        put(result, "height", number(result, "bottom") + (packedTimer(element) && timerDiagnosticsEnabled() ? 30 : 0));
         return result;
     }
 
@@ -988,7 +990,7 @@ public final class LadderRenderer {
             }
         }
         if (eq(text(element, "instruction"), "CALCULATE") || eq(text(element, "instruction"), "OR")) svg += svgText(0, bottom + 16, "middle", "#155b8c", 11, "OUT: " + (eq(text(calculation, "status"), "OK") ? eq(text(element, "instruction"), "OR") ? text(calculation, "value") : numeric(number(calculation, "value")) : "UNKNOWN"));
-        if (packedTimer(element)) {
+        if (packedTimer(element) && timerDiagnosticsEnabled()) {
             JsonObject values = child(calculation, "values");
             svg += "<title>Provisional packed timer: IN=" + escape(text(values, "IN")) + " PT=" + escape(text(values, "PT")) + "ms Q=" + escape(text(values, "Q")) + " ET=" + escape(text(values, "ET")) + "ms</title>";
             svg += svgText(0, bottom + 14, "middle", "#946611", 9, eq(text(calculation, "status"), "PROVISIONAL") ? "IN=" + text(values, "IN") + " Q=" + text(values, "Q") + " (provisional)" : "Timer: UNKNOWN");
