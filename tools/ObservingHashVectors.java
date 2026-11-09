@@ -2,13 +2,14 @@ package ledinek.session.manager;
 
 import java.util.ArrayList;
 import com.google.gson.Gson;
+import com.google.gson.GsonBuilder;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import ledinek.iba.models.DBValue;
 
 public class ObservingHashVectors {
     public static void main(String[] args) throws Exception {
-        Gson gson = new com.google.gson.GsonBuilder().serializeNulls().create();
+        Gson gson = new GsonBuilder().serializeNulls().create();
         JsonArray vectors = new JsonArray();
         ArrayList<DBValue> values = new ArrayList<>();
         add(vectors, gson, values);

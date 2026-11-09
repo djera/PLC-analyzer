@@ -1464,9 +1464,6 @@ public final class S7CommPlusPacket extends RealtimeSerializable {
         	}
         }
         
-        if (rootObject != null) {
-        	String objectStr = S7Object.toJson(rootObject);
-        }
         // everything remaining inside body after A2
         
         byte[] trailingData = {};

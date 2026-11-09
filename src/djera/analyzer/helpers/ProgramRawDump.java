@@ -11,6 +11,9 @@ import java.time.format.DateTimeFormatter;
 import java.util.List;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.annotation.JsonAutoDetect;
+import com.fasterxml.jackson.annotation.PropertyAccessor;
+import com.fasterxml.jackson.core.JsonGenerator;
 import djera.analyzer.models.HardwareConfiguration;
 import djera.analyzer.models.S7CommPlusPacket;
 
@@ -65,10 +68,15 @@ public final class ProgramRawDump implements AutoCloseable {
             write("------------ HARDWARE CONFIGURATION 0x02 RESPONSE HEX END ----------");
             if (packet != null && packet.rootObject != null) {
                 write("------------ HARDWARE CONFIGURATION OBJECT JSON BEGIN ----------");
-                write(S7CommPlusPacket.S7Object.toJson(packet.rootObject));
+                ObjectMapper mapper = new ObjectMapper();
+                mapper.setVisibility(PropertyAccessor.FIELD, JsonAutoDetect.Visibility.ANY);
+                mapper.getFactory().disable(JsonGenerator.Feature.AUTO_CLOSE_TARGET);
+                mapper.writerWithDefaultPrettyPrinter().writeValue(writer, packet.rootObject);
+                writer.newLine();
                 write("------------ HARDWARE CONFIGURATION OBJECT JSON END ----------");
                 write("------------ DEVICE ADDRESS BOOK JSON BEGIN ----------");
-                write(new ObjectMapper().writerWithDefaultPrettyPrinter().writeValueAsString(HardwareConfiguration.devices(packet)));
+                mapper.writerWithDefaultPrettyPrinter().writeValue(writer, HardwareConfiguration.devices(packet));
+                writer.newLine();
                 write("------------ DEVICE ADDRESS BOOK JSON END ----------");
             }
             writer.flush();

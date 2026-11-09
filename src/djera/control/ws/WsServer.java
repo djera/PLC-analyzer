@@ -7,6 +7,8 @@ import org.eclipse.jetty.servlet.ServletHolder;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.OutputStreamWriter;
+import java.io.Writer;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.Base64;
@@ -213,9 +215,9 @@ public final class WsServer implements Runnable, AutoCloseable {
                 throw new IllegalArgumentException("Unknown PLC session: " + request.ip);
             }
             requestedSession.refresh(false);
-            JsonElement snapshot = "programs".equals(request.type)
-                    ? gson.toJsonTree(requestedSession.programNodes)
-                    : gson.toJsonTree(requestedSession.createWebStatusSnapshot());
+            Object snapshot = "programs".equals(request.type)
+                    ? requestedSession.programNodes
+                    : requestedSession.createWebStatusSnapshot();
             JsonObject response = new JsonObject();
             response.addProperty("identifier", "request-data");
             response.addProperty("type", "request-data");
@@ -223,12 +225,12 @@ public final class WsServer implements Runnable, AutoCloseable {
             response.addProperty("ip", request.ip);
             response.addProperty("clientUUID", message.clientUUID);
             if ("programs".equals(request.type)) {
-                response.add("data", snapshot);
+                response.add("data", gson.toJsonTree(snapshot));
             } else if ("session".equals(request.type)) {
                 response.addProperty("encoding", "gzip-base64");
-                response.addProperty("data", gzipBase64(gson.toJson(snapshot)));
+                response.addProperty("data", gzipBase64Snapshot(snapshot));
             } else {
-                response.add("data", snapshot.getAsJsonObject().get("observingList"));
+                response.add("data", gson.toJsonTree(((Map<?, ?>) snapshot).get("observingList")));
             }
             send(client, gson.toJson(response));
         });
@@ -239,6 +241,16 @@ public final class WsServer implements Runnable, AutoCloseable {
         ByteArrayOutputStream bytes = new ByteArrayOutputStream();
         try (GZIPOutputStream gzip = new GZIPOutputStream(bytes)) {
             gzip.write(json.getBytes(StandardCharsets.UTF_8));
+        } catch (IOException e) {
+            throw new IllegalStateException("Cannot compress session payload", e);
+        }
+        return Base64.getEncoder().encodeToString(bytes.toByteArray());
+    }
+
+    static String gzipBase64Snapshot(Object snapshot) {
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        try (Writer writer = new OutputStreamWriter(new GZIPOutputStream(bytes), StandardCharsets.UTF_8)) {
+            new Gson().toJson(snapshot, writer);
         } catch (IOException e) {
             throw new IllegalStateException("Cannot compress session payload", e);
         }
@@ -426,6 +438,7 @@ public final class WsServer implements Runnable, AutoCloseable {
         @Override
         public void onError(Session session, Throwable error) {
             System.err.println("WebSocket client error: " + error);
+            error.printStackTrace(System.err);
         }
     }
 

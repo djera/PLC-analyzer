@@ -1,4 +1,6 @@
 import java.net.URI;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import javax.websocket.*;
@@ -25,7 +27,7 @@ public class WsServerSmokeTest {
                     session.addMessageHandler(new MessageHandler.Whole<String>() {
                         public void onMessage(String text) {
                             if (text.contains("\"identifier\":\"current-state\"")) {
-                                com.google.gson.JsonObject state = new com.google.gson.JsonParser().parse(text)
+                                JsonObject state = new JsonParser().parse(text)
                                         .getAsJsonObject().getAsJsonObject("data");
                                 if (state.has("sessionManagerhash") && state.get("sessions").isJsonObject()) states.countDown();
                             }

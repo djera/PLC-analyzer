@@ -25,6 +25,7 @@ import javax.servlet.http.HttpServlet;
 import javax.servlet.http.HttpServletRequest;
 import javax.servlet.http.HttpServletResponse;
 import com.google.gson.Gson;
+import com.google.gson.JsonArray;
 import com.google.gson.GsonBuilder;
 import com.google.gson.ExclusionStrategy;
 import com.google.gson.FieldAttributes;
@@ -264,7 +265,7 @@ public final class ApiServlet extends HttpServlet {
         try {
             JsonObject payload = gson.fromJson(request.getReader(), JsonObject.class);
             String ip = payload.get("ip").getAsString().trim();
-            com.google.gson.JsonArray addresses = payload.getAsJsonArray("memAddresses");
+            JsonArray addresses = payload.getAsJsonArray("memAddresses");
             if (ip.isEmpty() || addresses == null || addresses.size() == 0 || addresses.size() > 100) throw new IllegalArgumentException();
             session = manager.getSession(ip);
             if (session == null) { error(response, 404, "Unknown PLC session"); return; }

@@ -309,8 +309,8 @@ public class SessionManager extends RealtimeSerializable implements Serializable
 					ArrayList<DataBlock> entireList = new ArrayList<>();
 					ArrayList<ProgramNode> programNodes = new ArrayList<>();
                     LinkedHashMap<Integer, Device> devices = new LinkedHashMap<>();
-					try (ProgramRawDump rawDump = new ProgramRawDump(s.ip)) {
-                        rawDump.writeDeviceData(s.rootObject.getDeviceData(), s.rootObject.getRawDeviceData());
+                    // try (ProgramRawDump rawDump = new ProgramRawDump(s.ip)) {
+                    //     rawDump.writeDeviceData(s.rootObject.getDeviceData(), s.rootObject.getRawDeviceData());
 						for (S7AddressList item : addressBook) {
                             Device.collect(item.getJsonValues(), devices);
 							int dbNumber = item.fetchDBNum();
@@ -339,12 +339,12 @@ public class SessionManager extends RealtimeSerializable implements Serializable
 //										System.out.println("----");
 //									}
 //								}
-								rawDump.writeProgram(jsonObjects, item.fetchName(), dbNumber);
+                                // rawDump.writeProgram(jsonObjects, item.fetchName(), dbNumber);
 								programNodes.add(ProgramNodeParser.parse(jsonObjects, item.fetchName(), dbNumber, relationId));
 							}
 
 						}
-					}
+                    // }
 					ProgramNodeParser.resolveCalls(programNodes);
 					for (ProgramNode program : programNodes) ProgramNodeParser.bindAddresses(program, flatList.values(), entireList);
 					s.updateProgramNodes(programNodes);
