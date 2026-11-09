@@ -864,6 +864,11 @@ public class PLCS7PlusConn implements Runnable {
     }
 
 	private void processTelegram(Telegram telegram) throws IOException {
+        if (telegram.data.length >= 11 && (telegram.data[5] & 0xf0) == 0xf0
+                && (telegram.data[7] & 255) == 0x72 && (telegram.data[8] & 255) == 0xfe) {
+            handleSystemEvent(telegram.data);
+            return;
+        }
         if (captureDeviceData(telegram.data)) return;
         if (connectionState == ConnectionState.INIT_SSL_SENT) {
             if (telegram.data.length < 22 || u16(telegram.data, 14) != 0x05b3
@@ -961,6 +966,26 @@ public class PLCS7PlusConn implements Runnable {
 				break;
 		}
 	}
+
+    private void handleSystemEvent(byte[] response) throws IOException {
+        int length = u16(response, 9);
+        if (length < 16 || length != response.length - 11)
+            throw new IOException("Invalid S7CommPlus system event length: " + length);
+        // System events have a 16-byte fixed header and no S7 trailer or integrity digest.
+        if (length == 16) return;
+        int payload = 27;
+        if (length >= 20 && response[payload] == 0 && response[payload + 1] == 0
+                && response[payload + 2] == 0 && response[payload + 3] == 0x17) {
+            // Structured events can report fatal protocol errors; retain their diagnostic bytes.
+            StringBuilder hex = new StringBuilder();
+            for (int i = payload; i < Math.min(response.length, payload + 256); i++)
+                hex.append(String.format("%02X ", response[i] & 255));
+            throw new IOException("S7CommPlus structured system event in " + connectionState
+                + ": " + hex.toString().trim());
+        }
+        String message = new String(response, payload, length - 16, StandardCharsets.UTF_16BE);
+        logger.info("PLC {} S7CommPlus system event in {}: {}", PLCIp, connectionState, message);
+    }
 
     private boolean captureDeviceData(byte[] response) {
         if (connectionState != ConnectionState.V3_READ_DEVICEDATA_SENT || response.length < 12) return false;
