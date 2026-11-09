@@ -916,7 +916,14 @@ public class PLCS7PlusConn implements Runnable {
         }
 		switch (telegram.getType()) {
 			case COTP:
-                if (telegram.data.length < 11 || (telegram.data[5] & 0xf0) != 0xd0) throw new IOException("Expected COTP connection confirmation");
+                if (telegram.data.length < 11 || (telegram.data[5] & 0xf0) != 0xd0) {
+                    StringBuilder header = new StringBuilder();
+                    for (int i = 0; i < Math.min(telegram.data.length, 24); i++)
+                        header.append(String.format("%02X ", telegram.data[i] & 255));
+                    throw new IOException("Unexpected PLC transport packet in " + connectionState
+                        + " (COTP type=" + (telegram.data.length > 5 ? String.format("0x%02X", telegram.data[5] & 255) : "missing")
+                        + ", length=" + telegram.data.length + ", header=" + header.toString().trim() + ")");
+                }
                 int parameterEnd = Math.min(telegram.data.length, 5 + (telegram.data[4] & 255));
                 for (int offset = 11; offset + 2 <= parameterEnd;) {
                     int tag = telegram.data[offset++] & 255;
