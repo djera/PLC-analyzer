@@ -59,6 +59,8 @@ public class PLCS7PlusConn implements Runnable {
 	   V2_ESTABLISHED,
 	   V3_GETVARSUBSTREAMED_START,
 	   V3_GETVARSUBSTREAMED_ESTABLISHED,
+       V3_READ_DEVICEDATA,
+       V3_READ_DEVICEDATA_SENT,
 	   V3_ROOT_EXPLORE_START, 
 	   AS_ROOT_ESTABLISHED, 
 	   ADDRESS_BOOK_SUBSCRIPTION_START, 
@@ -66,7 +68,6 @@ public class PLCS7PlusConn implements Runnable {
 	   V3_DB_3_INIT,
 	   V3_GET_MULTIVARIABLE_PEEK_SENT,
        V3_GET_MULTIVARIABLE_SIGNAL_SENT,
-       V3_DEVICE_EXPLORE_SENT,
 	   V3_GET_MULTIVARIABLE_SENT,
 	   V3_GET_MULTIVARIABLE_RECEIVED,
 	   V3_SET_MULTIVARIABLE_SENT,
@@ -100,9 +101,11 @@ public class PLCS7PlusConn implements Runnable {
 	public String PLCIp;
 	
 	public volatile ConnectionState connectionState = ConnectionState.NO_CONNECTION;
-    private Device activeDeviceRead;
-    private int deviceReadSequence;
-    private long deviceReadDeadline;
+    /** Full reassembled/decrypted 0x02 response; kept out of normal API exports. */
+    public volatile byte[] deviceData;
+    private boolean deviceDataRead;
+    private int deviceDataSequence;
+    private long deviceDataDeadline;
 	public volatile Action actionState = Action.READ_ADDRESS_BOOK;
 	public volatile boolean connected = false;
 	public volatile boolean secure = false;
@@ -206,10 +209,6 @@ public class PLCS7PlusConn implements Runnable {
 	}
 
 	private synchronized void closeTransport() {
-        if (activeDeviceRead != null) {
-            activeDeviceRead.fail("PLC disconnected during device discovery");
-            activeDeviceRead = null;
-        }
 		connected = false;
 		secure = false;
 		connectionState = ConnectionState.NO_CONNECTION;
@@ -653,6 +652,10 @@ public class PLCS7PlusConn implements Runnable {
 							this.connectionState = ConnectionState.V3_GETVARSUBSTREAMED_START;
 							break;
 						case V3_GETVARSUBSTREAMED_ESTABLISHED:
+                            if (this.owner.readDeviceData && !deviceDataRead) {
+                                this.connectionState = ConnectionState.V3_READ_DEVICEDATA;
+                                break;
+                            }
 							if (this.rootObject == null) {
 								byte[] explore = S7CommPlusRequests.v3ExploreASRoot(this.authData, this.sequenceNumber).encodeTcpPayload();
 								this.authData.readIntegritySequence++;
@@ -660,6 +663,15 @@ public class PLCS7PlusConn implements Runnable {
 								this.connectionState = ConnectionState.V3_ROOT_EXPLORE_START;
 							} else this.connectionState = ConnectionState.AS_ROOT_ESTABLISHED;
 							break;
+                        case V3_READ_DEVICEDATA:
+                            this.deviceDataSequence = this.sequenceNumber;
+                            this.deviceDataDeadline = System.nanoTime() + 120000000000L;
+                            this.connectionState = ConnectionState.V3_READ_DEVICEDATA_SENT;
+                            this.sendPacket(S7CommPlusRequests.v3ExploreDevices(this.authData,
+                                0x02L, this.sequenceNumber, true).encodeTcpPayload());
+                            this.authData.readIntegritySequence++;
+                            this.sequenceNumber++;
+                            break;
 						case AS_ROOT_ESTABLISHED:
 							// SEND CPUPROXY, ASROOT_RID SUBSCRIPTION - needs to be done better later
 							this.sendPacket(
@@ -723,18 +735,6 @@ public class PLCS7PlusConn implements Runnable {
                                 break;
                             }
                             this.owner.prepareTracePeek();
-                            Device device = this.owner.beginDeviceRead();
-                            if (device != null) {
-                                this.activeDeviceRead = device;
-                                this.deviceReadSequence = this.sequenceNumber;
-                                this.deviceReadDeadline = System.nanoTime() + 5000000000L;
-                                this.connectionState = ConnectionState.V3_DEVICE_EXPLORE_SENT;
-                                this.sendPacket(S7CommPlusRequests.v3ExploreDevices(this.authData,
-                                    device.networkParametersRelationId, this.sequenceNumber, false).encodeTcpPayload());
-                                this.authData.readIntegritySequence++;
-                                this.sequenceNumber++;
-                                break;
-                            }
 							if (this.currentVarSetObject != null) {
 								SetMultiVariablesRequest getRequestObject = this.currentVarSetObject.getRequestObject(S7CommPlusRequests.getDefaultObject(), this.authData.writeIntegritySequence);
 								S7CommPlusPacket packet =  S7CommPlusRequests.v3SetMultiVariables(this.authData, this.sequenceNumber, getRequestObject);
@@ -782,9 +782,11 @@ public class PLCS7PlusConn implements Runnable {
             }
 			
 			try {
-                if (connectionState == ConnectionState.V3_DEVICE_EXPLORE_SENT
-                        && System.nanoTime() > deviceReadDeadline)
-                    throw new IOException("Device Explore timed out");
+                if (connectionState == ConnectionState.V3_READ_DEVICEDATA_SENT
+                        && System.nanoTime() > deviceDataDeadline) {
+                    deviceDataRead = true;
+                    throw new IOException("Hardware configuration Explore timed out");
+                }
 				if ((connectionState == ConnectionState.INIT_SSL_SENT || connectionState == ConnectionState.TLS_HANDSHAKE)
 				        && System.nanoTime() > secureHandshakeDeadline) throw new IOException("PLC secure handshake timed out");
 				if (tlsTransport != null) tlsTransport.checkTimeout();
@@ -854,6 +856,7 @@ public class PLCS7PlusConn implements Runnable {
     }
 
 	private void processTelegram(Telegram telegram) throws IOException {
+        if (captureDeviceData(telegram.data)) return;
         if (connectionState == ConnectionState.INIT_SSL_SENT) {
             if (telegram.data.length < 22 || u16(telegram.data, 14) != 0x05b3
                     || u16(telegram.data, 18) != sequenceNumber) throw new IOException("Unexpected InitSSL response");
@@ -899,7 +902,7 @@ public class PLCS7PlusConn implements Runnable {
         if (tlsTransport != null) {
             long code = S7CommPlusPacket.responseReturnCode(telegram.data);
             if (code != 0) throw new IOException(String.format("PLC secure request rejected: 0x%08X", code & 0xffffffffL));
-            processV3(S7CommPlusPacket.parseTcpPayload(telegram.data, e -> owner.lastException = e.toString(), true), telegram.data);
+            processV3(S7CommPlusPacket.parseTcpPayload(telegram.data, e -> owner.lastException = e.toString(), true));
             if (u16(telegram.data, 18) == (sequenceNumber & 0xffff)) sequenceNumber = (sequenceNumber + 1) & 0xffff;
             return;
         }
@@ -938,18 +941,29 @@ public class PLCS7PlusConn implements Runnable {
 				break;
 			case S7PLUS_V3:
 				S7CommPlusPacket v3P = S7CommPlusPacket.parseTcpPayload(telegram.data, e -> owner.lastException = e.toString());
-				this.processV3(v3P, telegram.data);
+				this.processV3(v3P);
 			default:
 				break;
 		}
 	}
 
-	private void processV3(S7CommPlusPacket v3p, byte[] rawResponse) {
+    private boolean captureDeviceData(byte[] response) {
+        if (connectionState != ConnectionState.V3_READ_DEVICEDATA_SENT || response.length < 12) return false;
+        int header = 11;
+        if ((response[8] & 255) == 3) header += 1 + (response[11] & 255);
+        if (response.length < header + 10 || (response[header] & 255) != 0x32
+                || u16(response, header + 3) != 0x04bb
+                || u16(response, header + 7) != (deviceDataSequence & 0xffff)) return false;
+        deviceData = response.clone();
+        deviceDataRead = true;
+        long code = S7CommPlusPacket.responseReturnCode(response);
+        if (code != 0) owner.lastException = String.format("Hardware configuration Explore returned 0x%016X", code);
+        connectionState = ConnectionState.V3_GETVARSUBSTREAMED_ESTABLISHED;
+        return true;
+    }
 
-        if (activeDeviceRead != null && connectionState == ConnectionState.V3_DEVICE_EXPLORE_SENT
-                && v3p != null && v3p.function == S7CommPlusPacket.Function.EXPLORE
-                && v3p.getSequenceNumber() == (deviceReadSequence & 0xffff))
-            activeDeviceRead.retainResponse(rawResponse);
+	private void processV3(S7CommPlusPacket v3p) {
+
 		if (v3p != null) {
 			switch (v3p.opcode) {
 				case RESPONSE:
@@ -980,18 +994,6 @@ public class PLCS7PlusConn implements Runnable {
 				}
 				break;
 			case EXPLORE:
-                if (this.connectionState == ConnectionState.V3_DEVICE_EXPLORE_SENT) {
-                    if (v3p.getSequenceNumber() != (this.deviceReadSequence & 0xffff)) break;
-                    try {
-                        this.activeDeviceRead.applyNetworkParameters(v3p);
-                    } catch (Exception e) {
-                        this.activeDeviceRead.fail(e.toString());
-                    } finally {
-                        this.activeDeviceRead = null;
-                        this.connectionState = ConnectionState.WAIT_FOR_COMMAND;
-                    }
-                    break;
-                }
 				boolean isASRoot = v3p.checkRoot();
 				if (isASRoot) {
 					this.rootObject = v3p;
@@ -1006,7 +1008,6 @@ public class PLCS7PlusConn implements Runnable {
 				}
 				break;
 			case GET_MULTIVARIABLES:
-//				S7UtilsTests.printOutValues(v3p);
 				switch (this.connectionState) {
                     case V3_GET_MULTIVARIABLE_SIGNAL_SENT:
                         this.owner.finishSignalRead(v3p, null);

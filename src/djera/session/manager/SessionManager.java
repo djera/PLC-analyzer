@@ -154,6 +154,10 @@ public class SessionManager extends RealtimeSerializable implements Serializable
 	}
 
 	public synchronized Session openSession(String name, String ip, short refreshTime) {
+        return openSession(name, ip, refreshTime, false);
+    }
+
+    public synchronized Session openSession(String name, String ip, short refreshTime, boolean readDeviceData) {
 		Session previous = sessions.remove(ip);
         if (previous != null) {
             retainRecording(previous);
@@ -162,6 +166,7 @@ public class SessionManager extends RealtimeSerializable implements Serializable
         }
 
 		Session replacement = new Session(name, ip, refreshTime);
+        replacement.readDeviceData = readDeviceData;
 		sessions.put(ip, replacement);
 		replacement.start();
 		return replacement;
@@ -340,7 +345,7 @@ public class SessionManager extends RealtimeSerializable implements Serializable
 					ProgramNodeParser.resolveCalls(programNodes);
 					for (ProgramNode program : programNodes) ProgramNodeParser.bindAddresses(program, flatList.values(), entireList);
 					s.updateProgramNodes(programNodes);
-                    s.updateDevices(new ArrayList<>(devices.values()));
+                    s.devices = new ArrayList<>(devices.values());
 					s.updateDbList(entireList);
 					s.updateHashMap(flatList);
 					s.rootObject.addressBookCompiled = true;
@@ -671,7 +676,7 @@ public class SessionManager extends RealtimeSerializable implements Serializable
 	}
 
 	public void readAdressBook(AnalyzerFrontendRequest ifr) {
-		this.openSession(ifr.ip, ifr.ip, (short) DEFAULT_IBA_THREAD_TICK);
+		this.openSession(ifr.ip, ifr.ip, (short) DEFAULT_IBA_THREAD_TICK, ifr.readDeviceData);
 	}
 
 //    public synchronized void handleTraceSignals(TraceSignalsRequest request) {

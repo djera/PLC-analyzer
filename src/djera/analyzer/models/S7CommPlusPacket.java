@@ -68,7 +68,6 @@ public final class S7CommPlusPacket extends RealtimeSerializable {
     private final byte[] trailingData;
     byte[] integritySessionKey;
     public S7Object rootObject;
-    public long getSequenceNumber() { return sequenceNumber; }
 	public HashMap<String, Object> requestData;
 	public boolean addressBookFinished = false;
 	public volatile boolean addressBookCompiled = false;

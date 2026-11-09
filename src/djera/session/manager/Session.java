@@ -53,6 +53,7 @@ public class Session extends RealtimeSerializable implements Serializable, WebSt
 	public String name = "";
 	public String ip = "";
 	public short refreshTime = 5;
+    public boolean readDeviceData;
 	public volatile boolean running;
 	public volatile boolean connected;
 	public volatile String connectionState = PLCS7PlusConn.ConnectionState.NO_CONNECTION.name();
@@ -61,26 +62,6 @@ public class Session extends RealtimeSerializable implements Serializable, WebSt
 	public volatile ArrayList<DataBlock> dbList = new ArrayList<DataBlock>();
     public volatile ArrayList<Device> devices = new ArrayList<>();
 
-    public synchronized void updateDevices(ArrayList<Device> discovered) {
-        Map<Integer, Device> existing = new LinkedHashMap<>();
-        if (devices != null) for (Device device : devices) existing.put(device.hardwareId, device);
-        ArrayList<Device> next = new ArrayList<>();
-        for (Device device : discovered) {
-            Device previous = existing.get(device.hardwareId);
-            next.add(previous != null && Objects.equals(previous.name, device.name)
-                && previous.networkParametersRelationId == device.networkParametersRelationId ? previous : device);
-        }
-        devices = next;
-    }
-
-    public synchronized Device beginDeviceRead() {
-        if (devices == null) return null;
-        for (Device device : devices) if ("PENDING".equals(device.status)) {
-            device.status = "READING";
-            return device;
-        }
-        return null;
-    }
 	public transient volatile ArrayList<ProgramNode> programNodes = new ArrayList<>();
     public volatile String schemaHash = SessionSchemaHash.calculate(dbList);
 	public volatile ArrayList<DBValue> observingList = new ArrayList<>();
@@ -366,7 +347,6 @@ public class Session extends RealtimeSerializable implements Serializable, WebSt
 		programNodes = new ArrayList<>();
 		if (dbList == null) dbList = new ArrayList<>();
         if (devices == null) devices = new ArrayList<>();
-        for (Device device : devices) if ("READING".equals(device.status)) device.status = "PENDING";
 		if (observingList == null) observingList = new ArrayList<>();
 		for (DataBlock block : dbList) indexRestoredValues(block.values);
 		actualValues = new ConcurrentHashMap<>();

@@ -8,6 +8,7 @@ import javax.servlet.http.*;
 import javax.xml.parsers.DocumentBuilderFactory;
 import com.google.gson.*;
 import djera.analyzer.models.*;
+import djera.analyzer.PLCS7PlusConn;
 import djera.analyzer.program.LadderRenderer;
 import djera.analyzer.program.elements.ElementRegistry;
 import djera.analyzer.helpers.ProgramNodeParser;
@@ -60,6 +61,10 @@ public final class SignalApiTest {
     }
 
     private static void testDevices() throws Exception {
+        check(!GSON.fromJson("{\"ip\":\"127.0.0.1\"}", AnalyzerFrontendRequest.class).readDeviceData,
+            "older Read PLC requests default hardware discovery off");
+        check(GSON.fromJson("{\"readDeviceData\":true}", AnalyzerFrontendRequest.class).readDeviceData,
+            "Read PLC accepts hardware discovery flag");
         ObjectMapper mapper = new ObjectMapper();
         JsonNode document = mapper.readTree("{\"IdentContainer\":{\"Ident\":{\"@Name\":\"Drive_x002B_1_x007E_IODevice\",\"Access\":{\"Constant\":{\"@Type\":\"HW_DEVICE\",\"@ValueString\":\"1133\"}}}}}");
         LinkedHashMap<Integer, Device> devices = new LinkedHashMap<>();
@@ -71,41 +76,22 @@ public final class SignalApiTest {
         Session session = new Session();
         session.devices = new ArrayList<>(devices.values());
         check(GSON.toJson(session.getMachineData()).contains("\"hardwareId\":1133"), "machine export includes devices");
-        Device device = session.beginDeviceRead();
-        check(device.hardwareId == 1133 && device.networkParametersRelationId == 0x08dd046dL,
-            "queued read uses the captured network-object address pattern");
-        check(session.beginDeviceRead() == null, "in-flight device is not queued again");
         byte[] rawNetwork = readHexFixture("device-network-1133-response.hex");
-        device.retainResponse(rawNetwork);
-        check(device.rawResponseHex.length() == rawNetwork.length * 2, "entire device response is retained");
-        S7CommPlusPacket network = S7CommPlusPacket.parseTcpPayload(rawNetwork);
-        device.applyNetworkParameters(network);
-        check(device.status.equals("READY") && device.ipAddress.equals("10.10.13.96")
-            && device.subnetMask.equals("255.255.255.0"), "captured CPU response decodes configured IPv4");
-        check(GSON.toJson(device.deviceData).contains("payloadHex"), "raw network attributes remain available");
-        S7CommPlusPacket.BlobValue parameters = (S7CommPlusPacket.BlobValue)network.rootObject.attributes.stream()
-            .filter(attribute -> attribute.getId() == 3587).findFirst().get().value;
-        check(parameters.getSparseEntry(4097).getValue().length == 20
-            && parameters.getSparseEntry(4100).getValue().length == 53,
-            "IP and station-name sparse entries are both retained");
-        session.updateDevices(new ArrayList<>(Arrays.asList(new Device(device.name, 1133))));
-        check(session.devices.get(0) == device && session.beginDeviceRead() == null,
-            "repeated cleanup preserves device data and avoids duplicate requests");
-        Device wrong = new Device("other", 1134);
-        boolean rejected = false;
-        try { wrong.applyNetworkParameters(network); } catch (IllegalArgumentException expected) { rejected = true; }
-        check(rejected && wrong.ipAddress == null, "response for another device is rejected");
-        check(GSON.toJson(session.getMachineData()).contains("10.10.13.96"), "device addresses are exported");
-        String exported = GSON.toJson(session.getMachineData().get("devices"));
-        check(!exported.contains("deviceData") && !exported.contains("rawResponseHex") && !exported.contains("payloadHex"),
-            "machine export excludes internal device responses");
-        network.rootObject.add(new S7CommPlusPacket.Attribute(3587,
-            new S7CommPlusPacket.BlobValue(0, new byte[20])));
-        Device unsupported = new Device("unsupported", 1133);
-        rejected = false;
-        try { unsupported.applyNetworkParameters(network); } catch (IllegalArgumentException expected) { rejected = true; }
-        check(rejected && unsupported.ipAddress == null && unsupported.deviceData != null,
-            "unsupported records retain raw data without inventing an address");
+        Session captureOwner = new Session();
+        PLCS7PlusConn captureConnection = new PLCS7PlusConn(captureOwner, "test", "127.0.0.1", (short)5);
+        captureConnection.connectionState = PLCS7PlusConn.ConnectionState.V3_READ_DEVICEDATA_SENT;
+        Field expectedSequence = PLCS7PlusConn.class.getDeclaredField("deviceDataSequence");
+        expectedSequence.setAccessible(true); expectedSequence.setInt(captureConnection, 5);
+        Method capture = PLCS7PlusConn.class.getDeclaredMethod("captureDeviceData", byte[].class);
+        capture.setAccessible(true);
+        check(!(Boolean)capture.invoke(captureConnection, (Object)rawNetwork) && captureConnection.deviceData == null,
+            "unrelated Explore response does not complete hardware capture");
+        expectedSequence.setInt(captureConnection, 4);
+        check((Boolean)capture.invoke(captureConnection, (Object)rawNetwork)
+            && Arrays.equals(captureConnection.deviceData, rawNetwork) && captureConnection.deviceData != rawNetwork,
+            "matching complete Explore response is retained independently of decoded contents");
+        check(captureConnection.connectionState == PLCS7PlusConn.ConnectionState.V3_GETVARSUBSTREAMED_ESTABLISHED,
+            "hardware capture resumes the original address-book flow");
     }
 
     private static void timerInspection() throws Exception {

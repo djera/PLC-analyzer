@@ -145,6 +145,7 @@ function IBA(props) {
   const [plcIp, setPlcIp] = useState('');
   const [databaseFilter, setDatabaseFilter] = useState('');
   const [showSystemStructs, setShowSystemStructs] = useState(false);
+  const [readDeviceData, setReadDeviceData] = useState(false);
   const revealMonitoringItem = (item) => {
     setActiveView('address-book');
     const ip = item.keyPath[0];
@@ -360,11 +361,18 @@ function IBA(props) {
                     PLC analyzer
                   </Typography>
                   {activeView === 'address-book' && (
-                    <FormControlLabel
-                      label="Show system structs"
-                      sx={{ m: 0, ml: 1, '& .MuiFormControlLabel-label': { fontSize: 12, whiteSpace: 'nowrap' } }}
-                      control={<Switch size="small" checked={showSystemStructs} onChange={(event) => setShowSystemStructs(event.target.checked)} />}
-                    />
+                    <>
+                      <FormControlLabel
+                        label="Show system structs"
+                        sx={{ m: 0, ml: 1, '& .MuiFormControlLabel-label': { fontSize: 12, whiteSpace: 'nowrap' } }}
+                        control={<Switch size="small" checked={showSystemStructs} onChange={(event) => setShowSystemStructs(event.target.checked)} />}
+                      />
+                      <FormControlLabel
+                        label="Read device data"
+                        sx={{ m: 0, ml: 1, '& .MuiFormControlLabel-label': { fontSize: 12, whiteSpace: 'nowrap' } }}
+                        control={<Switch size="small" checked={readDeviceData} onChange={(event) => setReadDeviceData(event.target.checked)} />}
+                      />
+                    </>
                   )}
                   </Box>
                   <Box role="status" sx={{ display: 'flex', alignItems: 'center', gap: 0.75, fontSize: 12, color: 'text.secondary', whiteSpace: 'nowrap' }}>
@@ -412,7 +420,7 @@ function IBA(props) {
                   </Box>
                   <Ipv4Input value={plcIp} onChange={setPlcIp} />
 
-                  <Button variant="contained" disabled={!isValidPlcIp} onClick={() => sendMessage({ ip: plcIp }, 'iba-address-book')}>
+                  <Button variant="contained" disabled={!isValidPlcIp} onClick={() => sendMessage({ ip: plcIp, readDeviceData }, 'iba-address-book')}>
                     Read PLC
                   </Button>
                 </Box>

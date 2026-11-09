@@ -52,6 +52,7 @@ test.before(async () => {
     'src/djera/session/manager/Session.java', 'src/djera/control/http/ApiServlet.java',
     'src/djera/session/manager/SessionManager.java', 'src/djera/analyzer/models/DBValue.java',
     'src/djera/analyzer/models/Device.java',
+    'src/djera/analyzer/models/AnalyzerFrontendRequest.java',
     'src/djera/session/manager/SessionSchemaHash.java',
     'src/djera/analyzer/models/DataBlock.java', 'src/djera/analyzer/models/IecTimerInspection.java',
     'src/djera/analyzer/models/S7CommPlusPacket.java',
