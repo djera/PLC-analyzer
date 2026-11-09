@@ -20,6 +20,9 @@
 			<resource>
 				<directory>resources</directory>
 				<filtering>true</filtering>
+				<excludes>
+					<exclude>keys/**</exclude>
+				</excludes>
 			</resource>
 		</resources>
 		<plugins>
