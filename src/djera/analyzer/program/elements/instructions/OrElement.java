@@ -1,5 +1,7 @@
 package djera.analyzer.program.elements.instructions;
 
+import java.math.BigInteger;
+
 import djera.analyzer.program.elements.Element;
 import djera.analyzer.program.elements.PinDefinition;
 import djera.analyzer.program.elements.TickResult;
@@ -51,7 +53,7 @@ public final class OrElement extends Element {
                 JsonObject result = LadderRenderer.calculateOr(values, type("OUT"), count);
                 if (!"OK".equals(result.get("status").getAsString())) throw new IllegalArgumentException(result.get("reason").getAsString());
                 String selected = result.get("outputType").getAsString(); output("OUT").type = selected;
-                write("OUT", "BOOL".equals(selected) ? result.get("value").getAsBoolean() : new java.math.BigInteger(result.get("value").getAsString()));
+                write("OUT", "BOOL".equals(selected) ? result.get("value").getAsBoolean() : new BigInteger(result.get("value").getAsString()));
                 return;
             }
             if (inputs.isEmpty()) throw new UnsupportedOperationException("No OR branches defined");

@@ -1,5 +1,15 @@
 package djera.control.http;
 
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.io.Reader;
+import java.util.ArrayList;
+import java.util.LinkedHashSet;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.regex.Pattern;
+
 //import djera.analyzer.models.TraceSignalsRequest;
 
 import java.io.IOException;
@@ -53,10 +63,10 @@ public final class ApiServlet extends HttpServlet {
     protected void doGet(HttpServletRequest request, HttpServletResponse response) throws IOException {
         prepareJsonResponse(response);
         if ("/ladder-renderer".equals(request.getPathInfo())) {
-            try (java.io.InputStream module = ApiServlet.class.getResourceAsStream("/djera/analyzer/program/ladder.generated.js")) {
+            try (InputStream module = ApiServlet.class.getResourceAsStream("/djera/analyzer/program/ladder.generated.js")) {
                 if (module == null) { error(response, 503, "Ladder renderer module is not bundled; run generate:ladder and rebuild the core"); return; }
                 response.setContentType("application/javascript");
-                java.io.Reader reader = new java.io.InputStreamReader(module, StandardCharsets.UTF_8);
+                Reader reader = new InputStreamReader(module, StandardCharsets.UTF_8);
                 char[] buffer = new char[8192];
                 int count;
                 while ((count = reader.read(buffer)) != -1) response.getWriter().write(buffer, 0, count);
@@ -250,7 +260,7 @@ public final class ApiServlet extends HttpServlet {
         SessionManager manager = managerSupplier.get();
         if (manager == null) { error(response, 503, "Session manager is not ready"); return; }
         Session session;
-        java.util.ArrayList<DBValue> values = new java.util.ArrayList<>();
+        ArrayList<DBValue> values = new ArrayList<>();
         try {
             JsonObject payload = gson.fromJson(request.getReader(), JsonObject.class);
             String ip = payload.get("ip").getAsString().trim();
@@ -258,7 +268,7 @@ public final class ApiServlet extends HttpServlet {
             if (ip.isEmpty() || addresses == null || addresses.size() == 0 || addresses.size() > 100) throw new IllegalArgumentException();
             session = manager.getSession(ip);
             if (session == null) { error(response, 404, "Unknown PLC session"); return; }
-            java.util.Set<String> seen = new java.util.LinkedHashSet<>();
+            Set<String> seen = new LinkedHashSet<>();
             for (JsonElement entry : addresses) {
                 if (!entry.isJsonPrimitive() || !entry.getAsJsonPrimitive().isString() || entry.getAsString().trim().isEmpty()) throw new IllegalArgumentException();
                 String address = entry.getAsString().trim();
@@ -300,7 +310,7 @@ public final class ApiServlet extends HttpServlet {
                 if (failure != null) error(response, 503, "PLC signal read failed: " + failure.getMessage());
                 else if (explore) {
                     @SuppressWarnings("unchecked")
-                    java.util.Map<String, Object> snapshot = (java.util.Map<String, Object>) result;
+                    Map<String, Object> snapshot = (Map<String, Object>) result;
                     gson.toJson(SignalExplorer.render(snapshot), response.getWriter());
                 } else if (batchIp != null) {
                     JsonObject body = new JsonObject();
@@ -323,7 +333,7 @@ public final class ApiServlet extends HttpServlet {
         int db = source.get("db").getAsInt();
         int offset = source.get("offset").getAsInt();
         int bit = source.get("bit").getAsInt();
-        DBValue.DBValueType type = DBValue.DBValueType.valueOf(source.get("type").getAsString().toUpperCase(java.util.Locale.ROOT));
+        DBValue.DBValueType type = DBValue.DBValueType.valueOf(source.get("type").getAsString().toUpperCase(Locale.ROOT));
         if (db < 0 || offset < 0 || bit < 0 || bit > 7) throw new IllegalArgumentException();
         DBValue match = null;
         for (DataBlock block : session.dbList) {
@@ -336,7 +346,7 @@ public final class ApiServlet extends HttpServlet {
                     ? Long.parseLong(member.reportedOffset) == offset * 8L + bit
                     : type == DBValue.DBValueType.BOOL
                         ? member.offset.equals(address + "X" + offset + "." + bit)
-                        : bit == 0 && member.offset.matches(java.util.regex.Pattern.quote(address) + "[BWD]" + offset);
+                        : bit == 0 && member.offset.matches(Pattern.quote(address) + "[BWD]" + offset);
                 if (!matches) continue;
                 DBValue candidate = session.findSignal(member.memAddress);
                 if (match != null && match != candidate) throw new IllegalArgumentException("Ambiguous signal");

@@ -1,5 +1,7 @@
 package djera.analyzer.models;
 
+import java.util.Locale;
+
 import java.io.Serializable;
 import java.util.Collections;
 
@@ -66,6 +68,7 @@ public final class S7CommPlusPacket extends RealtimeSerializable {
     private final byte[] trailingData;
     byte[] integritySessionKey;
     public S7Object rootObject;
+    public long getSequenceNumber() { return sequenceNumber; }
 	public HashMap<String, Object> requestData;
 	public boolean addressBookFinished = false;
 	public volatile boolean addressBookCompiled = false;
@@ -420,6 +423,12 @@ public final class S7CommPlusPacket extends RealtimeSerializable {
                 result.put("rootId", blob.rootId);
                 result.put("byteLength", blob.value.length);
                 result.put("payloadHex", hex(blob.value));
+                if (blob.sparseEntries != null) {
+                    Map<Long, Object> entries = new LinkedHashMap<>();
+                    for (Map.Entry<Long, BlobValue> entry : blob.sparseEntries.entrySet())
+                        entries.put(entry.getKey(), entry.getValue().inspection());
+                    result.put("sparseEntries", entries);
+                }
             } else if (this instanceof MultiVarStructValue) {
                 MultiVarStructValue struct = (MultiVarStructValue) this;
                 result.put("interfaceId", struct.interfaceId);
@@ -434,7 +443,7 @@ public final class S7CommPlusPacket extends RealtimeSerializable {
             StringBuilder text = new StringBuilder(bytes.length * 3);
             for (byte value : bytes) {
                 if (text.length() > 0) text.append(' ');
-                text.append(String.format(java.util.Locale.ROOT, "%02X", value & 255));
+                text.append(String.format(Locale.ROOT, "%02X", value & 255));
             }
             return text.toString();
         }
@@ -892,6 +901,10 @@ public final class S7CommPlusPacket extends RealtimeSerializable {
     
     /** Wireshark datatype 0x14 (Struct) */
     public static final class BlobValue extends S7Value {
+        private Map<Long, BlobValue> sparseEntries;
+        public BlobValue getSparseEntry(long index) {
+            return sparseEntries == null ? null : sparseEntries.get(index);
+        }
         private boolean typedStructure;
         public boolean isTypedStructure() { return typedStructure; }
         /**
@@ -921,6 +934,14 @@ public final class S7CommPlusPacket extends RealtimeSerializable {
         public boolean containsJson() { return containsJson; }
         
         protected void encodePayload(ByteArrayOutputStream out) {
+            if (sparseEntries != null) {
+                for (Map.Entry<Long, BlobValue> entry : sparseEntries.entrySet()) {
+                    writeVlq(out, entry.getKey());
+                    entry.getValue().encodePayload(out);
+                }
+                writeU8(out, 0);
+                return;
+            }
             writeVlq(out, rootId);
             writeVlq(out, value.length);
             writeBytes(out, value);
@@ -1602,6 +1623,7 @@ public final class S7CommPlusPacket extends RealtimeSerializable {
             case 0x14: {
             	boolean skipReading = false;
             	boolean sparseArray = flags == 0x40;
+                Map<Long, BlobValue> sparseEntries = sparseArray ? new LinkedHashMap<>() : null;
             	if (sparseArray) {
             		skipReading = in.peekU8() == 0;
             	}
@@ -1618,6 +1640,7 @@ public final class S7CommPlusPacket extends RealtimeSerializable {
                     		rootId = in.readVlq();
                     		int size = checkedInt(in.readVlq(), "blob size");
                     		blob = in.readBytes(size);  
+                            sparseEntries.put(sparseId, new BlobValue(rootId, blob));
                     		exitLoop = in.peekU8() == 0; // SPARSE ARR TERMINATION
                     		
                     		JsonNode jsonValue = Zlib.tryDecodeCompressedXml(blob, in.onInvalidArgument);
@@ -1655,7 +1678,9 @@ public final class S7CommPlusPacket extends RealtimeSerializable {
             		in.readU8(); // terminating sparse arr
             	}
                 
-                return new BlobValue(flags, rootId, blob, idNumber, values);
+                BlobValue result = new BlobValue(flags, rootId, blob, idNumber, values);
+                result.sparseEntries = sparseEntries;
+                return result;
             }
             
             case 0x15: {

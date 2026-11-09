@@ -1,5 +1,7 @@
 package djera.analyzer.models;
 
+import java.util.Map;
+
 import java.util.ArrayList;
 
 import djera.control.serialization.RealtimeSerializable;
@@ -17,7 +19,7 @@ public class DataBlock extends RealtimeSerializable {
     public boolean systemDb;
     /** null until a whole-DB packed response identifies its layout. */
     public volatile Boolean optimized;
-    public volatile java.util.Map<String, Object> packedInspection;
+    public volatile Map<String, Object> packedInspection;
 	
 	public DataBlock(int dbNumber, String name, ArrayList<DBValue> dbValues, long relationId) {
 		this.dbNumber = dbNumber;

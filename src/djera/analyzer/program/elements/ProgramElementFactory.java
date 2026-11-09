@@ -1,5 +1,7 @@
 package djera.analyzer.program.elements;
 
+import djera.analyzer.program.elements.instructions.CalculateElement;
+
 import java.util.LinkedHashMap;
 import java.util.Map;
 import djera.analyzer.models.ProgramNode;
@@ -53,13 +55,13 @@ public final class ProgramElementFactory {
             return element;
         }
         Element element = ElementRegistry.create(name);
-        if (element instanceof djera.analyzer.program.elements.instructions.CalculateElement) {
-            ((djera.analyzer.program.elements.instructions.CalculateElement) element).setEquation(node.equation);
+        if (element instanceof CalculateElement) {
+            ((CalculateElement) element).setEquation(node.equation);
             element.setDataType(node.templateValues.getOrDefault("SrcType", node.templateValues.getOrDefault("Type", "REAL")));
             int count = Integer.parseInt(node.templateValues.getOrDefault("Card", "2"));
             if (count < 2 || count > 1024) throw new IllegalArgumentException("Invalid CALCULATE cardinality");
             for (int index = 3; index <= count; index++)
-                ((djera.analyzer.program.elements.instructions.CalculateElement) element).addIn(index);
+                ((CalculateElement) element).addIn(index);
         }
         if (element instanceof OrElement) {
             element.setDataType(node.templateValues.getOrDefault("SrcType", node.templateValues.getOrDefault("Type", "WORD")));

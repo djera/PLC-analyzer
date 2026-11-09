@@ -1,5 +1,7 @@
 package djera.analyzer;
 
+import djera.analyzer.models.IecTimerInspection;
+
 import java.util.ArrayDeque;
 import java.util.Locale;
 
@@ -22,6 +24,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import djera.analyzer.Telegram.Type;
 import djera.analyzer.models.DBValue;
+import djera.analyzer.models.Device;
 import djera.analyzer.models.S7AddressList;
 import djera.analyzer.models.S7CommPlusPacket;
 import djera.analyzer.models.S7CommPlusRequests;
@@ -63,6 +66,7 @@ public class PLCS7PlusConn implements Runnable {
 	   V3_DB_3_INIT,
 	   V3_GET_MULTIVARIABLE_PEEK_SENT,
        V3_GET_MULTIVARIABLE_SIGNAL_SENT,
+       V3_DEVICE_EXPLORE_SENT,
 	   V3_GET_MULTIVARIABLE_SENT,
 	   V3_GET_MULTIVARIABLE_RECEIVED,
 	   V3_SET_MULTIVARIABLE_SENT,
@@ -96,6 +100,9 @@ public class PLCS7PlusConn implements Runnable {
 	public String PLCIp;
 	
 	public volatile ConnectionState connectionState = ConnectionState.NO_CONNECTION;
+    private Device activeDeviceRead;
+    private int deviceReadSequence;
+    private long deviceReadDeadline;
 	public volatile Action actionState = Action.READ_ADDRESS_BOOK;
 	public volatile boolean connected = false;
 	public volatile boolean secure = false;
@@ -199,6 +206,10 @@ public class PLCS7PlusConn implements Runnable {
 	}
 
 	private synchronized void closeTransport() {
+        if (activeDeviceRead != null) {
+            activeDeviceRead.fail("PLC disconnected during device discovery");
+            activeDeviceRead = null;
+        }
 		connected = false;
 		secure = false;
 		connectionState = ConnectionState.NO_CONNECTION;
@@ -712,6 +723,18 @@ public class PLCS7PlusConn implements Runnable {
                                 break;
                             }
                             this.owner.prepareTracePeek();
+                            Device device = this.owner.beginDeviceRead();
+                            if (device != null) {
+                                this.activeDeviceRead = device;
+                                this.deviceReadSequence = this.sequenceNumber;
+                                this.deviceReadDeadline = System.nanoTime() + 5000000000L;
+                                this.connectionState = ConnectionState.V3_DEVICE_EXPLORE_SENT;
+                                this.sendPacket(S7CommPlusRequests.v3ExploreDevices(this.authData,
+                                    device.networkParametersRelationId, this.sequenceNumber, false).encodeTcpPayload());
+                                this.authData.readIntegritySequence++;
+                                this.sequenceNumber++;
+                                break;
+                            }
 							if (this.currentVarSetObject != null) {
 								SetMultiVariablesRequest getRequestObject = this.currentVarSetObject.getRequestObject(S7CommPlusRequests.getDefaultObject(), this.authData.writeIntegritySequence);
 								S7CommPlusPacket packet =  S7CommPlusRequests.v3SetMultiVariables(this.authData, this.sequenceNumber, getRequestObject);
@@ -742,6 +765,7 @@ public class PLCS7PlusConn implements Runnable {
 								this.connectionState = ConnectionState.V3_GET_MULTIVARIABLE_SENT;
 								this.authData.readIntegritySequence++;
 							}
+
 							break;
 						default:
 							break;
@@ -758,6 +782,9 @@ public class PLCS7PlusConn implements Runnable {
             }
 			
 			try {
+                if (connectionState == ConnectionState.V3_DEVICE_EXPLORE_SENT
+                        && System.nanoTime() > deviceReadDeadline)
+                    throw new IOException("Device Explore timed out");
 				if ((connectionState == ConnectionState.INIT_SSL_SENT || connectionState == ConnectionState.TLS_HANDSHAKE)
 				        && System.nanoTime() > secureHandshakeDeadline) throw new IOException("PLC secure handshake timed out");
 				if (tlsTransport != null) tlsTransport.checkTimeout();
@@ -872,7 +899,7 @@ public class PLCS7PlusConn implements Runnable {
         if (tlsTransport != null) {
             long code = S7CommPlusPacket.responseReturnCode(telegram.data);
             if (code != 0) throw new IOException(String.format("PLC secure request rejected: 0x%08X", code & 0xffffffffL));
-            processV3(S7CommPlusPacket.parseTcpPayload(telegram.data, e -> owner.lastException = e.toString(), true));
+            processV3(S7CommPlusPacket.parseTcpPayload(telegram.data, e -> owner.lastException = e.toString(), true), telegram.data);
             if (u16(telegram.data, 18) == (sequenceNumber & 0xffff)) sequenceNumber = (sequenceNumber + 1) & 0xffff;
             return;
         }
@@ -911,13 +938,18 @@ public class PLCS7PlusConn implements Runnable {
 				break;
 			case S7PLUS_V3:
 				S7CommPlusPacket v3P = S7CommPlusPacket.parseTcpPayload(telegram.data, e -> owner.lastException = e.toString());
-				this.processV3(v3P);
+				this.processV3(v3P, telegram.data);
 			default:
 				break;
 		}
 	}
 
-	private void processV3(S7CommPlusPacket v3p) {
+	private void processV3(S7CommPlusPacket v3p, byte[] rawResponse) {
+
+        if (activeDeviceRead != null && connectionState == ConnectionState.V3_DEVICE_EXPLORE_SENT
+                && v3p != null && v3p.function == S7CommPlusPacket.Function.EXPLORE
+                && v3p.getSequenceNumber() == (deviceReadSequence & 0xffff))
+            activeDeviceRead.retainResponse(rawResponse);
 		if (v3p != null) {
 			switch (v3p.opcode) {
 				case RESPONSE:
@@ -948,6 +980,18 @@ public class PLCS7PlusConn implements Runnable {
 				}
 				break;
 			case EXPLORE:
+                if (this.connectionState == ConnectionState.V3_DEVICE_EXPLORE_SENT) {
+                    if (v3p.getSequenceNumber() != (this.deviceReadSequence & 0xffff)) break;
+                    try {
+                        this.activeDeviceRead.applyNetworkParameters(v3p);
+                    } catch (Exception e) {
+                        this.activeDeviceRead.fail(e.toString());
+                    } finally {
+                        this.activeDeviceRead = null;
+                        this.connectionState = ConnectionState.WAIT_FOR_COMMAND;
+                    }
+                    break;
+                }
 				boolean isASRoot = v3p.checkRoot();
 				if (isASRoot) {
 					this.rootObject = v3p;
@@ -969,7 +1013,7 @@ public class PLCS7PlusConn implements Runnable {
                         break;
 					case V3_GET_MULTIVARIABLE_PEEK_SENT:
 						try {
-                            if (djera.analyzer.models.IecTimerInspection.isTimer(this.owner.activePeekItem)) {
+                            if (IecTimerInspection.isTimer(this.owner.activePeekItem)) {
                                 this.owner.captureTimerInspection(this.owner.activePeekItem, v3p);
                             } else if (this.owner.activePeekItem.type == DBValue.DBValueType.STRUCT || this.owner.activePeekItem.type == DBValue.DBValueType.ARRAY) {
                                 this.owner.capturePackedInspection(this.owner.activePeekItem, v3p, false);
@@ -982,7 +1026,7 @@ public class PLCS7PlusConn implements Runnable {
 						}
 						if (this.owner.peekItem == this.owner.activePeekItem) this.owner.peekItem = null;
                         this.owner.activePeekItem = null;
-						break;						
+						break;
 					default:
 						this.updateActualValues(this.rootObject, v3p);
 				}

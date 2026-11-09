@@ -1,5 +1,8 @@
 package djera.session.manager;
 
+import djera.analyzer.models.Device;
+import djera.analyzer.models.IecTimerInspection;
+
 import com.fasterxml.jackson.databind.node.MissingNode;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -293,22 +296,23 @@ public class SessionManager extends RealtimeSerializable implements Serializable
 				ArrayList<S7AddressList> addressBook = s.rootObject != null ? s.rootObject.addressBookList : null;
 				boolean addressBookFinished = s.rootObject != null ? s.rootObject.addressBookFinished : false;
 				boolean addressBookCompiled = s.rootObject != null ? s.rootObject.addressBookCompiled : false;
-//				addressBookCompiled = false;
 				
 				HashMap<String, DBValue> flatList = new HashMap<>();
 				if ((addressBook != null && addressBookFinished && !addressBookCompiled) || firstPass) {
 					ArrayList<DataBlock> entireList = new ArrayList<>();
 					ArrayList<ProgramNode> programNodes = new ArrayList<>();
+                    LinkedHashMap<Integer, Device> devices = new LinkedHashMap<>();
 					try (ProgramRawDump rawDump = new ProgramRawDump(s.ip)) {
 						for (S7AddressList item : addressBook) {
+                            Device.collect(item.getJsonValues(), devices);
 							int dbNumber = item.fetchDBNum();
 							long relationId = item.relationId;
-														
+
 							if (item.isDataBlock() || relationId < IQMAREA) {
 								ArrayList<JsonNode> jsonObjects = item.getJsonValues();
 								ArrayList<DBValue> dbValues = parseFromJson(jsonObjects, dbNumber, item.relationId, flatList);
 								String name = item.fetchName();
-							
+
 								if (dbValues.size() > 0) {
 									DataBlock dataBlock = new DataBlock(dbNumber, name, dbValues, item.relationId);
 									entireList.add(dataBlock);
@@ -316,7 +320,7 @@ public class SessionManager extends RealtimeSerializable implements Serializable
                                     s.restorePackedInspections(dataBlock, flatList);
 								}
 							}
-						
+
 							if (item.isProgramBlock()) {
 								ArrayList<JsonNode> jsonObjects = item.getJsonValues();
 //								for (JsonNode xml : jsonObjects) {
@@ -330,12 +334,13 @@ public class SessionManager extends RealtimeSerializable implements Serializable
 								rawDump.writeProgram(jsonObjects, item.fetchName(), dbNumber);
 								programNodes.add(ProgramNodeParser.parse(jsonObjects, item.fetchName(), dbNumber, relationId));
 							}
-						
+
 						}
 					}
 					ProgramNodeParser.resolveCalls(programNodes);
 					for (ProgramNode program : programNodes) ProgramNodeParser.bindAddresses(program, flatList.values(), entireList);
 					s.updateProgramNodes(programNodes);
+                    s.updateDevices(new ArrayList<>(devices.values()));
 					s.updateDbList(entireList);
 					s.updateHashMap(flatList);
 					s.rootObject.addressBookCompiled = true;
@@ -370,9 +375,9 @@ public class SessionManager extends RealtimeSerializable implements Serializable
 		Map<String, Map<String, String>> interfaceComments = parseInterfaceComments(nodes);
 		ret = parsePartMembers(part, new HashSet<JsonNode>(), relationId, new long[0], true, flatList, null, "", interfaceComments);
 		DBValue.assignOffsets(ret, dbNumber);
-        if (ret.isEmpty() && djera.analyzer.models.IecTimerInspection.isTimerReference(part))
-            ret = djera.analyzer.models.IecTimerInspection.members();
-        else djera.analyzer.models.IecTimerInspection.addDisplayMembers(ret);
+        if (ret.isEmpty() && IecTimerInspection.isTimerReference(part))
+            ret = IecTimerInspection.members();
+        else IecTimerInspection.addDisplayMembers(ret);
 		return ret;
 	}
 
@@ -568,7 +573,7 @@ public class SessionManager extends RealtimeSerializable implements Serializable
         value.readable = dbReadable && !value.missingLid
                 && value.type != DBValue.DBValueType.UNKNOWN
                 && (value.type != DBValue.DBValueType.STRUCT || !value.children.isEmpty()
-                    || djera.analyzer.models.IecTimerInspection.isTimer(value));
+                    || IecTimerInspection.isTimer(value));
         if (!value.missingLid) {
             value.memAddress = DBValue.addressKey(relationId, value.lid);
             if (value.readable) flatList.put(value.memAddress, value);

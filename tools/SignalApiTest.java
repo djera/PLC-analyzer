@@ -22,6 +22,11 @@ public final class SignalApiTest {
     private static void check(boolean condition, String message) { if (!condition) throw new AssertionError(message); }
 
     public static void main(String[] args) throws Exception {
+        if (args.length > 0 && args[0].equals("devices")) {
+            testDevices();
+            System.out.println("Device collection tests passed");
+            return;
+        }
         if (args.length > 0 && args[0].equals("render")) {
             JsonObject input = JsonParser.parseReader(new InputStreamReader(System.in, StandardCharsets.UTF_8)).getAsJsonObject();
             JsonObject program = input.getAsJsonObject("program"), network = input.getAsJsonObject("network");
@@ -45,12 +50,62 @@ public final class SignalApiTest {
             System.out.print(GSON.toJson(LadderRenderer.calculateOr(input.getAsJsonObject("inputs"), input.get("type").getAsString(), input.get("count").getAsDouble())));
             return;
         }
+        testDevices();
         gateAliases();
         apiAndQueue();
         timerInspection();
         optimizedDB123();
         optimizedDB63();
         System.out.println("Signal API and queue tests passed");
+    }
+
+    private static void testDevices() throws Exception {
+        ObjectMapper mapper = new ObjectMapper();
+        JsonNode document = mapper.readTree("{\"IdentContainer\":{\"Ident\":{\"@Name\":\"Drive_x002B_1_x007E_IODevice\",\"Access\":{\"Constant\":{\"@Type\":\"HW_DEVICE\",\"@ValueString\":\"1133\"}}}}}");
+        LinkedHashMap<Integer, Device> devices = new LinkedHashMap<>();
+        Device.collect(Arrays.asList(document, document), devices);
+        check(devices.size() == 1, "hardware IDs are deduplicated across documents");
+        check(devices.get(1133).name.equals("Drive+1~IODevice"), "device names are XML-decoded");
+        Device.collect(Arrays.asList(mapper.readTree("{\"IdentContainer\":{\"Ident\":[{\"Access\":{\"Constant\":{\"@Type\":\"HW_DEVICE\",\"@ValueString\":\"invalid\"}}}]}}")), devices);
+        check(devices.size() == 1, "invalid hardware IDs are ignored");
+        Session session = new Session();
+        session.devices = new ArrayList<>(devices.values());
+        check(GSON.toJson(session.getMachineData()).contains("\"hardwareId\":1133"), "machine export includes devices");
+        Device device = session.beginDeviceRead();
+        check(device.hardwareId == 1133 && device.networkParametersRelationId == 0x08dd046dL,
+            "queued read uses the captured network-object address pattern");
+        check(session.beginDeviceRead() == null, "in-flight device is not queued again");
+        byte[] rawNetwork = readHexFixture("device-network-1133-response.hex");
+        device.retainResponse(rawNetwork);
+        check(device.rawResponseHex.length() == rawNetwork.length * 2, "entire device response is retained");
+        S7CommPlusPacket network = S7CommPlusPacket.parseTcpPayload(rawNetwork);
+        device.applyNetworkParameters(network);
+        check(device.status.equals("READY") && device.ipAddress.equals("10.10.13.96")
+            && device.subnetMask.equals("255.255.255.0"), "captured CPU response decodes configured IPv4");
+        check(GSON.toJson(device.deviceData).contains("payloadHex"), "raw network attributes remain available");
+        S7CommPlusPacket.BlobValue parameters = (S7CommPlusPacket.BlobValue)network.rootObject.attributes.stream()
+            .filter(attribute -> attribute.getId() == 3587).findFirst().get().value;
+        check(parameters.getSparseEntry(4097).getValue().length == 20
+            && parameters.getSparseEntry(4100).getValue().length == 53,
+            "IP and station-name sparse entries are both retained");
+        session.updateDevices(new ArrayList<>(Arrays.asList(new Device(device.name, 1133))));
+        check(session.devices.get(0) == device && session.beginDeviceRead() == null,
+            "repeated cleanup preserves device data and avoids duplicate requests");
+        Device wrong = new Device("other", 1134);
+        boolean rejected = false;
+        try { wrong.applyNetworkParameters(network); } catch (IllegalArgumentException expected) { rejected = true; }
+        check(rejected && wrong.ipAddress == null, "response for another device is rejected");
+        check(GSON.toJson(session.getMachineData()).contains("10.10.13.96"), "device addresses are exported");
+        String exported = GSON.toJson(session.getMachineData().get("devices"));
+        check(!exported.contains("deviceData") && !exported.contains("rawResponseHex") && !exported.contains("payloadHex"),
+            "machine export excludes internal device responses");
+        network.rootObject.add(new S7CommPlusPacket.Attribute(3587,
+            new S7CommPlusPacket.BlobValue(0, new byte[20])));
+        Device unsupported = new Device("unsupported", 1133);
+        rejected = false;
+        try { unsupported.applyNetworkParameters(network); } catch (IllegalArgumentException expected) { rejected = true; }
+        check(rejected && unsupported.ipAddress == null && unsupported.deviceData != null,
+            "unsupported records retain raw data without inventing an address");
     }
 
     private static void timerInspection() throws Exception {

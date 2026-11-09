@@ -1,5 +1,12 @@
 package djera.session.manager;
 
+import djera.analyzer.helpers.ProgramNodeParser;
+import djera.analyzer.models.Device;
+import djera.analyzer.models.IecTimerInspection;
+import java.util.ArrayDeque;
+import java.util.Objects;
+import java.util.concurrent.CompletableFuture;
+
 import djera.control.serialization.WebStatusSnapshotProvider;
 import djera.control.serialization.WebStatusSnapshots;
 
@@ -52,6 +59,28 @@ public class Session extends RealtimeSerializable implements Serializable, WebSt
 	public volatile int lastError;
 	public transient volatile String lastException = "";
 	public volatile ArrayList<DataBlock> dbList = new ArrayList<DataBlock>();
+    public volatile ArrayList<Device> devices = new ArrayList<>();
+
+    public synchronized void updateDevices(ArrayList<Device> discovered) {
+        Map<Integer, Device> existing = new LinkedHashMap<>();
+        if (devices != null) for (Device device : devices) existing.put(device.hardwareId, device);
+        ArrayList<Device> next = new ArrayList<>();
+        for (Device device : discovered) {
+            Device previous = existing.get(device.hardwareId);
+            next.add(previous != null && Objects.equals(previous.name, device.name)
+                && previous.networkParametersRelationId == device.networkParametersRelationId ? previous : device);
+        }
+        devices = next;
+    }
+
+    public synchronized Device beginDeviceRead() {
+        if (devices == null) return null;
+        for (Device device : devices) if ("PENDING".equals(device.status)) {
+            device.status = "READING";
+            return device;
+        }
+        return null;
+    }
 	public transient volatile ArrayList<ProgramNode> programNodes = new ArrayList<>();
     public volatile String schemaHash = SessionSchemaHash.calculate(dbList);
 	public volatile ArrayList<DBValue> observingList = new ArrayList<>();
@@ -59,13 +88,13 @@ public class Session extends RealtimeSerializable implements Serializable, WebSt
 	public volatile RecordingSession recordingSession = new RecordingSession();
 	private transient volatile HashMap<String, DBValue> flatList = new HashMap<>();
     private transient volatile Map<String, List<SignalExplorer.Reference>> signalWriters = new LinkedHashMap<>();
-    private transient java.util.ArrayDeque<SignalRead> signalReads = new java.util.ArrayDeque<>();
+    private transient ArrayDeque<SignalRead> signalReads = new ArrayDeque<>();
     private transient SignalRead activeSignalRead;
 
     private static final class SignalRead {
         final ArrayList<DBValue> values;
         final boolean snapshot;
-        final java.util.concurrent.CompletableFuture<Object> result = new java.util.concurrent.CompletableFuture<>();
+        final CompletableFuture<Object> result = new CompletableFuture<>();
         SignalRead(ArrayList<DBValue> values, boolean snapshot) { this.values = values; this.snapshot = snapshot; }
     }
 
@@ -77,6 +106,9 @@ public class Session extends RealtimeSerializable implements Serializable, WebSt
         result.put("addressBookReady", rootObject != null && rootObject.addressBookCompiled);
         result.put("flatList", new LinkedHashMap<>(flatList));
         result.put("programNodes", new ArrayList<>(programNodes));
+        ArrayList<Map<String, Object>> deviceAddresses = new ArrayList<>();
+        if (devices != null) for (Device device : devices) deviceAddresses.add(device.addressData());
+        result.put("devices", deviceAddresses);
         Map<String, List<Map<String, Object>>> writers = new LinkedHashMap<>();
         for (Map.Entry<String, List<SignalExplorer.Reference>> entry : signalWriters.entrySet()) {
             List<Map<String, Object>> references = new ArrayList<>();
@@ -97,25 +129,25 @@ public class Session extends RealtimeSerializable implements Serializable, WebSt
         return result;
     }
 
-    public synchronized java.util.concurrent.CompletableFuture<Object> readSignal(DBValue value) {
+    public synchronized CompletableFuture<Object> readSignal(DBValue value) {
         return enqueueSignalRead(new ArrayList<>(Collections.singletonList(value)), false);
     }
 
-    public synchronized java.util.concurrent.CompletableFuture<Object> readSignals(ArrayList<DBValue> values) {
+    public synchronized CompletableFuture<Object> readSignals(ArrayList<DBValue> values) {
         if (values == null || values.isEmpty() || values.size() > 100)
             throw new IllegalArgumentException("Provide between 1 and 100 signals");
         return enqueueSignalRead(new ArrayList<>(values), true);
     }
 
-    private java.util.concurrent.CompletableFuture<Object> enqueueSignalRead(ArrayList<DBValue> values, boolean snapshot) {
+    private CompletableFuture<Object> enqueueSignalRead(ArrayList<DBValue> values, boolean snapshot) {
         if (!connected) throw new IllegalStateException("PLC is disconnected");
         for (DBValue value : values) {
-            if (snapshot && djera.analyzer.models.IecTimerInspection.isTimer(value)) continue;
+            if (snapshot && IecTimerInspection.isTimer(value)) continue;
             if (!value.readable || value.lid == null || value.lid.length == 0 || value.type == DBValue.DBValueType.STRUCT
                     || value.type == DBValue.DBValueType.ARRAY || value.type == DBValue.DBValueType.UNKNOWN)
                 throw new IllegalArgumentException("Signal read requires a readable scalar signal: " + value.memAddress);
         }
-        if (signalReads == null) signalReads = new java.util.ArrayDeque<>();
+        if (signalReads == null) signalReads = new ArrayDeque<>();
         SignalRead read = new SignalRead(values, snapshot);
         signalReads.add(read);
         return read.result;
@@ -157,9 +189,9 @@ public class Session extends RealtimeSerializable implements Serializable, WebSt
             Map<String, Object> readings = new LinkedHashMap<>();
             for (int i = 0; i < read.values.size(); i++) {
                 DBValue value = read.values.get(i);
-                if (djera.analyzer.models.IecTimerInspection.isTimer(value)) {
+                if (IecTimerInspection.isTimer(value)) {
                     Map<String, Object> sample = new LinkedHashMap<>();
-                    Map<String, Object> timer = djera.analyzer.models.IecTimerInspection.decode(response.rootObject.attributes.get(i).value);
+                    Map<String, Object> timer = IecTimerInspection.decode(response.rootObject.attributes.get(i).value);
                     sample.put("timerValues", timer.get("values"));
                     sample.put("timerDecoding", timer); sample.put("provisional", true);
                     sample.put("lastUpdateTime", capturedAt);
@@ -183,7 +215,7 @@ public class Session extends RealtimeSerializable implements Serializable, WebSt
         } catch (Exception e) { read.result.completeExceptionally(e); }
     }
 
-    public synchronized java.util.concurrent.CompletableFuture<Object> exploreSignal(DBValue value) {
+    public synchronized CompletableFuture<Object> exploreSignal(DBValue value) {
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("ip", ip); result.put("memAddress", value.memAddress);
         List<SignalExplorer.Reference> writers = signalWriters == null ? null : signalWriters.get(value.memAddress);
@@ -196,8 +228,8 @@ public class Session extends RealtimeSerializable implements Serializable, WebSt
             DBValue member = flatList.get(address);
             if (member != null) values.add(member);
         }
-        java.util.concurrent.CompletableFuture<Object> read = enqueueSignalRead(values, true);
-        java.util.concurrent.CompletableFuture<Object> snapshot = read.thenApply(readings -> {
+        CompletableFuture<Object> read = enqueueSignalRead(values, true);
+        CompletableFuture<Object> snapshot = read.thenApply(readings -> {
             result.put("connected", true); result.put("capturedAt", System.currentTimeMillis());
             result.put("readings", readings);
             return result;
@@ -210,10 +242,10 @@ public class Session extends RealtimeSerializable implements Serializable, WebSt
     public transient volatile DBValue peekItem;
     public transient volatile DBValue activePeekItem;
     public transient volatile Map<String, Object> lastPackedInspection;
-    private transient java.util.concurrent.ConcurrentMap<String, Map<String, Object>> packedInspections = new java.util.concurrent.ConcurrentHashMap<>();
+    private transient ConcurrentMap<String, Map<String, Object>> packedInspections = new ConcurrentHashMap<>();
 
-    private synchronized java.util.concurrent.ConcurrentMap<String, Map<String, Object>> packedInspections() {
-        if (packedInspections == null) packedInspections = new java.util.concurrent.ConcurrentHashMap<>();
+    private synchronized ConcurrentMap<String, Map<String, Object>> packedInspections() {
+        if (packedInspections == null) packedInspections = new ConcurrentHashMap<>();
         return packedInspections;
     }
 
@@ -243,7 +275,7 @@ public class Session extends RealtimeSerializable implements Serializable, WebSt
             result.put("packedDataOffset", optimizedDataOffset(blob.getValue(), DBValue.flattenChildren(timer)));
         }
         result.put("status", timerDecode ? "Provisional IEC_TIMER decoding; offsets are unverified; raw CPU response retained" : "Raw packed DB response retained");
-        if (timerDecode) result.put("decoding", djera.analyzer.models.IecTimerInspection.decode(response.rootObject.attributes.get(0).value));
+        if (timerDecode) result.put("decoding", IecTimerInspection.decode(response.rootObject.attributes.get(0).value));
         List<Map<String, Object>> attributes = new ArrayList<>();
         for (S7CommPlusPacket.Attribute attribute : response.rootObject.attributes) {
             Map<String, Object> entry = new LinkedHashMap<>();
@@ -257,9 +289,9 @@ public class Session extends RealtimeSerializable implements Serializable, WebSt
         timer.packedInspection = captured;
         lastPackedInspection = captured;
         for (DataBlock block : dbList) restorePackedInspections(block, flatList);
-        if (!java.util.Objects.equals(previous == null ? null : previous.get("optimized"), result.get("optimized"))) {
+        if (!Objects.equals(previous == null ? null : previous.get("optimized"), result.get("optimized"))) {
             for (ProgramNode program : programNodes)
-                djera.analyzer.helpers.ProgramNodeParser.bindAddresses(program, flatList.values(), dbList);
+                ProgramNodeParser.bindAddresses(program, flatList.values(), dbList);
             updateProgramNodes(programNodes);
         }
     }
@@ -270,14 +302,14 @@ public class Session extends RealtimeSerializable implements Serializable, WebSt
         DBValue root = indexed.get(block.memAddress);
         if (root != null) { root.packedInspection = block.packedInspection; root.optimized = block.optimized; }
         for (DBValue value : block.values) value.applyOptimizedLayout(block.optimized, block.dbNumber);
-        djera.analyzer.models.IecTimerInspection.applyValues(block.values, block.packedInspection);
+        IecTimerInspection.applyValues(block.values, block.packedInspection);
         restorePackedChildren(block.values);
     }
 
     private void restorePackedChildren(List<DBValue> values) {
         for (DBValue value : values) {
             value.packedInspection = packedInspections().get(value.memAddress);
-            djera.analyzer.models.IecTimerInspection.applyValues(value.children, value.packedInspection);
+            IecTimerInspection.applyValues(value.children, value.packedInspection);
             restorePackedChildren(value.children);
         }
     }
@@ -333,6 +365,8 @@ public class Session extends RealtimeSerializable implements Serializable, WebSt
 		flatList = new HashMap<>();
 		programNodes = new ArrayList<>();
 		if (dbList == null) dbList = new ArrayList<>();
+        if (devices == null) devices = new ArrayList<>();
+        for (Device device : devices) if ("READING".equals(device.status)) device.status = "PENDING";
 		if (observingList == null) observingList = new ArrayList<>();
 		for (DataBlock block : dbList) indexRestoredValues(block.values);
 		actualValues = new ConcurrentHashMap<>();
@@ -509,6 +543,7 @@ public class Session extends RealtimeSerializable implements Serializable, WebSt
 			captured.put("lastError", lastError);
 			captured.put("lastException", lastException);
 			captured.put("dbList", dbList);
+            captured.put("devices", devices == null ? Collections.emptyList() : devices);
             captured.put("schemaHash", schemaHash);
 			captured.put("observingList", observingList);
 			captured.put("observingHash", observingHash);

@@ -1,5 +1,13 @@
 package djera.analyzer.program;
 
+import java.math.BigDecimal;
+import java.math.BigInteger;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.List;
+import java.util.Locale;
+import java.util.regex.Pattern;
+
 import com.google.gson.*;
 
 /** Portable rendering methods are also emitted as JavaScript by generate-ladder.mjs. */
@@ -17,7 +25,7 @@ public final class LadderRenderer {
     private static boolean flag(JsonObject value, String key) { JsonElement v = value.get(key); return v != null && !v.isJsonNull() && v.getAsBoolean(); }
     private static boolean has(JsonObject value, String key) { return value.has(key) && !value.get(key).isJsonNull(); }
     private static String[] keys(JsonObject value) {
-        java.util.List<String> result = new java.util.ArrayList<>(value.keySet());
+        List<String> result = new ArrayList<>(value.keySet());
         result.sort((a, b) -> {
             long ai = propertyIndex(a), bi = propertyIndex(b);
             return ai < 0 ? bi < 0 ? 0 : 1 : bi < 0 ? -1 : Long.compare(ai, bi);
@@ -38,20 +46,20 @@ public final class LadderRenderer {
     private static void put(JsonObject value, String key, boolean item) { value.addProperty(key, item); }
     private static void put(JsonObject value, String key, JsonElement item) { value.add(key, item); }
     private static boolean eq(String a, String b) { return a.equals(b); }
-    private static String normalized(String value) { return value.trim().toLowerCase(java.util.Locale.ROOT); }
-    private static String numeric(double value) { return java.math.BigDecimal.valueOf(value).stripTrailingZeros().toPlainString(); }
+    private static String normalized(String value) { return value.trim().toLowerCase(Locale.ROOT); }
+    private static String numeric(double value) { return BigDecimal.valueOf(value).stripTrailingZeros().toPlainString(); }
     private static String escape(String value) { return value.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;").replace("'", "&#39;"); }
     private static int stringLength(String value) { return value.length(); }
     private static String slice(String value, int from, int to) { return value.substring(from, Math.min(to, value.length())); }
     private static int lastDot(String value) { return value.lastIndexOf('.', 30); }
     private static String pinName(String value) { return normalized(value).replace("<", "").replace(">", "").replace("/", ""); }
-    private static String[] parts(String value, String delimiter) { return value.split(java.util.regex.Pattern.quote(delimiter), -1); }
-    private static String join(JsonArray values, String delimiter) { java.util.List<String> result = new java.util.ArrayList<>(); for (JsonElement value : values) result.add(value.getAsString()); return String.join(delimiter, result); }
+    private static String[] parts(String value, String delimiter) { return value.split(Pattern.quote(delimiter), -1); }
+    private static String join(JsonArray values, String delimiter) { List<String> result = new ArrayList<>(); for (JsonElement value : values) result.add(value.getAsString()); return String.join(delimiter, result); }
     private static double measure(String value, double size) { return Math.ceil(value.length() * size * 0.6); }
     private static String comparison(String value) { return value.matches("(?i)^CMP\\s+.+") ? value.replaceFirst("(?i)^CMP\\s+", "") : ""; }
     private static String visible(String value) { return value.replaceAll(" \\[[^\\]]+\\](?= · |$)", ""); }
     private static String head(String value) { return parts(value, " · ")[0]; }
-    private static String[] byX(JsonArray ids, JsonObject positions) { java.util.List<String> result = new java.util.ArrayList<>(); for (JsonElement id : ids) if (positions.has(id.getAsString())) result.add(id.getAsString()); result.sort(java.util.Comparator.comparingDouble(id -> number(child(positions, id), "x"))); return result.toArray(new String[0]); }
+    private static String[] byX(JsonArray ids, JsonObject positions) { List<String> result = new ArrayList<>(); for (JsonElement id : ids) if (positions.has(id.getAsString())) result.add(id.getAsString()); result.sort(Comparator.comparingDouble(id -> number(child(positions, id), "x"))); return result.toArray(new String[0]); }
     private static double floating(String value, boolean real) {
         String raw = value.trim().replaceFirst("(?i)^(REAL|LREAL)#", "");
         if (!raw.matches("[+-]?(?:[0-9]+(?:\\.[0-9]*)?|\\.[0-9]+)(?:[eE][+-]?[0-9]+)?")) return Double.NaN;
@@ -66,8 +74,8 @@ public final class LadderRenderer {
     private static double fail(String message) { throw new IllegalArgumentException(message); }
     private static String errorMessage(RuntimeException error) { return error.getMessage() == null ? "Invalid calculation" : error.getMessage(); }
     private static double roundValue(double value, boolean real) { return real ? (double) (float) value : value; }
-    private static java.math.BigInteger bitString(String value, int width) {
-        String raw = value.trim().replace("_", "").toUpperCase(java.util.Locale.ROOT).replaceFirst("^(BOOL|BYTE|WORD|DWORD|LWORD|B|W|DW|LW)#", "");
+    private static BigInteger bitString(String value, int width) {
+        String raw = value.trim().replace("_", "").toUpperCase(Locale.ROOT).replaceFirst("^(BOOL|BYTE|WORD|DWORD|LWORD|B|W|DW|LW)#", "");
         if ("TRUE".equals(raw)) raw = "1"; else if ("FALSE".equals(raw)) raw = "0";
         int radix = 10;
         if (raw.startsWith("16#")) { radix = 16; raw = raw.substring(3); }
@@ -75,7 +83,7 @@ public final class LadderRenderer {
         else if (raw.startsWith("2#")) { radix = 2; raw = raw.substring(2); }
         else if (raw.startsWith("0X")) { radix = 16; raw = raw.substring(2); }
         if (raw.isEmpty() || !raw.matches(radix == 16 ? "[0-9A-F]+" : radix == 8 ? "[0-7]+" : radix == 2 ? "[01]+" : "[0-9]+")) throw new IllegalArgumentException("Invalid bit-string operand");
-        java.math.BigInteger result = new java.math.BigInteger(raw, radix);
+        BigInteger result = new BigInteger(raw, radix);
         if (result.bitLength() > width) throw new IllegalArgumentException("Operand outside selected type range");
         return result;
     }

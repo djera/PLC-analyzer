@@ -51,6 +51,7 @@ test.before(async () => {
     'src/djera/analyzer/program/LadderRenderer.java', 'src/djera/session/manager/SignalExplorer.java',
     'src/djera/session/manager/Session.java', 'src/djera/control/http/ApiServlet.java',
     'src/djera/session/manager/SessionManager.java', 'src/djera/analyzer/models/DBValue.java',
+    'src/djera/analyzer/models/Device.java',
     'src/djera/session/manager/SessionSchemaHash.java',
     'src/djera/analyzer/models/DataBlock.java', 'src/djera/analyzer/models/IecTimerInspection.java',
     'src/djera/analyzer/models/S7CommPlusPacket.java',
@@ -101,6 +102,10 @@ function compare(input) {
   if (installedRenderer) assert.ok(installedRenderer.renderSvg(input.program, input.network, snapshot) === svg, 'Installed IBA renderer differs from Java core output');
   return actual;
 }
+
+test('session devices deduplicate hardware constants and expose decoded names', () => {
+  assert.match(run(java('java'), [...javaOptions, '-cp', classpath, 'SignalApiTest', 'devices']), /Device collection tests passed/);
+});
 
 test('Java and generated JS agree on parallel paths, escaped SVG, and observed versus expected coil values', () => {
   const result = compare(fixture());

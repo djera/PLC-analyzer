@@ -452,8 +452,42 @@ public class S7CommPlusRequests {
         return v3Explore(authData.getSessionKey(), authData.primaryObject, sequenceNumber, request);
     }
     
+    /**
+     * Experimental device-discovery probe of ObjectRoot (0xC9).
+     * Requests recursive children without limiting the returned attributes.
+     * Compare the response with known HW_DEVICE constants, e.g. 1133.
+     * A HW_DEVICE identifier is not a relation ID, and no hardware-ID filter
+     * has been verified, so 1133 is deliberately not encoded as an object ID.
+     * This helper only constructs the packet; the caller handles its response.
+     */
+    public static S7CommPlusPacket v3ExploreDevices(AuthorizationData authData, int sequenceNumber) {
+        return v3ExploreDevices(authData, 0xC9L, sequenceNumber);
+    }
+
+    /**
+     * Explore one experimental discovery target. For example, 0xC9 is
+     * ObjectRoot and 0x02000093 is the HW_DEVICE type-information ID.
+     * These are separate targets; a station hardware ID is not a child selector.
+     */
+    public static S7CommPlusPacket v3ExploreDevices(AuthorizationData authData, long relationId, int sequenceNumber) {
+        return v3ExploreDevices(authData, relationId, sequenceNumber, true);
+    }
+
+    /** Explore a discovery target with explicit control over child recursion. */
+    public static S7CommPlusPacket v3ExploreDevices(AuthorizationData authData, long relationId,
+            int sequenceNumber, boolean childrenRecursive) {
+        if (relationId < 0 || relationId > 0xffffffffL)
+            throw new IllegalArgumentException("Explore relationId must be an unsigned 32-bit value");
+        return exploreObject(authData, relationId, sequenceNumber, childrenRecursive);
+    }
+
     /** V3 Explore request represented by DB_3 from wireshark */
     public static S7CommPlusPacket v3ExploreDB(AuthorizationData authData, long relationId, int sequenceNumber) {
+        return exploreObject(authData, relationId, sequenceNumber, true);
+    }
+
+    private static S7CommPlusPacket exploreObject(AuthorizationData authData, long relationId,
+            int sequenceNumber, boolean childrenRecursive) {
         if (authData == null || (!authData.tls && authData.getSessionKey() == null)) {
             throw new IllegalStateException("Authentication must derive a session key before creating a V3 packet");
         }
@@ -461,7 +495,7 @@ public class S7CommPlusRequests {
         ExploreRequest request = new ExploreRequest(
         		relationId,
                 0,
-                true,
+                childrenRecursive,
                 0,
                 false,
                 new long[0],
