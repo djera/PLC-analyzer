@@ -54,6 +54,12 @@ public class Session extends RealtimeSerializable implements Serializable, WebSt
 	public String ip = "";
 	public short refreshTime = 5;
     public boolean readDeviceData;
+    public synchronized boolean hasDeviceData() {
+        return (connection != null && connection.deviceData != null && connection.deviceData.rootObject != null
+                && connection.deviceData.rootObject.getRelationId() == 2)
+            || (rootObject != null && rootObject.getDeviceData() != null && rootObject.getDeviceData().rootObject != null
+                && rootObject.getDeviceData().rootObject.getRelationId() == 2);
+    }
 	public volatile boolean running;
 	public volatile boolean connected;
 	public volatile String connectionState = PLCS7PlusConn.ConnectionState.NO_CONNECTION.name();
@@ -524,6 +530,7 @@ public class Session extends RealtimeSerializable implements Serializable, WebSt
 			captured.put("lastException", lastException);
 			captured.put("dbList", dbList);
             captured.put("devices", devices == null ? Collections.emptyList() : devices);
+            captured.put("hasDeviceData", hasDeviceData());
             captured.put("schemaHash", schemaHash);
 			captured.put("observingList", observingList);
 			captured.put("observingHash", observingHash);

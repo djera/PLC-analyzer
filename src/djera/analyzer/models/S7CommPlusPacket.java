@@ -19,6 +19,7 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.List;
+import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 
@@ -71,6 +72,21 @@ public final class S7CommPlusPacket extends RealtimeSerializable {
 	public HashMap<String, Object> requestData;
 	public boolean addressBookFinished = false;
 	public volatile boolean addressBookCompiled = false;
+    private S7CommPlusPacket deviceData;
+    private byte[] rawDeviceData;
+    private boolean deviceDataRead;
+    private String deviceDataRevision;
+
+    public S7CommPlusPacket getDeviceData() { return deviceData; }
+    public byte[] getRawDeviceData() { return rawDeviceData; }
+    public boolean isDeviceDataRead() { return deviceDataRead; }
+    public String getDeviceDataRevision() { return deviceDataRevision == null ? "" : deviceDataRevision; }
+    public void saveDeviceData(S7CommPlusPacket packet, byte[] raw, boolean read) {
+        deviceData = packet;
+        rawDeviceData = raw;
+        deviceDataRead = read;
+        deviceDataRevision = UUID.randomUUID().toString();
+    }
 	 
 	public enum Opcode {
 		REQUEST(0x31),
@@ -212,8 +228,10 @@ public final class S7CommPlusPacket extends RealtimeSerializable {
         private final long classId;      // VLQ
         private final long classFlags;   // VLQ
         private final long attributeId;  // VLQ
+        private long attributeIdFlags;
         public final List<Attribute> attributes = new ArrayList<Attribute>();
         public final List<S7Object> children = new ArrayList<S7Object>();
+        public final Map<Long, List<Long>> relations = new LinkedHashMap<>();
 
         public S7Object(long relationId, long classId, long classFlags, long attributeId) {
             this.relationId = relationId;
@@ -262,6 +280,7 @@ public final class S7CommPlusPacket extends RealtimeSerializable {
             writeVlq(out, classId);
             writeVlq(out, classFlags);
             writeVlq(out, attributeId);
+            if (attributeId != 0) writeVlq(out, attributeIdFlags);
 
             for (Attribute a : attributes) {
                 a.encode(out);
@@ -269,6 +288,10 @@ public final class S7CommPlusPacket extends RealtimeSerializable {
             for (S7Object child : children) {
                 child.encode(out);
             }
+            if (relations != null) for (Map.Entry<Long, List<Long>> relation : relations.entrySet())
+                for (long target : relation.getValue()) {
+                    writeU8(out, RELATION); writeVlq(out, relation.getKey()); writeU32(out, target);
+                }
             writeU8(out, OBJECT_END);
         }
         
@@ -905,6 +928,7 @@ public final class S7CommPlusPacket extends RealtimeSerializable {
             return sparseEntries == null ? null : sparseEntries.get(index);
         }
         private boolean typedStructure;
+        private byte[] transferHeader;
         public boolean isTypedStructure() { return typedStructure; }
         /**
 		 * 
@@ -942,6 +966,7 @@ public final class S7CommPlusPacket extends RealtimeSerializable {
                 return;
             }
             writeVlq(out, rootId);
+            if (transferHeader != null) writeBytes(out, transferHeader);
             writeVlq(out, value.length);
             writeBytes(out, value);
         }
@@ -952,6 +977,26 @@ public final class S7CommPlusPacket extends RealtimeSerializable {
     }
 
     /** Wireshark datatype 0x17 (Struct) */
+    public static final class StructuredBlobValue extends S7Value {
+        private static final long serialVersionUID = 1L;
+        private final long rootId;
+        private final byte[] header;
+        private final List<S7Value> children;
+        private StructuredBlobValue(int flags, long rootId, byte[] header, List<S7Value> children, int id) {
+            super(flags, 0x14, id);
+            this.rootId = rootId; this.header = header; this.children = children;
+        }
+        protected String getString() { return "structured blob"; }
+        protected void encodePayload(ByteArrayOutputStream out) {
+            writeVlq(out, rootId); writeBytes(out, header); writeU8(out, 0);
+            for (S7Value child : children) {
+                writeVlq(out, child.idNumber); writeU8(out, child.flags); writeU8(out, child.dataType);
+                child.encodePayload(out);
+            }
+            writeU8(out, 0);
+        }
+    }
+
     public static final class Struct extends S7Value {
         private final long structId;
         private final int itemValue;
@@ -960,7 +1005,7 @@ public final class S7CommPlusPacket extends RealtimeSerializable {
         public Struct(int flags, long structVal, List<S7Value> value, long structId, int idNumber) {
             super(0x00, 0x17, idNumber);
             this.value = value;
-            this.structId = structId;
+            this.structId = structVal;
             this.itemValue = 0;
         }
         
@@ -1538,10 +1583,14 @@ public final class S7CommPlusPacket extends RealtimeSerializable {
         }
         
         boolean isArray = flags == 0x10 || flags == 0x20;
-        int currentNumber = tabs.intValue() == 0 ? enumerator.getAndIncrement() : enumerator.get();
-        System.out.println(tabs(tabs.intValue()) + String.format("Datatype #%02d: 0x%02X at %02d", currentNumber, dataType, in.pos));
 
         switch (dataType) {
+            case 0x00:
+                return new ScalarValue(flags, dataType, idNumber, null, new byte[0]);
+            case 0x07: {
+                byte[] bytes = in.readBytes(2);
+                return new ScalarValue(flags, dataType, idNumber, ByteBuffer.wrap(bytes).getShort(), bytes);
+            }
         	// Bool
         	case 0x01:
         		int boolValue = in.readU8();
@@ -1553,7 +1602,7 @@ public final class S7CommPlusPacket extends RealtimeSerializable {
         			int numberOfElements = in.readU8();
         			return new USintArr(flags, in.readBytes(numberOfElements), idNumber);
         		} else {
-        			return new USIntValue(flags, (int) in.readVlq());
+                    return new USIntValue(flags, in.readU8());
         		}
     		// UInt
             case 0x03:
@@ -1568,15 +1617,7 @@ public final class S7CommPlusPacket extends RealtimeSerializable {
                 
             // ULint:
             case 0x05:
-            	long varint64_val = 0;
-				try {
-					BigInteger bigInt = readVarUInt64(in);
-//					varint64_val = bigInt.longValue();
-				} catch (Exception e) {
-					in.reportException(e);
-					e.printStackTrace();
-				}
-            	return new UDIntValue(flags, varint64_val, idNumber);
+                return new ULIntValue(flags, readVarUInt64(in), idNumber);
             
             // USint:
             case 0x06:
@@ -1629,6 +1670,7 @@ public final class S7CommPlusPacket extends RealtimeSerializable {
             	
             	byte[] blob = new byte[0];
             	long rootId = 0;
+                byte[] transferHeader = null;
             	ArrayList<JsonNode> values = new ArrayList<>();
             	
             	if (!skipReading) {
@@ -1657,6 +1699,19 @@ public final class S7CommPlusPacket extends RealtimeSerializable {
             		
             		if (!sparseArray) {
                 	 	rootId = in.readVlq();
+                        if (rootId > 1) {
+                            byte[] prefix = in.readBytes(8);
+                            int blobType = in.readU8();
+                            if (blobType == 0) {
+                                tabs.incrementAndGet();
+                                return new StructuredBlobValue(flags, rootId, prefix,
+                                    parseStruct(in, version, tabs, enumerator), idNumber);
+                            }
+                            if (blobType != 2 && blobType != 3)
+                                throw new IllegalArgumentException("Unsupported transfer blob type " + blobType);
+                            transferHeader = Arrays.copyOf(prefix, 9);
+                            transferHeader[8] = (byte)blobType;
+                        }
                         int size = checkedInt(in.readVlq(), "blob size");
                         blob = in.readBytes(size);
                         
@@ -1679,6 +1734,7 @@ public final class S7CommPlusPacket extends RealtimeSerializable {
                 
                 BlobValue result = new BlobValue(flags, rootId, blob, idNumber, values);
                 result.sparseEntries = sparseEntries;
+                result.transferHeader = transferHeader;
                 return result;
             }
             
@@ -2009,6 +2065,7 @@ public final class S7CommPlusPacket extends RealtimeSerializable {
         long attributeId = in.readVlq();
 
         S7Object object = new S7Object(relationId, classId, classFlags, attributeId);
+        if (attributeId != 0) object.attributeIdFlags = in.readVlq();
         
         while (true) {
             int next = in.peekU8();
@@ -2019,6 +2076,7 @@ public final class S7CommPlusPacket extends RealtimeSerializable {
 	                in.readU8(); // consume A4
 	                long id = in.readVlq();
 	                long additionalValue = in.readU32();
+                    object.relations.computeIfAbsent(id, key -> new ArrayList<>()).add(additionalValue);
 	                break;
 	            }
                 // ---------------- ATTRIBUTE ----------------

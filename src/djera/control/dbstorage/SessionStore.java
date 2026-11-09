@@ -5,6 +5,7 @@ import java.sql.*;
 import java.util.zip.GZIPInputStream;
 import java.util.zip.GZIPOutputStream;
 import djera.analyzer.models.S7CommPlusPacket;
+import djera.analyzer.models.HardwareConfiguration;
 import java.util.HashSet;
 import java.util.Set;
 import java.util.concurrent.Executors;
@@ -73,6 +74,7 @@ public final class SessionStore implements AutoCloseable {
                 + "\"sessionIp\" TEXT PRIMARY KEY REFERENCES sessions(\"sessionIp\") ON DELETE CASCADE, "
                 + "\"sessionHash\" TEXT NOT NULL, \"gzipPayload\" BYTEA NOT NULL, "
                 + "\"lastUpdateTime\" TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP)");
+            statement.executeUpdate("ALTER TABLE session_discovery ADD COLUMN IF NOT EXISTS \"deviceRevision\" TEXT NOT NULL DEFAULT ''");
         }
         try (Statement statement = connection.createStatement()) {
             statement.executeUpdate("CREATE TABLE IF NOT EXISTS recording_sessions ("
@@ -212,10 +214,11 @@ public final class SessionStore implements AutoCloseable {
         S7CommPlusPacket root = session.rootObject;
         if (root == null || !root.addressBookFinished || !root.addressBookCompiled) return;
         String hash = session.schemaHash;
-        try (PreparedStatement query = connection.prepareStatement("SELECT \"sessionHash\" FROM session_discovery WHERE \"sessionIp\" = ?")) {
+        String deviceRevision = root.getDeviceDataRevision();
+        try (PreparedStatement query = connection.prepareStatement("SELECT \"sessionHash\", \"deviceRevision\" FROM session_discovery WHERE \"sessionIp\" = ?")) {
             query.setString(1, session.ip);
             try (ResultSet rows = query.executeQuery()) {
-                if (rows.next() && hash.equals(rows.getString(1))) return;
+                if (rows.next() && hash.equals(rows.getString(1)) && deviceRevision.equals(rows.getString(2))) return;
             }
         }
         long started = System.nanoTime();
@@ -234,10 +237,11 @@ public final class SessionStore implements AutoCloseable {
                     update.executeUpdate();
                 }
             }
-            try (PreparedStatement update = connection.prepareStatement("INSERT INTO session_discovery (\"sessionIp\", \"sessionHash\", \"gzipPayload\") VALUES (?, ?, ?) ON CONFLICT (\"sessionIp\") DO UPDATE SET \"sessionHash\"=EXCLUDED.\"sessionHash\", \"gzipPayload\"=EXCLUDED.\"gzipPayload\", \"lastUpdateTime\"=CURRENT_TIMESTAMP")) {
+            try (PreparedStatement update = connection.prepareStatement("INSERT INTO session_discovery (\"sessionIp\", \"sessionHash\", \"gzipPayload\", \"deviceRevision\") VALUES (?, ?, ?, ?) ON CONFLICT (\"sessionIp\") DO UPDATE SET \"sessionHash\"=EXCLUDED.\"sessionHash\", \"gzipPayload\"=EXCLUDED.\"gzipPayload\", \"deviceRevision\"=EXCLUDED.\"deviceRevision\", \"lastUpdateTime\"=CURRENT_TIMESTAMP")) {
                 update.setString(1, session.ip);
                 update.setString(2, hash);
                 update.setBytes(3, payload);
+                update.setString(4, deviceRevision);
                 update.executeUpdate();
             }
             connection.commit();
@@ -254,7 +258,11 @@ public final class SessionStore implements AutoCloseable {
             query.setString(1, session.ip);
             try (ResultSet rows = query.executeQuery()) {
                 if (rows.next() && session.schemaHash.equals(rows.getString(1))) {
-                    try { session.rootObject = decompressDiscovery(rows.getBytes(2)); }
+                    try {
+                        session.rootObject = decompressDiscovery(rows.getBytes(2));
+                        if (session.rootObject.getDeviceData() != null)
+                            session.devices = HardwareConfiguration.devices(session.rootObject.getDeviceData());
+                    }
                     catch (IOException | ClassNotFoundException e) {
                         System.err.println("Cannot restore discovery for " + session.ip + ": " + e.getMessage());
                     }

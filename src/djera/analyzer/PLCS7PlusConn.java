@@ -24,6 +24,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import djera.analyzer.Telegram.Type;
 import djera.analyzer.models.DBValue;
+import djera.analyzer.models.HardwareConfiguration;
 import djera.analyzer.models.Device;
 import djera.analyzer.models.S7AddressList;
 import djera.analyzer.models.S7CommPlusPacket;
@@ -85,6 +86,7 @@ public class PLCS7PlusConn implements Runnable {
     // S7P Header pos
     private static final int HEADER_POS 		    = 8;
     private static final int DUMMY_DIGEST_LENGTH	= 0x20;
+    private static final long DEVICE_DATA_READ_TIMEOUT_NANOS = 120000000000L; // 120s
     
     // Error Codes
     public static final int errTCPConnectionFailed = 0x0001;
@@ -102,7 +104,8 @@ public class PLCS7PlusConn implements Runnable {
 	
 	public volatile ConnectionState connectionState = ConnectionState.NO_CONNECTION;
     /** Full reassembled/decrypted 0x02 response; kept out of normal API exports. */
-    public volatile byte[] deviceData;
+    public volatile S7CommPlusPacket deviceData;
+    public volatile byte[] rawDeviceData;
     private boolean deviceDataRead;
     private int deviceDataSequence;
     private long deviceDataDeadline;
@@ -145,6 +148,11 @@ public class PLCS7PlusConn implements Runnable {
 		}
 		this.tlsRequested = "tls".equals(communicationMode);
 		this.rootObject = this.owner != null ? this.owner.rootObject : null;
+        if (rootObject != null) {
+            deviceData = rootObject.getDeviceData();
+            rawDeviceData = rootObject.getRawDeviceData();
+            deviceDataRead = rootObject.isDeviceDataRead();
+        }
 	}
 	
     private int TCPConnect() {
@@ -665,7 +673,7 @@ public class PLCS7PlusConn implements Runnable {
 							break;
                         case V3_READ_DEVICEDATA:
                             this.deviceDataSequence = this.sequenceNumber;
-                            this.deviceDataDeadline = System.nanoTime() + 120000000000L;
+                            this.deviceDataDeadline = System.nanoTime() + DEVICE_DATA_READ_TIMEOUT_NANOS;
                             this.connectionState = ConnectionState.V3_READ_DEVICEDATA_SENT;
                             this.sendPacket(S7CommPlusRequests.v3ExploreDevices(this.authData,
                                 0x02L, this.sequenceNumber, true).encodeTcpPayload());
@@ -954,11 +962,18 @@ public class PLCS7PlusConn implements Runnable {
         if (response.length < header + 10 || (response[header] & 255) != 0x32
                 || u16(response, header + 3) != 0x04bb
                 || u16(response, header + 7) != (deviceDataSequence & 0xffff)) return false;
-        deviceData = response.clone();
+        rawDeviceData = response.clone();
         deviceDataRead = true;
-        long code = S7CommPlusPacket.responseReturnCode(response);
-        if (code != 0) owner.lastException = String.format("Hardware configuration Explore returned 0x%016X", code);
-        connectionState = ConnectionState.V3_GETVARSUBSTREAMED_ESTABLISHED;
+        try {
+            long code = S7CommPlusPacket.responseReturnCode(response);
+            if (code != 0) throw new IllegalArgumentException(String.format("Hardware configuration Explore returned 0x%016X", code));
+            deviceData = S7CommPlusPacket.parseTcpPayload(response, error -> { throw error; }, tlsTransport != null);
+            owner.devices = HardwareConfiguration.devices(deviceData);
+        } catch (RuntimeException error) {
+            owner.lastException = "Hardware configuration: " + error.getMessage();
+        } finally {
+            connectionState = ConnectionState.V3_GETVARSUBSTREAMED_ESTABLISHED;
+        }
         return true;
     }
 
@@ -997,6 +1012,8 @@ public class PLCS7PlusConn implements Runnable {
 				boolean isASRoot = v3p.checkRoot();
 				if (isASRoot) {
 					this.rootObject = v3p;
+                    if (deviceDataRead && !rootObject.isDeviceDataRead())
+                        rootObject.saveDeviceData(deviceData, rawDeviceData, true);
 					ArrayList<S7AddressList> list = v3p.getReadableAddressList();
 					this.rootObject.addressBookList = list;
 					this.connectionState = ConnectionState.AS_ROOT_ESTABLISHED;

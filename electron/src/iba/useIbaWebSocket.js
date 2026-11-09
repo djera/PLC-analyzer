@@ -271,9 +271,10 @@ export default function useIbaWebSocket() {
                   const connectionState = state.sessions[ip]?.connectionState;
                   const connected = state.sessions[ip]?.connected === true;
                   const lastException = state.sessions[ip]?.lastException ?? '';
-                  if (!exists || session.connectionState !== connectionState || session.connected !== connected || session.lastException !== lastException) {
+                  const hasDeviceData = state.sessions[ip]?.hasDeviceData === true;
+                  if (!exists || session.connectionState !== connectionState || session.connected !== connected || session.lastException !== lastException || session.hasDeviceData !== hasDeviceData) {
                     changed = true;
-                    return [ip, { ...session, connectionState, connected, lastException }];
+                    return [ip, { ...session, connectionState, connected, lastException, hasDeviceData }];
                   }
                   return [ip, session];
                 })

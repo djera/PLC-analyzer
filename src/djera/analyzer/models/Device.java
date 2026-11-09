@@ -4,6 +4,8 @@ import java.io.Serializable;
 import java.util.List;
 import java.util.Map;
 import java.util.LinkedHashMap;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -17,6 +19,23 @@ public final class Device implements Serializable {
     public String ipAddress;
     public String subnetMask;
     public String gateway;
+    public final ArrayList<IoMapping> ioMappings = new ArrayList<>();
+
+    public static final class IoMapping implements Serializable {
+        private static final long serialVersionUID = 1L;
+        public final String name, direction;
+        public final long ioAddress;
+        public final int byteLength, hwIo, deviceId;
+
+        public IoMapping(String name, String direction, long ioAddress, int byteLength, int hwIo, int deviceId) {
+            this.name = name;
+            this.direction = direction;
+            this.ioAddress = ioAddress;
+            this.byteLength = byteLength;
+            this.hwIo = hwIo;
+            this.deviceId = deviceId;
+        }
+    }
 
     public Map<String, Object> addressData() {
         Map<String, Object> result = new LinkedHashMap<>();
@@ -25,6 +44,7 @@ public final class Device implements Serializable {
         result.put("ipAddress", ipAddress);
         result.put("subnetMask", subnetMask);
         result.put("gateway", gateway);
+        result.put("ioMappings", ioMappings == null ? Collections.emptyList() : ioMappings);
         return result;
     }
 

@@ -606,7 +606,12 @@ function IBA(props) {
                             title={matchingSessionIps.has(sessionKey) ? 'Session hash matches server' : 'Session hash differs or is unavailable'}
                             sx={{ width: 14, height: 14, flexShrink: 0 }}
                           />
-                          <Box component="span" className="iba-db-icon is-database" aria-hidden="true" sx={{ width: 14, height: 14 }} />
+                          <Box component="span" role="img" aria-label={monitoringObjects[sessionKey]?.hasDeviceData === true ? 'Database with device data' : 'Database'} title={monitoringObjects[sessionKey]?.hasDeviceData === true ? 'Device data included' : 'Device data not included'} sx={{ position: 'relative', display: 'inline-flex', width: 14, height: 14, flexShrink: 0 }}>
+                            <Box component="span" className="iba-db-icon is-database" aria-hidden="true" sx={{ width: 14, height: 14 }} />
+                            {monitoringObjects[sessionKey]?.hasDeviceData === true && (
+                              <Box component="span" aria-hidden="true" sx={{ position: 'absolute', right: -4, bottom: -4, width: 10, height: 10, borderRadius: '50%', bgcolor: '#182230', color: '#63df87', fontSize: 14, fontWeight: 900, lineHeight: '9px', textAlign: 'center' }}>+</Box>
+                            )}
+                          </Box>
                           <Box component="span" title={sessionKey} sx={{ fontWeight: 700, whiteSpace: 'nowrap', minWidth: 0, flexShrink: 1, overflow: 'hidden', textOverflow: 'ellipsis' }}>
                             {sessionKey}
                           </Box>

@@ -10,6 +10,9 @@ import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import djera.analyzer.models.HardwareConfiguration;
+import djera.analyzer.models.S7CommPlusPacket;
 
 public final class ProgramRawDump implements AutoCloseable {
     private BufferedWriter writer;
@@ -44,6 +47,33 @@ public final class ProgramRawDump implements AutoCloseable {
             writer.flush();
         } catch (IOException e) {
             System.err.println("Cannot write raw program output " + path + ": " + e.getMessage());
+            close();
+        }
+    }
+
+    public void writeDeviceData(S7CommPlusPacket packet, byte[] response) {
+        if (writer == null || response == null) return;
+        try {
+            write("------------ HARDWARE CONFIGURATION 0x02 RESPONSE HEX BEGIN ----------");
+            char[] digits = "0123456789ABCDEF".toCharArray();
+            for (int offset = 0; offset < response.length; offset += 16) {
+                StringBuilder line = new StringBuilder(String.format("%08X  ", offset));
+                for (int i = offset; i < Math.min(offset + 16, response.length); i++)
+                    line.append(digits[(response[i] & 255) >>> 4]).append(digits[response[i] & 15]).append(' ');
+                write(line.toString());
+            }
+            write("------------ HARDWARE CONFIGURATION 0x02 RESPONSE HEX END ----------");
+            if (packet != null && packet.rootObject != null) {
+                write("------------ HARDWARE CONFIGURATION OBJECT JSON BEGIN ----------");
+                write(S7CommPlusPacket.S7Object.toJson(packet.rootObject));
+                write("------------ HARDWARE CONFIGURATION OBJECT JSON END ----------");
+                write("------------ DEVICE ADDRESS BOOK JSON BEGIN ----------");
+                write(new ObjectMapper().writerWithDefaultPrettyPrinter().writeValueAsString(HardwareConfiguration.devices(packet)));
+                write("------------ DEVICE ADDRESS BOOK JSON END ----------");
+            }
+            writer.flush();
+        } catch (IOException | RuntimeException e) {
+            System.err.println("Cannot write raw hardware output " + path + ": " + e.getMessage());
             close();
         }
     }

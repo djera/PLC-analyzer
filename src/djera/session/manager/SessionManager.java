@@ -1,6 +1,7 @@
 package djera.session.manager;
 
 import djera.analyzer.models.Device;
+import djera.analyzer.models.HardwareConfiguration;
 import djera.analyzer.models.IecTimerInspection;
 
 import com.fasterxml.jackson.databind.node.MissingNode;
@@ -91,6 +92,7 @@ public class SessionManager extends RealtimeSerializable implements Serializable
         sessionState.put("secure", session.isSecure());
         sessionState.put("lastException", session.lastException);
         sessionState.put("packedInspection", session.lastPackedInspection);
+        sessionState.put("hasDeviceData", session.hasDeviceData());
         sessionStates.put(entry.getKey(), sessionState);
         Map<String, Object> recordingState = new LinkedHashMap<>();
         RecordingSession recording = session.recordingSession;
@@ -308,6 +310,7 @@ public class SessionManager extends RealtimeSerializable implements Serializable
 					ArrayList<ProgramNode> programNodes = new ArrayList<>();
                     LinkedHashMap<Integer, Device> devices = new LinkedHashMap<>();
 					try (ProgramRawDump rawDump = new ProgramRawDump(s.ip)) {
+                        rawDump.writeDeviceData(s.rootObject.getDeviceData(), s.rootObject.getRawDeviceData());
 						for (S7AddressList item : addressBook) {
                             Device.collect(item.getJsonValues(), devices);
 							int dbNumber = item.fetchDBNum();
@@ -345,7 +348,9 @@ public class SessionManager extends RealtimeSerializable implements Serializable
 					ProgramNodeParser.resolveCalls(programNodes);
 					for (ProgramNode program : programNodes) ProgramNodeParser.bindAddresses(program, flatList.values(), entireList);
 					s.updateProgramNodes(programNodes);
-                    s.devices = new ArrayList<>(devices.values());
+                    s.devices = s.rootObject.isDeviceDataRead()
+                        ? s.rootObject.getDeviceData() == null ? new ArrayList<>() : HardwareConfiguration.devices(s.rootObject.getDeviceData())
+                        : new ArrayList<>(devices.values());
 					s.updateDbList(entireList);
 					s.updateHashMap(flatList);
 					s.rootObject.addressBookCompiled = true;

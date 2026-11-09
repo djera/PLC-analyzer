@@ -52,6 +52,8 @@ test.before(async () => {
     'src/djera/session/manager/Session.java', 'src/djera/control/http/ApiServlet.java',
     'src/djera/session/manager/SessionManager.java', 'src/djera/analyzer/models/DBValue.java',
     'src/djera/analyzer/models/Device.java',
+    'src/djera/analyzer/models/HardwareConfiguration.java', 'src/djera/control/dbstorage/SessionStore.java',
+    'src/djera/analyzer/helpers/ProgramRawDump.java',
     'src/djera/analyzer/models/AnalyzerFrontendRequest.java',
     'src/djera/session/manager/SessionSchemaHash.java',
     'src/djera/analyzer/models/DataBlock.java', 'src/djera/analyzer/models/IecTimerInspection.java',
@@ -106,6 +108,8 @@ function compare(input) {
 
 test('session devices deduplicate hardware constants and expose decoded names', () => {
   assert.match(run(java('java'), [...javaOptions, '-cp', classpath, 'SignalApiTest', 'devices']), /Device collection tests passed/);
+  if (process.env.IBA_HARDWARE_DUMP) assert.match(run(java('java'), [...javaOptions, '-cp', classpath,
+    'SignalApiTest', 'hardware-dump', process.env.IBA_HARDWARE_DUMP]), /compressed restoration passed/);
 });
 
 test('Java and generated JS agree on parallel paths, escaped SVG, and observed versus expected coil values', () => {

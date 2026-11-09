@@ -9,6 +9,8 @@ import javax.xml.parsers.DocumentBuilderFactory;
 import com.google.gson.*;
 import djera.analyzer.models.*;
 import djera.analyzer.PLCS7PlusConn;
+import djera.control.dbstorage.SessionStore;
+import djera.analyzer.helpers.ProgramRawDump;
 import djera.analyzer.program.LadderRenderer;
 import djera.analyzer.program.elements.ElementRegistry;
 import djera.analyzer.helpers.ProgramNodeParser;
@@ -23,6 +25,11 @@ public final class SignalApiTest {
     private static void check(boolean condition, String message) { if (!condition) throw new AssertionError(message); }
 
     public static void main(String[] args) throws Exception {
+        if (args.length > 1 && args[0].equals("hardware-dump")) {
+            byte[] data = java.nio.file.Files.readAllBytes(java.nio.file.Paths.get(args[1]));
+            testHardware(data);
+            return;
+        }
         if (args.length > 0 && args[0].equals("devices")) {
             testDevices();
             System.out.println("Device collection tests passed");
@@ -76,7 +83,7 @@ public final class SignalApiTest {
         Session session = new Session();
         session.devices = new ArrayList<>(devices.values());
         check(GSON.toJson(session.getMachineData()).contains("\"hardwareId\":1133"), "machine export includes devices");
-        byte[] rawNetwork = readHexFixture("device-network-1133-response.hex");
+        byte[] rawNetwork = readHexFixture("hardware-three-motors.hex");
         Session captureOwner = new Session();
         PLCS7PlusConn captureConnection = new PLCS7PlusConn(captureOwner, "test", "127.0.0.1", (short)5);
         captureConnection.connectionState = PLCS7PlusConn.ConnectionState.V3_READ_DEVICEDATA_SENT;
@@ -88,10 +95,58 @@ public final class SignalApiTest {
             "unrelated Explore response does not complete hardware capture");
         expectedSequence.setInt(captureConnection, 4);
         check((Boolean)capture.invoke(captureConnection, (Object)rawNetwork)
-            && Arrays.equals(captureConnection.deviceData, rawNetwork) && captureConnection.deviceData != rawNetwork,
+            && Arrays.equals(captureConnection.rawDeviceData, rawNetwork) && captureConnection.rawDeviceData != rawNetwork
+            && captureConnection.deviceData.rootObject.getRelationId() == 2,
             "matching complete Explore response is retained independently of decoded contents");
         check(captureConnection.connectionState == PLCS7PlusConn.ConnectionState.V3_GETVARSUBSTREAMED_ESTABLISHED,
             "hardware capture resumes the original address-book flow");
+        testHardware(rawNetwork);
+    }
+
+    private static void testHardware(byte[] raw) throws Exception {
+        S7CommPlusPacket hardware = S7CommPlusPacket.parseTcpPayload(raw, error -> { throw error; });
+        ArrayList<Device> devices = HardwareConfiguration.devices(hardware);
+        int[] ids = {1133, 838, 1160}, starts = {5518, 5256, 5548}, inputs = {1144, 849, 1171}, outputs = {1142, 847, 1169};
+        String[] ips = {"10.10.13.96", "10.10.13.78", "10.10.13.98"};
+        for (int i = 0; i < ids.length; i++) {
+            final int index = i;
+            Device device = devices.stream().filter(value -> value.hardwareId == ids[index]).findFirst().get();
+            check(ips[i].equals(device.ipAddress), "hardware tree associates each motor with its own IP");
+            check(device.ioMappings.stream().anyMatch(value -> value.direction.equals("INPUT") && value.ioAddress == starts[index]
+                && value.hwIo == inputs[index] && value.deviceId == ids[index]), "input ranges map to the recorded HW_IO and station");
+            check(device.ioMappings.stream().anyMatch(value -> value.direction.equals("OUTPUT") && value.ioAddress == starts[index]
+                && value.hwIo == outputs[index]), "input and output at the same address retain distinct hardware IDs");
+        }
+        S7CommPlusPacket discovery = response();
+        discovery.saveDeviceData(hardware, raw, true);
+        String revision = discovery.getDeviceDataRevision();
+        S7CommPlusPacket restored = SessionStore.decompressDiscovery(SessionStore.compressDiscovery(discovery));
+        check(restored.isDeviceDataRead() && revision.equals(restored.getDeviceDataRevision())
+            && Arrays.equals(raw, restored.getRawDeviceData()), "compressed discovery retains deviceDataRead and the complete raw response");
+        check(HardwareConfiguration.devices(restored.getDeviceData()).size() == devices.size(), "parsed hardware tree survives database serialization");
+        Session session = new Session(); session.rootObject = restored; session.readDeviceData = true; session.devices = devices;
+        PLCS7PlusConn connection = new PLCS7PlusConn(session, "restored", "127.0.0.1", (short)5);
+        Field read = PLCS7PlusConn.class.getDeclaredField("deviceDataRead"); read.setAccessible(true);
+        check(read.getBoolean(connection) && connection.deviceData == restored.getDeviceData(), "restored connection skips another hardware read");
+        String status = GSON.toJson(session.createWebStatusSnapshot());
+        check(status.contains("\"hasDeviceData\":true"), "restored session advertises hardware availability for the green badge");
+        check(!status.contains("rawDeviceData") && !status.contains("StructuredBlobValue") && !status.contains("encodedPayloadHex"),
+            "session WebSocket snapshot omits the full hardware packet");
+        String api = GSON.toJson(session.getMachineData());
+        check(api.contains("\"ioMappings\"") && !api.contains("rawDeviceData") && !api.contains("StructuredBlobValue"),
+            "machine API exports address mappings without the raw hardware tree");
+        if (raw.length < 100000) {
+            ProgramRawDump dump = new ProgramRawDump("hardware-test");
+            Field outputPath = ProgramRawDump.class.getDeclaredField("path"); outputPath.setAccessible(true);
+            java.nio.file.Path path = (java.nio.file.Path)outputPath.get(dump);
+            try {
+                dump.writeDeviceData(hardware, raw); dump.close();
+                String text = new String(java.nio.file.Files.readAllBytes(path), StandardCharsets.UTF_8);
+                check(text.contains("HARDWARE CONFIGURATION 0x02 RESPONSE HEX BEGIN") && text.contains("HARDWARE CONFIGURATION OBJECT JSON BEGIN")
+                    && text.contains("DEVICE ADDRESS BOOK JSON BEGIN") && text.contains("10.10.13.96"), "text dump includes raw bytes, parsed objects and decoded addresses");
+            } finally { dump.close(); java.nio.file.Files.deleteIfExists(path); }
+        }
+        System.out.println("Hardware configuration: " + devices.size() + " devices; IP, IO mappings and compressed restoration passed");
     }
 
     private static void timerInspection() throws Exception {
