@@ -72,6 +72,9 @@ public class Session extends RealtimeSerializable implements Serializable, WebSt
     public volatile String schemaHash = SessionSchemaHash.calculate(dbList);
 	public volatile ArrayList<DBValue> observingList = new ArrayList<>();
 	public ConcurrentMap<String, ActualValue> actualValues = new ConcurrentHashMap<>();
+    private transient volatile long actualValuesRevision;
+
+    public long getActualValuesRevision() { return actualValuesRevision; }
 	public volatile RecordingSession recordingSession = new RecordingSession();
 	private transient volatile HashMap<String, DBValue> flatList = new HashMap<>();
     private transient volatile Map<String, List<SignalExplorer.Reference>> signalWriters = new LinkedHashMap<>();
@@ -475,6 +478,7 @@ public class Session extends RealtimeSerializable implements Serializable, WebSt
 			ActualValue v = new ActualValue(value);
 			actualValues.put(value.memAddress, v);
 		}
+        actualValuesRevision++;
 	}
 
 	public synchronized void removeStaleActualValues(long cutoffTime) {

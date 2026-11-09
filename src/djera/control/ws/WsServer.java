@@ -12,6 +12,7 @@ import java.io.Writer;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.Base64;
+import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
@@ -341,12 +342,39 @@ public final class WsServer implements Runnable, AutoCloseable {
         try {
             SessionManager manager = sessionManager;
             if (manager == null || clients.isEmpty()) return;
-            JsonObject message = new JsonObject();
-            message.addProperty("identifier", "current-state");
-            message.add("data", gson.toJsonTree(manager.getCurrentState()));
-            broadcast(gson.toJson(message));
+            Map<String, Object> state = manager.getCurrentState();
+            for (Session client : clients) {
+                if (!client.isOpen()) continue;
+                Map<String, Object> message = new LinkedHashMap<>();
+                message.put("identifier", "current-state");
+                message.put("data", currentStateForClient(state, client.getUserProperties()));
+                send(client, gson.toJson(message));
+            }
         } catch (RuntimeException e) {
             System.err.println("current-state broadcast failed: " + e.getMessage());
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    static Map<String, Object> currentStateForClient(Map<String, Object> state, Map<String, Object> properties) {
+        Map<String, Object> inspections = (Map<String, Object>) properties.computeIfAbsent(
+            "sentPackedInspections", key -> new LinkedHashMap<String, Object>());
+        synchronized (inspections) {
+            Map<String, Object> sessions = (Map<String, Object>) state.get("sessions");
+            inspections.keySet().retainAll(sessions.keySet());
+            Map<String, Object> filtered = new LinkedHashMap<>();
+            for (Map.Entry<String, Object> entry : sessions.entrySet()) {
+                Map<String, Object> session = new LinkedHashMap<>((Map<String, Object>) entry.getValue());
+                Object inspection = session.get("packedInspection");
+                // Inspections are immutable and replaced on each capture. Send new captures once per client.
+                if (inspection == null || inspection == inspections.get(entry.getKey())) session.remove("packedInspection");
+                if (inspection != null) inspections.put(entry.getKey(), inspection);
+                else inspections.remove(entry.getKey());
+                filtered.put(entry.getKey(), session);
+            }
+            Map<String, Object> result = new LinkedHashMap<>(state);
+            result.put("sessions", filtered);
+            return result;
         }
     }
 
@@ -355,12 +383,17 @@ public final class WsServer implements Runnable, AutoCloseable {
             SessionManager manager = sessionManager;
             if (manager == null || clients.isEmpty()) return;
             manager.getActualValues().forEach((ip, values) -> {
+                djera.session.manager.Session plc = manager.getSession(ip);
+                if (plc == null) return;
+                Object revision = Arrays.asList(plc, plc.getActualValuesRevision());
                 String json = null;
                 byte[] protobuf = null;
                 byte[] legacyProtobuf = null;
                 for (Session client : clients) {
                     try {
                         if (!client.isOpen()) continue;
+                        String revisionKey = "sentActualValues:" + ip;
+                        if (revision.equals(client.getUserProperties().get(revisionKey))) continue;
                         if (Boolean.TRUE.equals(client.getUserProperties().get("actualValuesProtobuf"))) {
                             if (Boolean.TRUE.equals(client.getUserProperties().get("actualValuesCompact"))) {
                                 if (protobuf == null) protobuf = ActualValuesEncoder.encode(ip, values, true);
@@ -381,6 +414,7 @@ public final class WsServer implements Runnable, AutoCloseable {
                             }
                             send(client, json);
                         }
+                        client.getUserProperties().put(revisionKey, revision);
                     } catch (RuntimeException e) {
                         System.err.println("actual-values send failed: " + e.getMessage());
                     }
