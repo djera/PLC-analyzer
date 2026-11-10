@@ -2,6 +2,7 @@ package djera.session.manager;
 
 import djera.analyzer.helpers.ProgramNodeParser;
 import djera.analyzer.models.Device;
+import djera.analyzer.models.HardwareConfiguration;
 import djera.analyzer.models.IecTimerInspection;
 import java.util.ArrayDeque;
 import java.util.Objects;
@@ -59,6 +60,16 @@ public class Session extends RealtimeSerializable implements Serializable, WebSt
                 && connection.deviceData.rootObject.getRelationId() == 2)
             || (rootObject != null && rootObject.getDeviceData() != null && rootObject.getDeviceData().rootObject != null
                 && rootObject.getDeviceData().rootObject.getRelationId() == 2);
+    }
+    public Map<String, Object> getNetworkData() {
+        S7CommPlusPacket packet;
+        synchronized (this) {
+            packet = connection != null && connection.deviceData != null ? connection.deviceData
+                : rootObject == null ? null : rootObject.getDeviceData();
+        }
+        Map<String, Object> result = HardwareConfiguration.network(packet);
+        result.put("ip", ip);
+        return result;
     }
 	public volatile boolean running;
 	public volatile boolean connected;

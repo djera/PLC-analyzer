@@ -65,7 +65,7 @@ test.before(async () => {
     'src/djera/analyzer/program/elements/instructions/PositiveEdgeContactElement.java',
     'src/djera/analyzer/program/elements/instructions/NormallyOpenContactElement.java',
     'src/djera/analyzer/program/elements/instructions/NormallyClosedContactElement.java',
-    'src/djera/analyzer/PLCS7PlusConn.java', 'src/djera/control/ws/WsServer.java', 'tools/SignalApiTest.java', 'tools/PackedValuesSmokeTest.java']);
+    'src/djera/analyzer/PLCS7PlusConn.java', 'src/djera/control/ws/WsServer.java', 'tools/SignalApiTest.java', 'tools/NetworkViewTest.java', 'tools/PackedValuesSmokeTest.java']);
 });
 
 function fixture() {
@@ -110,6 +110,29 @@ test('session devices deduplicate hardware constants and expose decoded names', 
   assert.match(run(java('java'), [...javaOptions, '-cp', classpath, 'SignalApiTest', 'devices']), /Device collection tests passed/);
   if (process.env.IBA_HARDWARE_DUMP) assert.match(run(java('java'), [...javaOptions, '-cp', classpath,
     'SignalApiTest', 'hardware-dump', process.env.IBA_HARDWARE_DUMP]), /compressed restoration passed/);
+});
+
+test('network view maps explicit interfaces and memberships without guessing physical links', () => {
+  const data = JSON.parse(run(java('java'), [...javaOptions, '-cp', classpath, 'NetworkViewTest']));
+  const React = require('react');
+  const { renderToStaticMarkup } = require('react-dom/server');
+  for (const folder of new Set([path.join(root, 'electron/src/iba'), wiredIba].filter(folder => fs.existsSync(path.join(folder, 'NetworkView.js'))))) {
+    const code = require('esbuild').buildSync({ entryPoints: [path.join(folder, 'NetworkView.js')], bundle: true,
+      platform: 'node', format: 'cjs', write: false, loader: { '.js': 'jsx' }, jsx: 'automatic',
+      external: ['react', 'react/jsx-runtime', 'axios', '@mui/*'] }).outputFiles[0].text;
+    const module = { exports: {} };
+    new Function('module', 'exports', 'require', code)(module, module.exports, require);
+    const markup = renderToStaticMarkup(React.createElement(module.exports.NetworkMap, { data }));
+    assert.match(markup, /PN\/IE_1/);
+    assert.match(markup, /PROFINET X1/);
+    assert.match(markup, /PROFINET X2/);
+    assert.match(markup, /Drive &lt;one&gt;/);
+    assert.match(markup, /Unassigned drive/);
+    assert.match(markup, /port neighbors and online device status are unknown/);
+    const filtered = renderToStaticMarkup(React.createElement(module.exports.NetworkMap, { data, filter: 'not-present' }));
+    assert.match(filtered, /No devices match the filter/);
+    assert.doesNotMatch(filtered, /Drive &lt;one&gt;/);
+  }
 });
 
 test('Java and generated JS agree on parallel paths, escaped SVG, and observed versus expected coil values', () => {

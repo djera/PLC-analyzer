@@ -78,6 +78,16 @@ public final class ApiServlet extends HttpServlet {
             handleMachineData(request, response);
             return;
         }
+        if ("/network".equals(request.getPathInfo())) {
+            SessionManager manager = managerSupplier.get();
+            if (manager == null) { error(response, 503, "Session manager is not ready"); return; }
+            String ip = request.getParameter("ip");
+            if (ip == null || ip.trim().isEmpty()) { error(response, 400, "ip is required"); return; }
+            Session session = manager.getSession(ip.trim());
+            if (session == null) { error(response, 404, "Unknown PLC session"); return; }
+            gson.toJson(session.getNetworkData(), response.getWriter());
+            return;
+        }
         if (!"/getSessionList".equals(request.getPathInfo()) && !"/getSignalList".equals(request.getPathInfo()) && !"/getSignalData".equals(request.getPathInfo())) {
             error(response, HttpServletResponse.SC_NOT_FOUND, "Unknown API endpoint");
             return;

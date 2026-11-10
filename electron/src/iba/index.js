@@ -19,6 +19,7 @@ import { createPeekPayload } from './peekItem';
 import SortableGroupItems, { moveGroupItem, withDefaultSubgroup } from './SortableGroupItems';
 import LiveMonitoringGraphs from './LiveMonitoringGraphs';
 import ProgramBlocks from './ProgramBlocks';
+import NetworkView from './NetworkView';
 import RecordedSessions from './RecordedSessions';
 import RecordedSignals from './RecordedSignals';
 import RecordedMonitoringGraphs from './RecordedMonitoringGraphs';
@@ -387,7 +388,7 @@ function IBA(props) {
                   </Typography>
                 </Box>
                 <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap', minWidth: 0 }}>
-                  {['address-book', 'program', 'graph', 'records'].map((view) => (
+                  {['address-book', 'program', 'network', 'graph', 'records'].map((view) => (
                     <Button key={view} variant={activeView === view ? 'contained' : 'outlined'} aria-pressed={activeView === view} onClick={() => { if (view !== activeView) setDatabaseFilter(''); setActiveView(view); }}>
                       {view === 'address-book' ? 'ADDRESS BOOK' : view.toUpperCase()}
                     </Button>
@@ -407,7 +408,7 @@ function IBA(props) {
                       '&:focus-within': { borderColor: 'primary.main', boxShadow: '0 0 0 1px #8abaff' }
                     }}>
                     <Typography component="span" sx={{ position: 'absolute', top: -9, left: 8, px: 0.5, bgcolor: 'background.paper', color: 'text.secondary', fontSize: 11 }}>
-                      {activeView === 'program' ? 'Program number or name' : 'DB number or name'}
+                      {activeView === 'network' ? 'Device name or IP' : activeView === 'program' ? 'Program number or name' : 'DB number or name'}
                     </Typography>
                     <Box
                       component="input"
@@ -461,6 +462,8 @@ function IBA(props) {
                     filter={databaseFilter}
                   />
                 )}
+                {activeView === 'network' && <NetworkView key={selectedSession || 'none'} ip={hasSelectedSession ? selectedSession : null}
+                  wsEndpoint={wsEndpoint} hasDeviceData={monitoringObjects[selectedSession]?.hasDeviceData} filter={databaseFilter} />}
                 {activeView === 'graph' && <LiveMonitoringGraphs groups={groups} readingStore={readingStore} visible />}
                 {activeView === 'records' && <RecordedMonitoringGraphs key={selectedRecordingSession?.recordingId} session={selectedRecordingSession} wsEndpoint={wsEndpoint} {...recordedSignals} />}
               </Box>
