@@ -45,6 +45,7 @@ import djera.session.manager.SessionManager;
 
 public final class ApiServlet extends HttpServlet {
     private static final long serialVersionUID = 1L;
+    private static final long MACHINE_DATA_DISCOVERY_WAIT_MILLIS = 110_000L;
     private final Supplier<SessionManager> managerSupplier;
     private final Gson gson = new GsonBuilder().serializeNulls().create();
     private final Gson dbGson = new GsonBuilder().setPrettyPrinting().create();
@@ -212,6 +213,20 @@ public final class ApiServlet extends HttpServlet {
         error(response, HttpServletResponse.SC_NOT_FOUND, "no such DB present");
     }
 
+    private boolean waitForAddressBook(Session session, long timeoutMillis) {
+        long deadline = System.currentTimeMillis() + timeoutMillis;
+        while (!Boolean.TRUE.equals(session.getMachineData().get("addressBookReady"))) {
+            if (System.currentTimeMillis() >= deadline) return false;
+            try {
+                Thread.sleep(500);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return false;
+            }
+        }
+        return true;
+    }
+
     private void handleMachineData(HttpServletRequest request, HttpServletResponse response) throws IOException {
         String ip = request.getParameter("ip");
         String format = request.getParameter("format");
@@ -224,8 +239,15 @@ public final class ApiServlet extends HttpServlet {
         }
         SessionManager manager = managerSupplier.get();
         if (manager == null) { error(response, 503, "Session manager is not ready"); return; }
-        Session session = manager.getSession(ip.trim());
-        if (session == null) { error(response, 404, "no session running"); return; }
+        String trimmedIp = ip.trim();
+        Session session = manager.getSession(trimmedIp);
+        if (session == null) {
+            session = manager.openSession(trimmedIp, trimmedIp, (short) SessionManager.DEFAULT_IBA_THREAD_TICK, true);
+            if (!waitForAddressBook(session, MACHINE_DATA_DISCOVERY_WAIT_MILLIS)) {
+                error(response, 503, "PLC session opened for " + trimmedIp + "; address book discovery still running, retry shortly");
+                return;
+            }
+        }
         Object data = session.getMachineData();
         if ("raw".equals(format)) {
             machineGson.toJson(data, response.getWriter());
