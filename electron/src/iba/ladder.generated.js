@@ -235,7 +235,7 @@ const orBits = (first, second, width) => {
     }
 
     export function writesOperand(element, pin) {
-        let direction = text(child(element, "pinDirections"), pin);
+        let direction = text(child(element, "pinDirections"), canonicalPin(element, pin));
         return (eq(text(element, "kind"), "COIL") && eq(pin, "operand")) || eq(direction, "OUTPUT") || eq(direction, "IN_OUT") || eq(direction, "RETURN");
     }
 
@@ -566,6 +566,10 @@ const orBits = (first, second, width) => {
             if (eq(output, "UNKNOWN") || timerDiagnosticsEnabled()) add(issues, text(element, "instruction") + " " + id + ": " + text(calculation, "reason"));
         }
         else if (eq(kind, "POWER_RAIL")) output = "ON";
+        else if (eq(text(element, "instruction"), "SR") || eq(text(element, "instruction"), "RS")) {
+            output = has(operand, "state") ? text(operand, "state") : "UNKNOWN";
+            condition = output;
+        }
         else if (eq(kind, "NOT")) output = invert(input);
         else if (eq(text(element, "instruction"), "--|P|--") || eq(text(element, "gate"), "PContact")) { output = input; condition = "ON"; }
         else if (eq(kind, "CONTACT")) {
@@ -610,6 +614,7 @@ const orBits = (first, second, width) => {
             if (eq(writtenKey, "")) continue;
             let stored = object();
             let state = eq(kind, "COIL") ? expected : "UNKNOWN";
+            if (eq(text(element, "instruction"), "SR") || eq(text(element, "instruction"), "RS")) state = output;
             put(stored, "state", state); put(stored, "sourceElementId", id);
             put(stored, "sourceNetworkRefId", text(network, "refId"));
             if (packedTimer(element)) {
@@ -635,6 +640,7 @@ const orBits = (first, second, width) => {
         let node = object();
         put(node, "id", id); put(node, "kind", kind); put(node, "gate", text(element, "gate"));
         put(node, "input", input); put(node, "condition", condition); put(node, "output", output);
+        put(node, "inputStates", pinStates);
         put(node, "expectedValue", expected); put(node, "negated", negated);
         put(node, "defaultedToFalse", defaultedToFalse);
         if (eq(kind, "FUNCTION") || eq(kind, "CALL")) put(node, "dataInputs", dataValues);
@@ -991,7 +997,7 @@ const orBits = (first, second, width) => {
         return "<text x=\"" + numeric(x) + "\" y=\"" + numeric(y) + "\" text-anchor=\"" + anchor + "\" fill=\"" + fill + "\" font-size=\"" + numeric(size) + "\">" + escape(value) + "</text>";
     }
 
-    export function drawInstruction(element, block, stroke, inputStroke, calculation) {
+    export function drawInstruction(element, block, stroke, inputStroke, calculation, node) {
         let half = number(block, "halfWidth"); let top = number(block, "top"); let bottom = number(block, "bottom");
         let svg = "<g font-family=\"Arial\">";
         if (has(block, "comparison")) {
@@ -1022,6 +1028,10 @@ const orBits = (first, second, width) => {
             for (let side = -1; side <= 1; side += 2) for (const entry of list(block, side < 0 ? "left" : "right")) {
                 let pin = object(entry); let x = side * half; let y = number(pin, "y");
                 let pinStroke = flag(pin, "power") ? side < 0 ? inputStroke : stroke : "#e49a16";
+                if (side < 0 && flag(pin, "power") && (eq(text(element, "instruction"), "SR") || eq(text(element, "instruction"), "RS"))) {
+                    pinStroke = wireColor("UNKNOWN");
+                    for (const inputPin of keys(child(node, "inputStates"))) if (eq(pinName(inputPin), pinName(text(pin, "name")))) pinStroke = wireColor(any(list(child(node, "inputStates"), inputPin)));
+                }
                 if (flag(element, "disableENO") && eq(pinName(text(pin, "name")), "eno")) pinStroke = "#8993a3";
                 svg += "<g transform=\"translate(0," + numeric(y) + ")\"><title>" + escape(text(pin, "name") + ": " + join(list(pin, "connections"), "; ")) + "</title>";
                 svg += "<line x1=\"" + numeric(x) + "\" x2=\"" + numeric(x + side * 18) + "\" stroke-width=\"1.5\"" + wireStyle(pinStroke) + "/>";
@@ -1036,6 +1046,7 @@ const orBits = (first, second, width) => {
                 svg += "</g>";
             }
         }
+        if (eq(text(element, "instruction"), "SR") || eq(text(element, "instruction"), "RS")) svg += "<rect x=\"" + numeric(-half) + "\" y=\"" + numeric(top) + "\" width=\"" + numeric(half * 2) + "\" height=\"" + numeric(bottom - top) + "\" fill=\"none\" stroke-width=\"2\"" + wireStyle(stroke) + "/>";
         if (eq(text(element, "instruction"), "CALCULATE") || eq(text(element, "instruction"), "OR")) svg += svgText(0, bottom + 16, "middle", "#155b8c", 11, "OUT: " + (eq(text(calculation, "status"), "OK") ? eq(text(element, "instruction"), "OR") ? text(calculation, "value") : numeric(number(calculation, "value")) : "UNKNOWN"));
         if (packedTimer(element) && timerDiagnosticsEnabled()) {
             let values = child(calculation, "values");
@@ -1127,7 +1138,7 @@ const orBits = (first, second, width) => {
                 svg += "<line x1=\"-70\" x2=\"-18\"" + wireStyle(wireColor(text(node, "input"))) + " stroke-width=\"2\"/><line x1=\"18\" x2=\"70\"" + wireStyle(stroke) + " stroke-width=\"2\"/>";
                 svg += "<path d=\"M -18 -11 V 11 M 18 -11 V 11\" stroke=\"#15212b\" stroke-width=\"2\"/>" + svgText(0, 4, "middle", "#15212b", 10, "NOT");
             }
-            else if (has(blocks, id)) svg += drawInstruction(element, child(blocks, id), stroke, wireColor(text(node, "input")), child(node, "calculation"));
+            else if (has(blocks, id)) svg += drawInstruction(element, child(blocks, id), stroke, wireColor(text(node, "input")), child(node, "calculation"), node);
             else svg += "<rect x=\"-18\" y=\"-14\" width=\"36\" height=\"28\" fill=\"#fff3d4\" stroke=\"#b67b17\"/><text text-anchor=\"middle\" y=\"4\" fill=\"#80500b\" font-size=\"11\">?</text>";
             if (!eq(kind, "OR") && !eq(kind, "NOT") && !has(blocks, id)) {
                 svg += "<g font-size=\"12\" text-anchor=\"middle\" fill=\"#007e9b\"><text y=\"-52\">" + escape(text(symbol, "address")) + "</text>";
