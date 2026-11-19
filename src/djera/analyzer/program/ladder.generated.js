@@ -561,7 +561,20 @@ const orBits = (first, second, width) => {
         let defaultedToFalse = false;
         let calculation = object();
         if (packedTimer(element)) {
-            calculation = timerReading(element, readings); output = text(calculation, "output"); condition = output;
+            calculation = timerReading(element, readings);
+            let timerInput = "UNKNOWN";
+            for (const inputPin of keys(pinStates)) if (eq(pinName(inputPin), "in")) timerInput = any(list(pinStates, inputPin));
+            if (has(dataValues, "in")) {
+                let rawInput = normalized(text(dataValues, "in"));
+                timerInput = eq(rawInput, "true") || eq(rawInput, "1") ? "ON" : eq(rawInput, "false") || eq(rawInput, "0") ? "OFF" : "UNKNOWN";
+            }
+            output = eq(text(element, "instruction"), "TON") ? timerInput : invert(timerInput); condition = output;
+            let timerValues = child(calculation, "values");
+            if (eq(timerInput, "UNKNOWN")) put(timerValues, "IN", "UNKNOWN"); else put(timerValues, "IN", eq(timerInput, "ON"));
+            if (eq(output, "UNKNOWN")) put(timerValues, "Q", "UNKNOWN"); else put(timerValues, "Q", eq(output, "ON"));
+            put(calculation, "values", timerValues); put(calculation, "output", output);
+            put(calculation, "assumed", true); put(calculation, "status", "PROVISIONAL");
+            put(calculation, "reason", "Temporary assumption: TON Q follows IN; TOF Q inverts IN. Timing is not evaluated.");
             put(samples, "$timer:" + id, copy(calculation));
             if (eq(output, "UNKNOWN") || timerDiagnosticsEnabled()) add(issues, text(element, "instruction") + " " + id + ": " + text(calculation, "reason"));
         }
@@ -641,6 +654,12 @@ const orBits = (first, second, width) => {
         put(node, "id", id); put(node, "kind", kind); put(node, "gate", text(element, "gate"));
         put(node, "input", input); put(node, "condition", condition); put(node, "output", output);
         put(node, "inputStates", pinStates);
+        if (eq(text(element, "instruction"), "SR") || eq(text(element, "instruction"), "RS")) {
+            let latchOutputs = object();
+            if (eq(output, "UNKNOWN")) put(latchOutputs, "Q", "UNKNOWN");
+            else put(latchOutputs, "Q", eq(output, "ON"));
+            put(node, "dataOutputs", latchOutputs);
+        }
         put(node, "expectedValue", expected); put(node, "negated", negated);
         put(node, "defaultedToFalse", defaultedToFalse);
         if (eq(kind, "FUNCTION") || eq(kind, "CALL")) put(node, "dataInputs", dataValues);
@@ -780,6 +799,10 @@ const orBits = (first, second, width) => {
     }
 
     export function powerPin(element, pin, output) {
+        if (eq(text(element, "instruction"), "SR") || eq(text(element, "instruction"), "RS")) {
+            if (output && eq(pinName(pin), "q")) return true;
+            if (!output && (eq(pinName(pin), "s") || eq(pinName(pin), "s1") || eq(pinName(pin), "r") || eq(pinName(pin), "r1"))) return true;
+        }
         let field = output ? "powerOutputs" : "powerInputs";
         if (!has(element, field)) return eq(pinName(pin), output ? "eno" : "en");
         for (const entry of list(element, field)) if (eq(pinName(string(entry)), pinName(pin))) return true;
