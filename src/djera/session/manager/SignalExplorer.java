@@ -31,17 +31,40 @@ public final class SignalExplorer {
                         direction = element.pinDirections.get("OUT1");
                     if (symbol == null || symbol.memAddress == null) continue;
                     boolean coil = element.kind == ProgramNode.ElementKind.COIL && "operand".equals(operand.getKey());
-                    if (coil || "OUTPUT".equals(direction) || "IN_OUT".equals(direction) || "RETURN".equals(direction))
+                    boolean latch = ("SR".equals(element.instruction) || "RS".equals(element.instruction))
+                            && "operand".equals(operand.getKey());
+                    if (coil || latch || "OUTPUT".equals(direction) || "IN_OUT".equals(direction) || "RETURN".equals(direction))
                         result.computeIfAbsent(symbol.memAddress, key -> new ArrayList<>())
                             .add(new Reference(program, network, element.id, operand.getKey()));
                 }
         return result;
     }
 
+    private static List<Reference> expandLocalWriters(List<Reference> writers) {
+        Map<String, Reference> expanded = new LinkedHashMap<>();
+        Gson gson = new Gson();
+        for (Reference writer : writers) {
+            JsonObject program = gson.toJsonTree(writer.program).getAsJsonObject();
+            JsonArray ids = new JsonArray(); ids.add(writer.elementId);
+            JsonArray plan = LadderRenderer.explorationPlan(program, gson.toJsonTree(writer.network).getAsJsonObject(), ids);
+            for (ProgramNode.Network network : writer.program.networks) for (JsonElement entry : plan) {
+                JsonObject step = entry.getAsJsonObject();
+                if (!network.refId.equals(step.get("networkRefId").getAsString())) continue;
+                for (JsonElement id : step.getAsJsonArray("writerIds")) {
+                    String elementId = id.getAsString();
+                    Reference reference = network == writer.network && elementId.equals(writer.elementId)
+                            ? writer : new Reference(writer.program, network, elementId, "operand");
+                    expanded.putIfAbsent(writer.program.relationId + "|" + network.refId + "|" + elementId + "|" + reference.pin, reference);
+                }
+            }
+        }
+        return new ArrayList<>(expanded.values());
+    }
+
     public static Set<String> dependencies(List<Reference> writers) {
         Set<String> addresses = new LinkedHashSet<>();
         Gson gson = new Gson();
-        for (Reference writer : writers) {
+        for (Reference writer : expandLocalWriters(writers)) {
             JsonObject program = gson.toJsonTree(writer.program).getAsJsonObject();
             JsonObject network = gson.toJsonTree(writer.network).getAsJsonObject();
             JsonArray ids = new JsonArray(); ids.add(writer.elementId);
@@ -63,7 +86,7 @@ public final class SignalExplorer {
     public static JsonElement render(Map<String, Object> payload) {
         Gson gson = new Gson();
         Map<String, List<Reference>> groups = new LinkedHashMap<>();
-        for (Reference writer : (List<Reference>) payload.get("writers")) {
+        for (Reference writer : expandLocalWriters((List<Reference>) payload.get("writers"))) {
             String key = writer.program.relationId + "|" + writer.network.refId;
             groups.computeIfAbsent(key, ignored -> new ArrayList<>()).add(writer);
         }

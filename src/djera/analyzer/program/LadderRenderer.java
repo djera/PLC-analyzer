@@ -303,6 +303,46 @@ public final class LadderRenderer {
         return required;
     }
 
+    public static void planNetwork(JsonObject program, JsonObject network, JsonArray writerIds, JsonArray plan, JsonObject planned) {
+        String networkId = text(network, "refId");
+        JsonObject required = requiredElements(program, network, writerIds);
+        for (String id : keys(required)) {
+            JsonObject element = child(child(network, "elements"), id);
+            for (String pin : keys(child(element, "operandRefs"))) {
+                if (writesOperand(element, pin)) continue;
+                String key = localKey(program, text(child(element, "operandRefs"), pin));
+                if (!key.startsWith("local:") || !eq(precedingWriter(program, network, id, key), "")) continue;
+                JsonObject writerNetwork = object(); String writerId = ""; double writerPosition = -1;
+                for (JsonElement candidateEntry : list(program, "networks")) {
+                    JsonObject candidate = object(candidateEntry);
+                    if (number(candidate, "position") >= number(network, "position") || number(candidate, "position") < writerPosition) continue;
+                    String candidateWriter = "";
+                    for (JsonElement order : list(candidate, "executionOrder")) {
+                        String candidateId = string(order); JsonObject candidateElement = child(child(candidate, "elements"), candidateId);
+                        for (String outputPin : keys(child(candidateElement, "operandRefs"))) {
+                            if (writesOperand(candidateElement, outputPin) && eq(localKey(program, text(child(candidateElement, "operandRefs"), outputPin)), key)) candidateWriter = candidateId;
+                        }
+                    }
+                    if (!eq(candidateWriter, "")) { writerNetwork = candidate; writerId = candidateWriter; writerPosition = number(candidate, "position"); }
+                }
+                if (!eq(writerId, "")) {
+                    JsonArray earlierIds = array(); add(earlierIds, writerId);
+                    planNetwork(program, writerNetwork, earlierIds, plan, planned);
+                }
+            }
+        }
+        if (!has(planned, networkId)) {
+            JsonObject step = object(); put(step, "networkRefId", networkId); put(step, "writerIds", array());
+            put(planned, networkId, step); add(plan, step);
+        }
+        JsonArray ids = list(child(planned, networkId), "writerIds");
+        for (JsonElement writer : writerIds) if (!contains(ids, string(writer))) add(ids, writer);
+    }
+
+    public static JsonArray explorationPlan(JsonObject program, JsonObject network, JsonArray writerIds) {
+        JsonArray plan = array(); planNetwork(program, network, writerIds, plan, object()); return plan;
+    }
+
     public static String invert(String state) {
         return eq(state, "ON") ? "OFF" : eq(state, "OFF") ? "ON" : "UNKNOWN";
     }
@@ -530,6 +570,7 @@ public final class LadderRenderer {
             put(operand, "state", text(stored, "state")); put(operand, "value", stored.get("value"));
             put(operand, "reason", eq(text(stored, "state"), "UNKNOWN") ? "Earlier coil result is unknown" : ""); put(operand, "sourceElementId", text(stored, "sourceElementId"));
             put(operand, "source", "Calculated from coil " + text(stored, "sourceElementId"));
+            put(operand, "sourceNetworkRefId", text(stored, "sourceNetworkRefId"));
             put(operand, "writerId", text(stored, "sourceElementId")); put(operand, "available", !eq(text(stored, "state"), "UNKNOWN"));
             put(operand, "lastUpdateTime", capturedAt);
         }
@@ -600,6 +641,7 @@ public final class LadderRenderer {
             JsonObject stored = object();
             String state = eq(kind, "COIL") ? expected : "UNKNOWN";
             put(stored, "state", state); put(stored, "sourceElementId", id);
+            put(stored, "sourceNetworkRefId", text(network, "refId"));
             if (packedTimer(element)) {
                 String timerPin = eq(pinName(canonicalPin(element, pin)), "q") ? "Q" : eq(pinName(canonicalPin(element, pin)), "et") ? "ET" : "";
                 if (!eq(timerPin, "") && has(child(calculation, "values"), timerPin)) {
@@ -669,10 +711,23 @@ public final class LadderRenderer {
     }
 
     public static JsonObject captureSnapshot(JsonObject program, JsonObject network, JsonArray writerIds, JsonObject readings, boolean connected, double capturedAt) {
+        JsonObject memory = object(); JsonObject result = object();
+        JsonArray plan = explorationPlan(program, network, writerIds);
+        for (JsonElement networkEntry : list(program, "networks")) {
+            JsonObject candidate = object(networkEntry);
+            for (JsonElement stepEntry : plan) {
+                JsonObject step = object(stepEntry);
+                if (eq(text(candidate, "refId"), text(step, "networkRefId"))) result = captureNetworkSnapshot(program, candidate, list(step, "writerIds"), readings, connected, capturedAt, memory);
+            }
+        }
+        if (!has(result, "nodes")) result = captureNetworkSnapshot(program, network, writerIds, readings, connected, capturedAt, memory);
+        return result;
+    }
+
+    public static JsonObject captureNetworkSnapshot(JsonObject program, JsonObject network, JsonArray writerIds, JsonObject readings, boolean connected, double capturedAt, JsonObject memory) {
         JsonObject nodes = object(); JsonObject samples = object(); JsonArray issues = array();
         JsonArray blockers = array(); JsonObject explained = object(); JsonArray connections = array();
         JsonArray dependencies = array();
-        JsonObject memory = object();
         JsonObject required = requiredElements(program, network, writerIds);
         JsonArray executionOrder = array();
         boolean ordered = length(list(network, "executionOrder")) > 0;
@@ -696,7 +751,8 @@ public final class LadderRenderer {
         for (String id : keys(nodes)) {
             String writer = text(child(child(nodes, id), "operand"), "sourceElementId");
             if (!eq(writer, "")) {
-                JsonObject dependency = object(); put(dependency, "reader", id); put(dependency, "writer", writer); add(dependencies, dependency);
+                JsonObject dependency = object(); put(dependency, "reader", id); put(dependency, "writer", writer);
+                put(dependency, "writerNetworkRefId", text(child(child(nodes, id), "operand"), "sourceNetworkRefId")); add(dependencies, dependency);
             }
             for (JsonElement entry : list(child(child(network, "elements"), id), "incoming")) {
                 if (has(nodes, text(object(entry), "fromElementId"))) add(connections, entry);
@@ -833,6 +889,18 @@ public final class LadderRenderer {
         if (eq(text(element, "kind"), "CALL") && has(element, "calleeBlockNumber")) put(result, "top", number(result, "top") - 14);
         if (!eq(text(element, "equation"), "")) put(result, "top", number(result, "top") - 16);
         double instanceLines = Math.ceil(stringLength(text(element, "instanceName")) / 26.0) + (has(element, "instanceDbNumber") ? 1 : 0);
+        JsonArray operandLabelLines = array();
+        if (eq(title, "SR") || eq(title, "RS")) {
+            JsonObject operandSymbol = child(child(program, "symbols"), text(child(element, "operandRefs"), "operand"));
+            if (!eq(text(operandSymbol, "address"), "")) add(operandLabelLines, text(operandSymbol, "address"));
+            for (JsonElement line : wrapSignal(text(operandSymbol, "name"))) if (!eq(string(line), "")) add(operandLabelLines, line);
+            for (JsonElement line : operandLabelLines) {
+                leftExtent = Math.max(leftExtent, measure(string(line), 10) / 2 + 6);
+                rightExtent = Math.max(rightExtent, measure(string(line), 10) / 2 + 6);
+            }
+        }
+        put(result, "operandLabelLines", operandLabelLines);
+        instanceLines += length(operandLabelLines);
         put(result, "topExtent", Math.max(65, -number(result, "top") + 8 + Math.max(0, instanceLines - 1) * 12));
         String cmp = comparison(title);
         if (!eq(cmp, "")) {
@@ -969,7 +1037,8 @@ public final class LadderRenderer {
             JsonArray instances = array(); if (has(element, "instanceDbNumber")) add(instances, "%DB" + numeric(number(element, "instanceDbNumber")));
             String instance = text(element, "instanceName");
             for (int offset = 0; offset < stringLength(instance); offset += 26) add(instances, slice(instance, offset, offset + 26));
-            int index = 0; for (JsonElement line : instances) { svg += svgText(0, top - 8 - (length(instances) - index - 1) * 12, "middle", index == 0 && has(element, "instanceDbNumber") ? "#1599aa" : "#155b8c", 10, string(line)); index++; }
+            for (JsonElement line : list(block, "operandLabelLines")) add(instances, line);
+            int index = 0; for (JsonElement line : instances) { svg += svgText(0, top - 8 - (length(instances) - index - 1) * 12, "middle", string(line).startsWith("%") ? "#1599aa" : "#155b8c", 10, string(line)); index++; }
             svg += "<rect x=\"" + numeric(-half) + "\" y=\"" + numeric(top) + "\" width=\"" + numeric(half * 2) + "\" height=\"" + numeric(bottom - top) + "\" fill=\"#e1e1e9\" stroke=\"#b9bcc8\"/>";
             svg += "<rect x=\"" + numeric(-half) + "\" y=\"" + numeric(top) + "\" width=\"" + numeric(half * 2) + "\" height=\"" + numeric(-14 - top) + "\" fill=\"#c8cad7\"/>";
             double titleOffset = 0;
@@ -1047,10 +1116,14 @@ public final class LadderRenderer {
             JsonObject point = child(positions, id); JsonObject element = child(elements, id);
             JsonObject symbol = child(child(program, "symbols"), text(child(element, "operandRefs"), "operand"));
             String kind = text(element, "kind"); boolean coil = eq(kind, "COIL");
+            boolean latch = eq(text(element, "instruction"), "SR") || eq(text(element, "instruction"), "RS");
             if (eq(kind, "OR")) continue;
             boolean negated = contains(list(element, "negatedPins"), "operand");
             String label = text(symbol, "name"); if (eq(label, "")) label = eq(kind, "OR") ? "" : text(element, "gate");
             String stroke = color(id, snapshot); JsonObject node = child(child(snapshot, "nodes"), id);
+            String sourceNetwork = text(child(node, "operand"), "sourceNetworkRefId");
+            String sourceElement = text(child(node, "operand"), "sourceElementId");
+            boolean externalWriter = !eq(sourceNetwork, "") && !eq(sourceNetwork, text(network, "refId")) && !eq(sourceElement, "");
             boolean pContact = eq(text(element, "instruction"), "--|P|--") || eq(text(element, "gate"), "PContact");
             String displayState = has(node, "operand") ? text(child(node, "operand"), "state") : "UNKNOWN";
             if (coil) displayState = has(node, "expectedValue") ? text(node, "expectedValue") : "UNKNOWN";
@@ -1058,11 +1131,18 @@ public final class LadderRenderer {
             String symbolStroke = eq(kind, "CONTACT") ? wireColor(displayState) : stateColor(displayState);
             if (pContact) symbolStroke = wireColor(text(node, "output"));
             svg += "<g data-element-id=\"" + escape(id) + "\" transform=\"translate(" + numeric(number(point, "x")) + "," + numeric(number(point, "y")) + ")\"";
-            if (coil) svg += " role=\"button\" tabindex=\"0\" aria-label=\"Explain coil " + escape(label) + "\" style=\"cursor:pointer\"";
+            if (externalWriter) svg += " data-writer-network=\"" + escape(sourceNetwork) + "\" data-writer-element=\"" + escape(sourceElement) + "\"";
+            if (coil || latch || externalWriter) svg += " role=\"button\" tabindex=\"0\" aria-label=\"Explain " + escape(label) + "\" style=\"cursor:pointer\"";
             svg += "><title>" + escape(text(symbol, "address") + " " + label) + "</title>";
             if (coil) svg += "<rect x=\"-30\" y=\"-65\" width=\"60\" height=\"85\" fill=\"transparent\"/>";
             if (contains(list(snapshot, "blockingContactIds"), id)) svg += "<rect x=\"-30\" y=\"-18\" width=\"60\" height=\"36\" rx=\"5\" fill=\"#edf0f3\" stroke=\"#2455ff\"/>";
             if (contains(list(snapshot, "writerIds"), id) || eq(text(snapshot, "coilId"), id)) svg += "<rect x=\"-29\" y=\"-19\" width=\"58\" height=\"38\" rx=\"5\" fill=\"#eef3ff\" stroke=\"#497bcc\"/>";
+            if (externalWriter) {
+                String sourcePosition = sourceNetwork;
+                for (JsonElement networkEntry : list(program, "networks")) if (eq(text(object(networkEntry), "refId"), sourceNetwork)) sourcePosition = numeric(number(object(networkEntry), "position"));
+                svg += "<rect x=\"-29\" y=\"-19\" width=\"58\" height=\"38\" rx=\"5\" fill=\"#eef3ff\" stroke=\"#497bcc\"/><g transform=\"translate(20,-14)\"><title>Written in network " + escape(sourcePosition) + "; open source element " + escape(sourceElement) + "</title><path d=\"M -6 1 V -5 H 0 M -3 4 V -2 H 3 M 0 7 V 1 H 6\" fill=\"none\" stroke=\"#497bcc\" stroke-width=\"1.5\"/></g>";
+                svg += svgText(34, -16, "start", "#497bcc", 10, "FC" + numeric(number(program, "blockNumber")) + " · Network " + sourcePosition);
+            }
             if (eq(kind, "CONTACT") || coil) {
                 svg += "<line x1=\"-70\" x2=\"-18\"" + wireStyle(wireColor(text(node, "input"))) + " stroke-width=\"2\"/><line x1=\"18\" x2=\"70\"" + wireStyle(stroke) + " stroke-width=\"2\"/>";
                 String path = coil ? "M -7 -12 Q -18 0 -7 12 M 7 -12 Q 18 0 7 12" : pContact ? "M -12 -11 V 11 M 12 -11 V 11" : "M -6 -11 V 11 M 6 -11 V 11";
