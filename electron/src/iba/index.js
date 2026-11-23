@@ -21,6 +21,7 @@ import LiveMonitoringGraphs from './LiveMonitoringGraphs';
 import ProgramBlocks from './ProgramBlocks';
 import NetworkView from './NetworkView';
 import FuSnapshot from './FuSnapshot';
+import FuSavedSnapshots from './FuSavedSnapshots';
 import RecordedSessions from './RecordedSessions';
 import RecordedSignals from './RecordedSignals';
 import RecordedMonitoringGraphs from './RecordedMonitoringGraphs';
@@ -390,11 +391,7 @@ function IBA(props) {
                   </Typography>
                 </Box>
                 <Box sx={{ display: 'flex', gap: 0.75, flexWrap: 'nowrap', minWidth: 0, flex: '1 1 580px', overflowX: 'auto', pt: 1, pb: 0.5, '& > button': { minWidth: 'auto', whiteSpace: 'nowrap', px: 1, flexShrink: 0 } }}>
-                  {['address-book', 'program', 'network', 'graph', 'records', 'fu'].map((view) => (
-                    <Button key={view} variant={activeView === view ? 'contained' : 'outlined'} aria-pressed={activeView === view} onClick={() => { if (view !== activeView) setDatabaseFilter(''); setActiveView(view); }}>
-                      {({ 'address-book': 'Add. book', network: 'Net', records: 'Rec', fu: 'FU' })[view] || view.toUpperCase()}
-                    </Button>
-                  ))}
+                  
 {activeView !== 'fu' && <>
                   <Box
                     component="label"
@@ -430,10 +427,17 @@ function IBA(props) {
                     Read PLC
                   </Button>
 </>}
+                  <Box sx={{ display: 'flex', gap: 0.75, ml: 'auto', flexShrink: 0, '& > button': { minWidth: 'auto', whiteSpace: 'nowrap', px: 1 } }}>
+                    {['address-book', 'program', 'network', 'graph', 'records', 'fu'].map((view) => (
+                    <Button key={view} variant={activeView === view ? 'contained' : 'outlined'} aria-pressed={activeView === view} onClick={() => { if (view !== activeView) setDatabaseFilter(''); setActiveView(view); }}>
+                      {({ 'address-book': 'Add. book', network: 'Net', records: 'Rec', fu: 'FU' })[view] || view.toUpperCase()}
+                    </Button>
+                  ))}
+                  </Box>
                 </Box>
               </Box>
               <Box sx={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
-                <Box sx={{ display: activeView === 'fu' ? 'block' : 'none', minHeight: 0, overflow: 'auto' }}><FuSnapshot sendMessage={sendMessage} connected={connected} result={fuSnapshot} history={fuHistory} catalogs={fuCatalogs} /></Box>
+                <Box sx={{ display: activeView === 'fu' ? 'block' : 'none', minHeight: 0, overflow: 'auto' }}><FuSnapshot sendMessage={sendMessage} connected={connected} result={fuSnapshot} catalogs={fuCatalogs} /></Box>
                 {activeView === 'address-book' &&
                   (Object.keys(monitoringData).length ? (
                     <MonitoringTable
@@ -544,8 +548,9 @@ function IBA(props) {
                 display: 'grid',
                 whiteSpace: 'nowrap',
                 '& .MuiTypography-root': { whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', minWidth: 0 },
-                gridTemplateRows: activeView === 'records' ? 'minmax(0, 1fr) 16px minmax(0, 1fr)' : 'fit-content(50%) 16px minmax(0, 1fr)'
+                gridTemplateRows: activeView === 'fu' ? 'minmax(0, 1fr)' : activeView === 'records' ? 'minmax(0, 1fr) 16px minmax(0, 1fr)' : 'fit-content(50%) 16px minmax(0, 1fr)'
               }}>
+              {activeView === 'fu' ? <FuSavedSnapshots sendMessage={sendMessage} connected={connected} history={fuHistory} selectedSnapshotId={fuSnapshot?.snapshotId} /> : <>
               {activeView === 'records' ? (
                 <RecordedSessions wsEndpoint={wsEndpoint} selectedRecordingId={selectedRecordingSession?.recordingId} onSelectSession={setSelectedRecordingSession} />
               ) : (
@@ -854,6 +859,7 @@ function IBA(props) {
                   </Box>
                 </Paper>
               )}
+              </>}
             </Box>
           </Box>
         </Box>

@@ -72,14 +72,14 @@ public final class LenzeSnapshotTest {
         check("E94AFH".equals(parameters.get(8).get("value")), "Firmware string is acquired");
 
         LenzeSnapshot.Request selected = request("i550-gci");
-        selected.parameters = java.util.Arrays.asList(0x100A + ":0", 0x2DDD + ":0", 0x2382 + ":5");
+        selected.parameters = java.util.Arrays.asList(0x2000 + ":4", 0x2DDD + ":0", 0x2382 + ":5");
         Map<String, Object> i550 = exchange(selected, socket -> {
             DataInputStream input = new DataInputStream(socket.getInputStream());
-            int[] indices = {0x100A, 0x2DDD, 0x2382};
+            int[] indices = {0x2000, 0x2DDD, 0x2382};
             for (int i = 0; i < indices.length; i++) {
                 byte[] query = new byte[28]; input.readFully(query);
                 check((query[1] & 255) == 0x82 && (query[12] & 255) == (indices[i] & 255) && (query[13] & 255) == (indices[i] >> 8), "i550 uses object indices directly");
-                check(query[16] == (i == 2 ? 5 : 0), "Selected subindex is encoded");
+                check(query[16] == (i == 0 ? 4 : i == 2 ? 5 : 0), "Selected firmware/MAC subindex is encoded");
                 byte[] body = new byte[i == 0 ? 27 : i == 2 ? 26 : 20];
                 body[2] = (byte) (i == 0 ? 10 : i == 2 ? 11 : 3);
                 body[4] = query[12]; body[5] = query[13]; body[8] = query[16];
@@ -97,6 +97,8 @@ public final class LenzeSnapshotTest {
         check("5.4.00".equals(i550Values.get(0).get("value")), "i550 firmware with length in GCI header");
         check("00:0A:86:01:02:03".equals(i550Values.get(2).get("value")), "i550 MAC formatting");
         check(((List<?>) i550.get("parameters")).size() == 3, "Selection retained in snapshot");
+        check(LenzeSnapshot.parameters("i550-gci").stream().anyMatch(parameter -> parameter.code == 0x2000 && parameter.subcode == 4 && parameter.defaultSelected), "Control unit firmware is the default");
+        check(LenzeSnapshot.parameters("i550-gci").stream().noneMatch(parameter -> parameter.code == 0x100A && parameter.defaultSelected), "Interface-dependent software object is optional");
 
         LenzeSnapshot.Request macRequest = request("9400-gci");
         macRequest.parameters = java.util.Collections.singletonList("13003:1");

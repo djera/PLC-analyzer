@@ -17,7 +17,7 @@ import TableHead from '@mui/material/TableHead';
 import TableRow from '@mui/material/TableRow';
 import Ipv4Input from './Ipv4Input';
 
-export default function FuSnapshot({ sendMessage, connected, result, history, catalogs }) {
+export default function FuSnapshot({ sendMessage, connected, result, catalogs }) {
   const [ip, setIp] = useState('');
   const [profile, setProfile] = useState('9400-gci');
   const [selections, setSelections] = useState({});
@@ -29,7 +29,6 @@ export default function FuSnapshot({ sendMessage, connected, result, history, ca
   const selectedParameters = selections[profile] || parameters.filter((parameter) => parameter.defaultSelected).map((parameter) => parameter.id);
   const toggleParameter = (id) => setSelections((current) => ({ ...current, [profile]: selectedParameters.includes(id) ? selectedParameters.filter((value) => value !== id) : [...selectedParameters, id] }));
   useEffect(() => { if (connected) sendMessage({ profile }, 'iba-fu-parameters'); }, [connected, profile, sendMessage]);
-  useEffect(() => { if (connected) sendMessage({}, 'iba-fu-list'); }, [connected, result?.snapshotId, sendMessage]);
   useEffect(() => {
     if (!pending) return undefined;
     if (result?.requestId === pending) { setPending(null); return undefined; }
@@ -46,22 +45,7 @@ export default function FuSnapshot({ sendMessage, connected, result, history, ca
     <Box sx={{ p: 2, overflow: 'auto', minHeight: 0 }}>
       <Typography variant="h6">FU snapshot</Typography>
       <Typography color="text.secondary" sx={{ fontSize: 13, mb: 2 }}>Read a drive once from the remote core. Results are broadcast and saved separately from PLC sessions. No live monitoring is started.</Typography>
-      <Box sx={{ display: 'flex', gap: 2, flexWrap: 'wrap' }}>
-      <Box sx={{ width: 230, flexShrink: 0 }}>
-        <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-          <Typography variant="subtitle2">Saved snapshots</Typography>
-          <Button size="small" disabled={!connected} onClick={() => sendMessage({}, 'iba-fu-list')}>Refresh</Button>
-        </Box>
-        {history?.error && <Alert severity="error">{history.error}</Alert>}
-        <Box sx={{ maxHeight: '60vh', overflow: 'auto', display: 'flex', flexDirection: 'column', gap: 0.5 }}>
-          {(history?.items || []).map((entry) => <Button key={entry.snapshotId} variant={result?.snapshotId === entry.snapshotId ? 'contained' : 'outlined'} disabled={!connected || !!pending}
-            sx={{ textTransform: 'none', textAlign: 'left', justifyContent: 'flex-start' }} onClick={() => { setError(''); sendMessage({ snapshotId: entry.snapshotId }, 'iba-fu-open'); }}>
-            <Box><Box>{entry.ip} · {entry.ok ? 'Read' : 'Failed'}</Box><Box sx={{ fontSize: 11 }}>{entry.profile}</Box><Box sx={{ fontSize: 11 }}>{new Date(entry.savedAt).toLocaleString()}</Box></Box>
-          </Button>)}
-          {!history?.items?.length && <Typography color="text.secondary" variant="caption">No saved FU snapshots.</Typography>}
-        </Box>
-      </Box>
-      <Box sx={{ flex: '1 1 320px', minWidth: 0 }}>
+      <Box sx={{ minWidth: 0 }}>
       <Box sx={{ display: 'flex', gap: 1.5, alignItems: 'center', flexWrap: 'wrap', mb: 2 }}>
         <Ipv4Input label="Drive IP address" value={ip} onChange={setIp} />
         <FormControl size="small" sx={{ minWidth: 220 }}>
@@ -103,7 +87,6 @@ export default function FuSnapshot({ sendMessage, connected, result, history, ca
         <Typography color="text.secondary" sx={{ mt: 1, fontSize: 12 }}>{result.note}</Typography>
         <Box component="details" sx={{ mt: 1 }}><summary>Raw snapshot JSON</summary><Box component="pre" sx={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', fontSize: 11 }}>{JSON.stringify(result, null, 2)}</Box></Box>
       </>}
-      </Box>
       </Box>
     </Box>
   );

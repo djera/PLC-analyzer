@@ -38,9 +38,17 @@ public final class LenzeSnapshot {
             result.add(new Parameter(profile, "MAC address · Ethernet MXI1", 13003, 1, 6, false));
             result.add(new Parameter(profile, "MAC address · Ethernet MXI2", 14003, 1, 6, false));
         } else if ("i550-gci".equals(profile)) {
-            int[] indices = {0x2DDD, 0x2B0E, 0x2D88, 0x2D89, 0x2D87, 0x6077, 0x2D4F, 0x603F, 0x1008, 0x1009, 0x100A};
-            String[] names = {"Output frequency", "Frequency setpoint", "Motor current", "Motor voltage", "DC-bus voltage", "Actual torque", "Motor thermal utilisation", "Error code", "Device name", "Hardware version", "Firmware version"};
+            int[] indices = {0x2DDD, 0x2B0E, 0x2D88, 0x2D89, 0x2D87, 0x6077, 0x2D4F, 0x603F};
+            String[] names = {"Output frequency", "Frequency setpoint", "Motor current", "Motor voltage", "DC-bus voltage", "Actual torque", "Motor thermal utilisation", "Error code"};
             for (int i = 0; i < indices.length; i++) result.add(new Parameter(profile, names[i], indices[i], 0, 1, true));
+            result.add(new Parameter(profile, "Product code", 0x2000, 1, 1, true));
+            result.add(new Parameter(profile, "Serial number", 0x2000, 2, 1, true));
+            result.add(new Parameter(profile, "Firmware version · control unit", 0x2000, 4, 1, true));
+            result.add(new Parameter(profile, "Firmware version · power unit", 0x2000, 10, 1, false));
+            result.add(new Parameter(profile, "Firmware version · network option", 0x2000, 15, 1, false));
+            result.add(new Parameter(profile, "Manufacturer device name · interface dependent", 0x1008, 0, 1, false));
+            result.add(new Parameter(profile, "Manufacturer hardware version · interface dependent", 0x1009, 0, 1, false));
+            result.add(new Parameter(profile, "Manufacturer software version · interface dependent", 0x100A, 0, 1, false));
             result.add(new Parameter(profile, "MAC address · PROFINET", 0x2382, 5, 1, false));
             result.add(new Parameter(profile, "MAC address · EtherNet/IP", 0x23A2, 5, 1, false));
         } else throw new IllegalArgumentException("Select i550 GCI or 9400 GCI");
@@ -158,7 +166,7 @@ public final class LenzeSnapshot {
             Map<String, Object> value = row(parameter.name, parameter.address, null);
             value.put("rawHex", hex(body));
             int error = unsigned16(body, 0, true);
-            if (error != 0) value.put("error", String.format("GCI error 0x%04X", error));
+            if (error != 0) value.put("error", String.format("GCI error 0x%04X", error) + (error == 0x840E ? ": unknown parameter (not exposed by this device/interface)" : ""));
             else {
                 int type = body[2] & 255; value.put("dataType", type);
                 Object raw = decodeGci(type, body);
