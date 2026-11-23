@@ -47,8 +47,8 @@ public final class LenzeSnapshot {
                 result.add(new Parameter(profile, "Hardware type · " + components[i], 203, i + 1, 1, false));
                 result.add(new Parameter(profile, "Serial number · " + components[i], 204, i + 1, 1, false));
             }
-            result.add(new Parameter(profile, "MAC address · Ethernet MXI1", 13003, 1, 6, false));
-            result.add(new Parameter(profile, "MAC address · Ethernet MXI2", 14003, 1, 6, false));
+            result.add(new Parameter(profile, "MAC address · PROFINET MXI1", 13003, 0, 1, false));
+            result.add(new Parameter(profile, "MAC address · PROFINET MXI2", 14003, 0, 1, false));
         } else if ("i550-gci".equals(profile)) {
             int[] indices = {0x2DDD, 0x2B0E, 0x2D88, 0x2D89, 0x2D87, 0x6077, 0x2D4F, 0x603F};
             String[] names = {"Output frequency", "Frequency setpoint", "Motor current", "Motor voltage", "DC-bus voltage", "Actual torque", "Motor thermal utilisation", "Error code"};
@@ -189,9 +189,13 @@ public final class LenzeSnapshot {
                 value.put("raw", raw); value.put("value", raw);
                 // Engineering scaling varies by code/firmware; expose native values explicitly.
                 value.put("unit", "native");
-                if (parameter.name.startsWith("MAC address") && parameter.count == 1 && type == 11) {
-                    int start = body.length >= 26 ? 20 : 12;
-                    value.put("value", macAddress(Arrays.copyOfRange(body, start, start + 6))); value.put("unit", "MAC");
+                if (parameter.name.startsWith("MAC address") && parameter.count == 1) {
+                    if (type == 11 && body.length == 26) {
+                        value.put("value", macAddress(Arrays.copyOfRange(body, 20, 26))); value.put("unit", "MAC");
+                    } else {
+                        value.remove("value"); value.remove("unit");
+                        value.put("error", "Expected a six-byte MAC OCTET_STRING; inspect raw response");
+                    }
                 }
             }
             return value;

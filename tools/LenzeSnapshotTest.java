@@ -149,19 +149,34 @@ public final class LenzeSnapshotTest {
         check("05.00.00.23".equals(identities.get(5).get("value")), "Communication firmware text decoded");
 
         LenzeSnapshot.Request macRequest = request("9400-gci");
-        macRequest.parameters = java.util.Collections.singletonList("13003:1");
+        macRequest.parameters = java.util.Arrays.asList("13003:0", "14003:0");
         Map<String, Object> macResult = exchange(macRequest, socket -> {
             DataInputStream input = new DataInputStream(socket.getInputStream());
-            for (int i = 0; i < 6; i++) {
+            for (int i = 0; i < 2; i++) {
                 byte[] query = new byte[28]; input.readFully(query);
-                check(query[16] == i + 1, "MAC byte subcodes 1 through 6");
-                byte[] body = new byte[20]; body[2] = 5; body[4] = query[12]; body[5] = query[13]; body[8] = query[16]; body[12] = (byte) (i + 1);
-                socket.getOutputStream().write(new byte[] {1, (byte) 0x82, (byte) 0x80, (byte) i, 20, 0, 0, 0});
+                int code = i == 0 ? 13003 : 14003;
+                check((query[1] & 255) == 0x82 && query[16] == 0 && query[17] == 0, "One read at MAC subcode zero");
+                check((query[12] & 255) == (code & 255) && (query[13] & 255) == (code >> 8), "Correct MXI MAC code");
+                byte[] body = new byte[26]; body[2] = 11; body[4] = query[12]; body[5] = query[13]; body[11] = 6;
+                System.arraycopy(new byte[] {0,10,(byte) 134,1,2,(byte) (3 + i)}, 0, body, 20, 6);
+                // Cover both GCI framing variants: full length, or a standard area followed by a string.
+                socket.getOutputStream().write(new byte[] {1, (byte) 0x82, (byte) 0x80, (byte) i, (byte) (i == 0 ? 26 : 20), 0, 0, 0});
                 socket.getOutputStream().write(body);
             }
             check(input.read() == -1, "MAC snapshot closes");
         });
-        check("01:02:03:04:05:06".equals(((List<Map<String, Object>>) macResult.get("values")).get(0).get("value")), "9400 MAC aggregates six bytes");
+        List<Map<String, Object>> macValues = (List<Map<String, Object>>) macResult.get("values");
+        check(macValues.size() == 2 && "00:0A:86:01:02:03".equals(macValues.get(0).get("value")), "MXI1 MAC OCTET_STRING formatted");
+        check("00:0A:86:01:02:04".equals(macValues.get(1).get("value")), "MXI2 MAC OCTET_STRING formatted");
+
+        LenzeSnapshot.Request invalidMac = request("9400-gci"); invalidMac.parameters = java.util.Collections.singletonList("14003:0");
+        Map<String, Object> shortMac = exchange(invalidMac, socket -> {
+            byte[] query = new byte[28]; new DataInputStream(socket.getInputStream()).readFully(query);
+            byte[] body = new byte[25]; body[2] = 11; body[4] = query[12]; body[5] = query[13]; body[11] = 5;
+            socket.getOutputStream().write(new byte[] {1, (byte) 0x82, (byte) 0x80, 0, 25, 0, 0, 0}); socket.getOutputStream().write(body);
+        });
+        Map<String, Object> shortValue = ((List<Map<String, Object>>) shortMac.get("values")).get(0);
+        check(shortValue.containsKey("error") && !shortValue.containsKey("value"), "Short MAC must not produce a fabricated address");
 
         LenzeSnapshot.Request rejected = request("i550-modbus");
         try { rejected.validate(); throw new AssertionError("Modbus accepted"); } catch (IllegalArgumentException expected) { }
