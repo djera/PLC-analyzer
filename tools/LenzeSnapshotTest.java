@@ -100,6 +100,32 @@ public final class LenzeSnapshotTest {
         check(LenzeSnapshot.parameters("i550-gci").stream().anyMatch(parameter -> parameter.code == 0x2000 && parameter.subcode == 4 && parameter.defaultSelected), "Control unit firmware is the default");
         check(LenzeSnapshot.parameters("i550-gci").stream().noneMatch(parameter -> parameter.code == 0x100A && parameter.defaultSelected), "Interface-dependent software object is optional");
 
+        int[] identificationSubcodes = {4, 5, 10, 11, 14, 15, 17};
+        LenzeSnapshot.Request identification = request("i550-gci");
+        identification.parameters = new java.util.ArrayList<>();
+        for (int subcode : identificationSubcodes) {
+            identification.parameters.add("8192:" + subcode);
+            check(LenzeSnapshot.parameters("i550-gci").stream().anyMatch(parameter -> parameter.code == 0x2000 && parameter.subcode == subcode && parameter.defaultSelected), "Identification subcode selected by default: " + subcode);
+        }
+        Map<String, Object> identityResult = exchange(identification, socket -> {
+            DataInputStream input = new DataInputStream(socket.getInputStream());
+            String[] identities = {"07.00.01.12", "IOFW51AR70", "00248", "IDFW5CXXXX", "", "05.00.00.23", ""};
+            for (int i = 0; i < identificationSubcodes.length; i++) {
+                byte[] query = new byte[28]; input.readFully(query);
+                check(query[12] == 0 && query[13] == 32 && query[16] == identificationSubcodes[i], "Exact i550 identification index/subindex");
+                byte[] text = identities[i].getBytes(java.nio.charset.StandardCharsets.ISO_8859_1);
+                byte[] body = new byte[20 + text.length]; body[2] = 10; body[5] = 32; body[8] = query[16];
+                System.arraycopy(text, 0, body, 20, text.length);
+                socket.getOutputStream().write(new byte[] {1, (byte) 0x82, (byte) 0x80, (byte) i, (byte) body.length, 0, 0, 0});
+                socket.getOutputStream().write(body);
+            }
+            check(input.read() == -1, "Identification-only snapshot closes");
+        });
+        List<Map<String, Object>> identities = (List<Map<String, Object>>) identityResult.get("values");
+        check(identities.size() == 7 && "07.00.01.12".equals(identities.get(0).get("value")), "CU firmware text decoded");
+        check("".equals(identities.get(4).get("value")) && "".equals(identities.get(6).get("value")), "Empty identification remains empty");
+        check("05.00.00.23".equals(identities.get(5).get("value")), "Communication firmware text decoded");
+
         LenzeSnapshot.Request macRequest = request("9400-gci");
         macRequest.parameters = java.util.Collections.singletonList("13003:1");
         Map<String, Object> macResult = exchange(macRequest, socket -> {

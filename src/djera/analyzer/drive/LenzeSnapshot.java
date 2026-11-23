@@ -44,8 +44,12 @@ public final class LenzeSnapshot {
             result.add(new Parameter(profile, "Product code", 0x2000, 1, 1, true));
             result.add(new Parameter(profile, "Serial number", 0x2000, 2, 1, true));
             result.add(new Parameter(profile, "Firmware version · control unit", 0x2000, 4, 1, true));
-            result.add(new Parameter(profile, "Firmware version · power unit", 0x2000, 10, 1, false));
-            result.add(new Parameter(profile, "Firmware version · network option", 0x2000, 15, 1, false));
+            result.add(new Parameter(profile, "Firmware type · control unit", 0x2000, 5, 1, true));
+            result.add(new Parameter(profile, "Firmware version · power unit", 0x2000, 10, 1, true));
+            result.add(new Parameter(profile, "Firmware type · power unit", 0x2000, 11, 1, true));
+            result.add(new Parameter(profile, "Firmware version · module", 0x2000, 14, 1, true));
+            result.add(new Parameter(profile, "Firmware version · network option", 0x2000, 15, 1, true));
+            result.add(new Parameter(profile, "Firmware subtype · control unit", 0x2000, 17, 1, true));
             result.add(new Parameter(profile, "Manufacturer device name · interface dependent", 0x1008, 0, 1, false));
             result.add(new Parameter(profile, "Manufacturer hardware version · interface dependent", 0x1009, 0, 1, false));
             result.add(new Parameter(profile, "Manufacturer software version · interface dependent", 0x100A, 0, 1, false));
