@@ -87,6 +87,15 @@ public final class WsServer implements Runnable, AutoCloseable {
     public WsServer(int port) {
         if (port < 1 || port > 65535) throw new IllegalArgumentException("ws-port must be between 1 and 65535");
         registerHandler("pong", (session, message) -> { });
+        registerHandler("iba-fu-parameters", (session, message) -> {
+            Map<String, Object> envelope = new LinkedHashMap<>();
+            envelope.put("identifier", "fu-parameters");
+            try {
+                String profile = message.data.getAsJsonObject().get("profile").getAsString();
+                envelope.put("profile", profile); envelope.put("data", LenzeSnapshot.parameters(profile));
+            } catch (RuntimeException error) { envelope.put("error", error.getMessage()); }
+            send(session, gson.toJson(envelope));
+        });
         registerHandler("iba-fu-snapshot", (session, message) -> {
             LenzeSnapshot.Request request = null;
             try {

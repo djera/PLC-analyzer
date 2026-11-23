@@ -102,7 +102,7 @@ const getSessionObservedObjects = (ip, monitoring, data) => {
 };
 function IBA(props) {
   const { embedded: embeddedInInfotainment = false } = props;
-  const { sendMessage, sendPacket, sessions, groups, setGroups, observingResponses, programResponses, fuSnapshot, fuHistory, connected, incomingKBps, ws, clientUUID, readingStore, cacheLoading, cacheProgress, wsEndpoint } =
+  const { sendMessage, sendPacket, sessions, groups, setGroups, observingResponses, programResponses, fuSnapshot, fuHistory, fuCatalogs, connected, incomingKBps, ws, clientUUID, readingStore, cacheLoading, cacheProgress, wsEndpoint } =
     useIbaWebSocket();
   const [monitoringObjects, setMonitoringObjects] = useState({});
   const [selectedSession, setSelectedSession] = useState(null);
@@ -433,7 +433,7 @@ function IBA(props) {
                 </Box>
               </Box>
               <Box sx={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
-                <Box sx={{ display: activeView === 'fu' ? 'block' : 'none', minHeight: 0, overflow: 'auto' }}><FuSnapshot sendMessage={sendMessage} connected={connected} result={fuSnapshot} history={fuHistory} /></Box>
+                <Box sx={{ display: activeView === 'fu' ? 'block' : 'none', minHeight: 0, overflow: 'auto' }}><FuSnapshot sendMessage={sendMessage} connected={connected} result={fuSnapshot} history={fuHistory} catalogs={fuCatalogs} /></Box>
                 {activeView === 'address-book' &&
                   (Object.keys(monitoringData).length ? (
                     <MonitoringTable

@@ -7,7 +7,8 @@ import FormControl from '@mui/material/FormControl';
 import InputLabel from '@mui/material/InputLabel';
 import Select from '@mui/material/Select';
 import MenuItem from '@mui/material/MenuItem';
-import TextField from '@mui/material/TextField';
+import Checkbox from '@mui/material/Checkbox';
+import FormControlLabel from '@mui/material/FormControlLabel';
 import Alert from '@mui/material/Alert';
 import Table from '@mui/material/Table';
 import TableBody from '@mui/material/TableBody';
@@ -16,14 +17,18 @@ import TableHead from '@mui/material/TableHead';
 import TableRow from '@mui/material/TableRow';
 import Ipv4Input from './Ipv4Input';
 
-export default function FuSnapshot({ sendMessage, connected, result, history }) {
+export default function FuSnapshot({ sendMessage, connected, result, history, catalogs }) {
   const [ip, setIp] = useState('');
   const [profile, setProfile] = useState('9400-gci');
-  const [unitId, setUnitId] = useState('1');
+  const [selections, setSelections] = useState({});
   const [pending, setPending] = useState(null);
   const [error, setError] = useState('');
   const validIp = /^(\d{1,3}\.){3}\d{1,3}$/.test(ip) && ip.split('.').every((part) => Number(part) <= 255);
-  const validUnit = /^\d{1,3}$/.test(unitId) && Number(unitId) <= 255;
+  const catalog = catalogs?.[profile];
+  const parameters = catalog?.items || [];
+  const selectedParameters = selections[profile] || parameters.filter((parameter) => parameter.defaultSelected).map((parameter) => parameter.id);
+  const toggleParameter = (id) => setSelections((current) => ({ ...current, [profile]: selectedParameters.includes(id) ? selectedParameters.filter((value) => value !== id) : [...selectedParameters, id] }));
+  useEffect(() => { if (connected) sendMessage({ profile }, 'iba-fu-parameters'); }, [connected, profile, sendMessage]);
   useEffect(() => { if (connected) sendMessage({}, 'iba-fu-list'); }, [connected, result?.snapshotId, sendMessage]);
   useEffect(() => {
     if (!pending) return undefined;
@@ -34,7 +39,7 @@ export default function FuSnapshot({ sendMessage, connected, result, history }) 
   const capture = () => {
     const requestId = uuidv4();
     setError('');
-    if (sendMessage({ ip, profile, unitId: Number(unitId), requestId }, 'iba-fu-snapshot')) setPending(requestId);
+    if (sendMessage({ ip, profile, parameters: selectedParameters, requestId }, 'iba-fu-snapshot')) setPending(requestId);
     else setError('Core connection is unavailable.');
   };
   return (
@@ -62,14 +67,26 @@ export default function FuSnapshot({ sendMessage, connected, result, history }) 
         <FormControl size="small" sx={{ minWidth: 220 }}>
           <InputLabel id="fu-profile-label">Drive / protocol</InputLabel>
           <Select labelId="fu-profile-label" label="Drive / protocol" value={profile} onChange={(event) => setProfile(event.target.value)} disabled={!!pending}>
-            <MenuItem value="i550-modbus">i550 · Modbus TCP</MenuItem>
+            <MenuItem value="i550-gci">i550 · GCI</MenuItem>
             <MenuItem value="9400-gci">9400 · GCI</MenuItem>
           </Select>
         </FormControl>
-        {profile === 'i550-modbus' && <TextField label="Unit ID" value={unitId} onChange={(event) => setUnitId(event.target.value)} size="small" sx={{ width: 95 }} disabled={!!pending} />}
-        <Button variant="contained" onClick={capture} disabled={!connected || !validIp || (profile === 'i550-modbus' && !validUnit) || !!pending}>{pending ? 'Reading…' : 'Snapshot'}</Button>
+        <Button variant="contained" onClick={capture} disabled={!connected || !validIp || !selectedParameters.length || !!pending}>{pending ? 'Reading…' : 'Snapshot'}</Button>
       </Box>
-      <Typography color="text.secondary" sx={{ fontSize: 12, mb: 1 }}>{profile === '9400-gci' ? 'Requires a reachable GCI parameter service on the drive. Values are displayed in native parameter units; raw bytes are included for verification.' : 'Requires Modbus TCP enabled on the drive. Frequency is shown in Hz; other registers remain raw until scaling is verified.'}</Typography>
+      <Typography color="text.secondary" sx={{ fontSize: 12, mb: 1 }}>Requires a reachable GCI parameter service on the drive. Values are in native parameter units; raw bytes are included for verification. MAC parameters depend on the installed communication interface.</Typography>
+      {catalog?.error && <Alert severity="error">{catalog.error}</Alert>}
+      {!catalog && <Typography variant="caption">{connected ? 'Loading parameters from core…' : 'Connect to the core to load parameters.'}</Typography>}
+      <Box sx={{ mb: 2 }}>
+        <Typography variant="subtitle2">Parameters to read · {selectedParameters.length} selected</Typography>
+        <Button size="small" disabled={!!pending || !parameters.length} onClick={() => setSelections((current) => ({ ...current, [profile]: parameters.filter((parameter) => parameter.defaultSelected).map((parameter) => parameter.id) }))}>Defaults</Button>
+        <Button size="small" disabled={!!pending || !parameters.length} onClick={() => setSelections((current) => ({ ...current, [profile]: parameters.map((parameter) => parameter.id) }))}>All</Button>
+        <Button size="small" disabled={!!pending} onClick={() => setSelections((current) => ({ ...current, [profile]: [] }))}>None</Button>
+        <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(230px, 1fr))' }}>
+          {parameters.map((parameter) => <FormControlLabel key={parameter.id} sx={{ '& .MuiFormControlLabel-label': { fontSize: 12 } }}
+            control={<Checkbox size="small" checked={selectedParameters.includes(parameter.id)} onChange={() => toggleParameter(parameter.id)} disabled={!!pending} />}
+            label={`${parameter.name} (${parameter.address})`} />)}
+        </Box>
+      </Box>
       {error && <Alert severity="error">{error}</Alert>}
       {result && <>
         <Typography sx={{ mt: 2 }}>{result.ip} · {result.profile} · {new Date(result.completedAt).toLocaleString()}</Typography>

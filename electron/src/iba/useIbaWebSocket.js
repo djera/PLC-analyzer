@@ -23,6 +23,7 @@ export default function useIbaWebSocket() {
   const [clientUUID] = useState(() => uuidv4());
   const [fuSnapshot, setFuSnapshot] = useState(null);
   const [fuHistory, setFuHistory] = useState({ items: [], error: '' });
+  const [fuCatalogs, setFuCatalogs] = useState({});
   const [currentSchema] = useState(0);
   const [sessions, setSessions] = useState({});
   const [groups, setGroups] = useState([]);
@@ -220,6 +221,10 @@ export default function useIbaWebSocket() {
           }
           return;
         }
+        if (message?.identifier === 'fu-parameters') {
+          if (message.profile) setFuCatalogs((current) => ({ ...current, [message.profile]: { items: message.data || [], error: message.error || '' } }));
+          return;
+        }
         if (message?.identifier === 'fu-snapshot-list') {
           setFuHistory({ items: message.data || [], error: message.error || '' });
           return;
@@ -338,6 +343,7 @@ export default function useIbaWebSocket() {
     programResponses,
     fuSnapshot,
     fuHistory,
+    fuCatalogs,
     ws,
     connected,
     incomingKBps,

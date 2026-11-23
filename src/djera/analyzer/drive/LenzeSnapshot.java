@@ -13,27 +13,73 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
-/** One-shot, read-only Modbus TCP or GCI diagnostic connection. */
+/** One-shot, read-only GCI diagnostic connection. */
 public final class LenzeSnapshot {
     private LenzeSnapshot() { }
+
+    public static final class Parameter {
+        public final String id, name, address;
+        public final int code, subcode, count;
+        public final boolean defaultSelected;
+        Parameter(String profile, String name, int code, int subcode, int count, boolean selected) {
+            this.code = code; this.subcode = subcode; this.count = count; this.name = name; this.defaultSelected = selected;
+            this.id = code + ":" + subcode;
+            this.address = ("9400-gci".equals(profile) ? String.format("C%05d/%d", code, subcode) : String.format("0x%04X:%03d", code, subcode))
+                    + (count > 1 ? "…" + (subcode + count - 1) : "");
+        }
+    }
+
+    public static List<Parameter> parameters(String profile) {
+        List<Parameter> result = new ArrayList<>();
+        if ("9400-gci".equals(profile)) {
+            int[] codes = {51, 52, 53, 54, 61, 168, 183, 200, 99};
+            String[] names = {"Actual speed", "Motor voltage", "DC-bus voltage", "Motor current", "Heatsink temperature", "Error number", "Device status", "Product type", "Firmware version"};
+            for (int i = 0; i < codes.length; i++) result.add(new Parameter(profile, names[i], codes[i], 0, 1, true));
+            result.add(new Parameter(profile, "MAC address · Ethernet MXI1", 13003, 1, 6, false));
+            result.add(new Parameter(profile, "MAC address · Ethernet MXI2", 14003, 1, 6, false));
+        } else if ("i550-gci".equals(profile)) {
+            int[] indices = {0x2DDD, 0x2B0E, 0x2D88, 0x2D89, 0x2D87, 0x6077, 0x2D4F, 0x603F, 0x1008, 0x1009, 0x100A};
+            String[] names = {"Output frequency", "Frequency setpoint", "Motor current", "Motor voltage", "DC-bus voltage", "Actual torque", "Motor thermal utilisation", "Error code", "Device name", "Hardware version", "Firmware version"};
+            for (int i = 0; i < indices.length; i++) result.add(new Parameter(profile, names[i], indices[i], 0, 1, true));
+            result.add(new Parameter(profile, "MAC address · PROFINET", 0x2382, 5, 1, false));
+            result.add(new Parameter(profile, "MAC address · EtherNet/IP", 0x23A2, 5, 1, false));
+        } else throw new IllegalArgumentException("Select i550 GCI or 9400 GCI");
+        return result;
+    }
+
+    private static List<Parameter> selectedParameters(Request request) {
+        List<Parameter> catalog = parameters(request.profile);
+        if (request.parameters == null) {
+            catalog.removeIf(parameter -> !parameter.defaultSelected); return catalog;
+        }
+        if (request.parameters.isEmpty() || request.parameters.size() > catalog.size()) throw new IllegalArgumentException("Select at least one parameter");
+        List<Parameter> selected = new ArrayList<>();
+        java.util.Set<String> seen = new java.util.HashSet<>();
+        for (String id : request.parameters) {
+            Parameter match = null;
+            for (Parameter parameter : catalog) if (parameter.id.equals(id)) match = parameter;
+            if (match == null || !seen.add(id)) throw new IllegalArgumentException("Invalid or duplicate parameter: " + id);
+            selected.add(match);
+        }
+        return selected;
+    }
 
     public static final class Request {
         public String ip;
         public String profile;
         public String requestId;
-        public int unitId = 1;
+        public List<String> parameters;
 
         public void validate() {
             if (ip == null || !ip.matches("[0-9]{1,3}(\\.[0-9]{1,3}){3}")) throw new IllegalArgumentException("A drive IPv4 address is required");
             for (String part : ip.split("\\.")) if (Integer.parseInt(part) > 255) throw new IllegalArgumentException("Invalid drive IPv4 address");
-            if (!"i550-modbus".equals(profile) && !"9400-gci".equals(profile)) throw new IllegalArgumentException("Select i550 Modbus TCP or 9400 GCI");
-            if (unitId < 0 || unitId > 255) throw new IllegalArgumentException("Modbus unit ID must be 0–255");
+            selectedParameters(this);
             if (requestId == null || requestId.isEmpty() || requestId.length() > 100) throw new IllegalArgumentException("requestId is required");
         }
     }
 
     public static Map<String, Object> read(Request request) {
-        return read(request, "i550-modbus".equals(request.profile) ? 502 : 9410);
+        return read(request, 9410);
     }
 
     static Map<String, Object> read(Request request, int port) {
@@ -42,6 +88,8 @@ public final class LenzeSnapshot {
         result.put("requestId", request.requestId);
         result.put("ip", request.ip);
         result.put("profile", request.profile);
+        List<Parameter> selected = selectedParameters(request);
+        result.put("parameters", selected);
         result.put("startedAt", System.currentTimeMillis());
         result.put("modelVerified", false);
         List<Map<String, Object>> values = new ArrayList<>();
@@ -50,8 +98,7 @@ public final class LenzeSnapshot {
         try (Socket socket = new Socket()) {
             socket.connect(new InetSocketAddress(request.ip, port), 2500);
             socket.setSoTimeout(2500);
-            if ("i550-modbus".equals(request.profile)) readModbus(socket, request.unitId, values);
-            else readGci(socket, values);
+            readGci(socket, selected, values);
             result.put("ok", values.stream().anyMatch(value -> !value.containsKey("error")));
         } catch (IOException e) {
             result.put("ok", false);
@@ -62,45 +109,42 @@ public final class LenzeSnapshot {
         return result;
     }
 
-    private static void readModbus(Socket socket, int unit, List<Map<String, Object>> values) throws IOException {
-        // FC03, register 42001 -> zero-based holding-register offset 2000; 13 words.
-        byte[] request = {0, 1, 0, 0, 0, 6, (byte) unit, 3, 7, (byte) 208, 0, 13};
-        socket.getOutputStream().write(request);
+    private static void readGci(Socket socket, List<Parameter> parameters, List<Map<String, Object>> values) throws IOException {
+        // Service 0x82: 9400 uses C-codes; i-series uses object indices in the same P1 field.
+        long deadline = System.nanoTime() + 12000000000L;
         DataInputStream input = new DataInputStream(socket.getInputStream());
-        byte[] header = new byte[7]; input.readFully(header);
-        int length = unsigned16(header, 4, false);
-        if (unsigned16(header, 0, false) != 1 || unsigned16(header, 2, false) != 0 || (header[6] & 255) != unit || length < 3 || length > 254)
-            throw new IOException("Invalid Modbus response header");
-        byte[] body = new byte[length - 1]; input.readFully(body);
-        if ((body[0] & 255) == 131) throw new IOException("Modbus exception " + (body[1] & 255));
-        if (body.length != 28 || body[0] != 3 || (body[1] & 255) != 26) throw new IOException("Invalid Modbus register response");
-        String[] names = {"AC drive status word", "Output frequency", "Error code", "Drive status", "Motor voltage (raw)", "Motor current (raw)",
-            "Current actual value (raw)", "Apparent power high word", "Apparent power low word", "Actual value (raw)", "DC-bus voltage (raw)", "Digital inputs", "Torque actual value (raw)"};
-        for (int i = 0; i < names.length; i++) {
-            int raw = unsigned16(body, 2 + i * 2, false);
-            Map<String, Object> value = row(names[i], "HR" + (42001 + i), raw);
-            if (i == 1) { value.put("value", raw / 100.0); value.put("unit", "Hz"); }
-            else value.put("value", raw);
-            value.put("rawHex", String.format("%04X", raw));
-            values.add(value);
+        int transaction = 0;
+        for (Parameter parameter : parameters) {
+            List<Map<String, Object>> parts = new ArrayList<>();
+            for (int offset = 0; offset < parameter.count; offset++) {
+                if (Thread.currentThread().isInterrupted() || System.nanoTime() >= deadline) throw new IOException("Drive snapshot deadline exceeded");
+                parts.add(readGciParameter(socket, input, parameter, parameter.subcode + offset, transaction++));
+            }
+            if (parameter.count == 1) values.add(parts.get(0));
+            else {
+                Map<String, Object> value = row(parameter.name, parameter.address, parts);
+                byte[] mac = new byte[6]; boolean valid = true;
+                for (int i = 0; i < parts.size(); i++) {
+                    Object raw = parts.get(i).get("raw");
+                    if (parts.get(i).containsKey("error") || !(raw instanceof Number) || ((Number) raw).longValue() < 0 || ((Number) raw).longValue() > 255) valid = false;
+                    else mac[i] = ((Number) raw).byteValue();
+                }
+                if (valid) { value.put("value", macAddress(mac)); value.put("unit", "MAC"); }
+                else value.put("error", "MAC address unavailable for this interface; inspect raw parameter results");
+                if (valid) value.put("rawHex", hex(mac)); values.add(value);
+            }
         }
     }
 
-    private static void readGci(Socket socket, List<Map<String, Object>> values) throws IOException {
-        // E94AYCEN read-parameter service 0x82; never send service 0x83 (write).
-        int[] codes = {51, 52, 53, 54, 61, 168, 183, 200};
-        String[] names = {"Actual speed", "Motor voltage", "DC-bus voltage", "Motor current", "Heatsink temperature", "Error number", "Device status", "Product type"};
-        long deadline = System.nanoTime() + 12000000000L;
-        DataInputStream input = new DataInputStream(socket.getInputStream());
-        for (int i = 0; i < codes.length; i++) {
-            if (Thread.currentThread().isInterrupted() || System.nanoTime() >= deadline) throw new IOException("Drive snapshot deadline exceeded");
+    private static Map<String, Object> readGciParameter(Socket socket, DataInputStream input, Parameter parameter, int subcode, int transaction) throws IOException {
             byte[] request = new byte[28];
-            request[0] = 1; request[1] = (byte) 0x82; request[3] = (byte) i; request[4] = 20;
-            request[12] = (byte) codes[i]; request[13] = (byte) (codes[i] >> 8);
+            request[0] = 1; request[1] = (byte) 0x82; request[3] = (byte) transaction; request[4] = 20;
+            request[12] = (byte) parameter.code; request[13] = (byte) (parameter.code >> 8);
+            request[16] = (byte) subcode; request[17] = (byte) (subcode >> 8);
             socket.getOutputStream().write(request);
             byte[] header = new byte[8]; input.readFully(header);
             int length = unsigned16(header, 4, true);
-            if (header[0] != 1 || (header[1] & 255) != 0x82 || (header[2] & 255) != 0x80 || (header[3] & 255) != i || length < 20 || length > 1024)
+            if (header[0] != 1 || (header[1] & 255) != 0x82 || (header[2] & 255) != 0x80 || (header[3] & 255) != transaction || length < 20 || length > 1024)
                 throw new IOException("Invalid GCI read response header");
             byte[] body = new byte[length]; input.readFully(body);
             if ((body[2] & 255) == 10 || (body[2] & 255) == 11) {
@@ -110,8 +154,8 @@ public final class LenzeSnapshot {
                     input.readFully(body, previousLength, body.length - previousLength);
                 }
             }
-            if (unsigned16(body, 4, true) != codes[i] || unsigned16(body, 8, true) != 0) throw new IOException("GCI parameter response mismatch");
-            Map<String, Object> value = row(names[i], String.format("C%05d/0", codes[i]), null);
+            if (unsigned16(body, 4, true) != parameter.code || unsigned16(body, 8, true) != subcode) throw new IOException("GCI parameter response mismatch");
+            Map<String, Object> value = row(parameter.name, parameter.address, null);
             value.put("rawHex", hex(body));
             int error = unsigned16(body, 0, true);
             if (error != 0) value.put("error", String.format("GCI error 0x%04X", error));
@@ -121,9 +165,18 @@ public final class LenzeSnapshot {
                 value.put("raw", raw); value.put("value", raw);
                 // Engineering scaling varies by code/firmware; expose native values explicitly.
                 value.put("unit", "native");
+                if (parameter.name.startsWith("MAC address") && parameter.count == 1 && type == 11) {
+                    int start = body.length >= 26 ? 20 : 12;
+                    value.put("value", macAddress(Arrays.copyOfRange(body, start, start + 6))); value.put("unit", "MAC");
+                }
             }
-            values.add(value);
-        }
+            return value;
+    }
+
+    private static String macAddress(byte[] bytes) {
+        StringBuilder value = new StringBuilder();
+        for (byte octet : bytes) { if (value.length() > 0) value.append(':'); value.append(String.format("%02X", octet & 255)); }
+        return value.toString();
     }
 
     private static Object decodeGci(int type, byte[] body) {
@@ -140,6 +193,7 @@ public final class LenzeSnapshot {
             case 9: float number = buffer.getFloat(12); return Float.isFinite(number) ? number : "UNKNOWN";
             case 10:
                 int count = body[11] & 255;
+                if (count == 0) count = body.length - 20;
                 return count <= body.length - 20 ? new String(body, 20, count, StandardCharsets.ISO_8859_1).replace("\u0000", "") : "UNKNOWN";
             default: return hex(Arrays.copyOfRange(body, 12, body.length));
         }
