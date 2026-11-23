@@ -2,7 +2,7 @@ import { useRef } from 'react';
 import PropTypes from 'prop-types';
 import { Box, Typography } from '@mui/material';
 
-function Ipv4Input({ value, onChange }) {
+function Ipv4Input({ value, onChange, label = 'PLC IP address' }) {
   const inputs = useRef([]);
   const parts = value.split('.');
   while (parts.length < 4) parts.push('');
@@ -21,12 +21,14 @@ function Ipv4Input({ value, onChange }) {
   return (
     <Box
       role="group"
-      aria-label="PLC IPv4 address"
+      aria-label={label}
       sx={{
         position: 'relative',
         display: 'flex',
         alignItems: 'center',
         width: 180,
+        minWidth: 124,
+        flex: '0 1 180px',
         height: 40,
         px: 0.5,
         border: '1px solid #617189',
@@ -34,10 +36,10 @@ function Ipv4Input({ value, onChange }) {
         '&:focus-within': { borderColor: 'primary.main', boxShadow: '0 0 0 1px #8abaff' }
       }}>
       <Typography component="span" sx={{ position: 'absolute', top: -9, left: 8, px: 0.5, bgcolor: 'background.paper', color: 'text.secondary', fontSize: 11 }}>
-        PLC IP address
+        {label}
       </Typography>
       {parts.map((part, index) => (
-        <Box key={index} sx={{ display: 'flex', alignItems: 'center', minWidth: 0 }}>
+        <Box key={index} sx={{ display: 'flex', alignItems: 'center', minWidth: 0, flex: 1 }}>
           {index > 0 && (
             <Box component="span" aria-hidden="true" sx={{ color: 'text.secondary' }}>
               .

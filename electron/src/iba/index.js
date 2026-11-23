@@ -20,6 +20,7 @@ import SortableGroupItems, { moveGroupItem, withDefaultSubgroup } from './Sortab
 import LiveMonitoringGraphs from './LiveMonitoringGraphs';
 import ProgramBlocks from './ProgramBlocks';
 import NetworkView from './NetworkView';
+import FuSnapshot from './FuSnapshot';
 import RecordedSessions from './RecordedSessions';
 import RecordedSignals from './RecordedSignals';
 import RecordedMonitoringGraphs from './RecordedMonitoringGraphs';
@@ -101,7 +102,7 @@ const getSessionObservedObjects = (ip, monitoring, data) => {
 };
 function IBA(props) {
   const { embedded: embeddedInInfotainment = false } = props;
-  const { sendMessage, sendPacket, sessions, groups, setGroups, observingResponses, programResponses, connected, incomingKBps, ws, clientUUID, readingStore, cacheLoading, cacheProgress, wsEndpoint } =
+  const { sendMessage, sendPacket, sessions, groups, setGroups, observingResponses, programResponses, fuSnapshot, fuHistory, connected, incomingKBps, ws, clientUUID, readingStore, cacheLoading, cacheProgress, wsEndpoint } =
     useIbaWebSocket();
   const [monitoringObjects, setMonitoringObjects] = useState({});
   const [selectedSession, setSelectedSession] = useState(null);
@@ -361,7 +362,8 @@ function IBA(props) {
                   <Typography variant="subtitle1" sx={{ fontWeight: 600 }}>
                     PLC analyzer
                   </Typography>
-                  {activeView === 'address-book' && (
+
+                {activeView === 'address-book' && (
                     <>
                       <FormControlLabel
                         label="Show system structs"
@@ -387,12 +389,13 @@ function IBA(props) {
                     ↓ {incomingKBps.toFixed(1)} kB/s
                   </Typography>
                 </Box>
-                <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap', minWidth: 0 }}>
-                  {['address-book', 'program', 'network', 'graph', 'records'].map((view) => (
+                <Box sx={{ display: 'flex', gap: 0.75, flexWrap: 'nowrap', minWidth: 0, flex: '1 1 580px', overflowX: 'auto', pt: 1, pb: 0.5, '& > button': { minWidth: 'auto', whiteSpace: 'nowrap', px: 1, flexShrink: 0 } }}>
+                  {['address-book', 'program', 'network', 'graph', 'records', 'fu'].map((view) => (
                     <Button key={view} variant={activeView === view ? 'contained' : 'outlined'} aria-pressed={activeView === view} onClick={() => { if (view !== activeView) setDatabaseFilter(''); setActiveView(view); }}>
-                      {view === 'address-book' ? 'ADDRESS BOOK' : view.toUpperCase()}
+                      {({ 'address-book': 'Add. book', network: 'Net', records: 'Rec', fu: 'FU' })[view] || view.toUpperCase()}
                     </Button>
                   ))}
+{activeView !== 'fu' && <>
                   <Box
                     component="label"
                     sx={{
@@ -400,6 +403,8 @@ function IBA(props) {
                       display: 'flex',
                       alignItems: 'center',
                       width: 180,
+                      minWidth: 100,
+                      flex: '0 1 180px',
                       height: 40,
                       px: 0.5,
                       border: '1px solid #617189',
@@ -424,9 +429,11 @@ function IBA(props) {
                   <Button variant="contained" disabled={!isValidPlcIp} onClick={() => sendMessage({ ip: plcIp, readDeviceData }, 'iba-address-book')}>
                     Read PLC
                   </Button>
+</>}
                 </Box>
               </Box>
               <Box sx={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
+                <Box sx={{ display: activeView === 'fu' ? 'block' : 'none', minHeight: 0, overflow: 'auto' }}><FuSnapshot sendMessage={sendMessage} connected={connected} result={fuSnapshot} history={fuHistory} /></Box>
                 {activeView === 'address-book' &&
                   (Object.keys(monitoringData).length ? (
                     <MonitoringTable

@@ -1,6 +1,8 @@
 package djera.control.ws;
 
 import djera.control.http.ApiServlet;
+import djera.analyzer.drive.LenzeSnapshot;
+import djera.analyzer.drive.FuSnapshotArchive;
 import djera.control.models.WebStatusMap;
 import java.net.InetSocketAddress;
 import org.eclipse.jetty.servlet.ServletHolder;
@@ -58,6 +60,12 @@ public final class WsServer implements Runnable, AutoCloseable {
                 return thread;
             });
     private final Set<Session> clients = ConcurrentHashMap.newKeySet();
+    private final FuSnapshotArchive fuArchive = new FuSnapshotArchive(java.nio.file.Paths.get(
+            System.getProperty("iba.fuSnapshotDirectory", "fu-snapshots")));
+    private final java.util.concurrent.ThreadPoolExecutor driveSnapshots = new java.util.concurrent.ThreadPoolExecutor(
+            0, 2, 30, TimeUnit.SECONDS, new java.util.concurrent.SynchronousQueue<>(), task -> {
+                Thread thread = new Thread(task, "FU one-shot snapshot"); thread.setDaemon(true); return thread;
+            });
     private final Gson gson = new Gson();
     private final ConcurrentHashMap<String, BiConsumer<Session, IncomingMessage>> handlers = new ConcurrentHashMap<>();
     private volatile BiConsumer<Session, String> messageHandler = this::dispatchMessage;
@@ -79,6 +87,40 @@ public final class WsServer implements Runnable, AutoCloseable {
     public WsServer(int port) {
         if (port < 1 || port > 65535) throw new IllegalArgumentException("ws-port must be between 1 and 65535");
         registerHandler("pong", (session, message) -> { });
+        registerHandler("iba-fu-snapshot", (session, message) -> {
+            LenzeSnapshot.Request request = null;
+            try {
+                request = gson.fromJson(message.data, LenzeSnapshot.Request.class);
+                if (request == null) throw new IllegalArgumentException("FU snapshot request is required");
+                request.validate();
+                final LenzeSnapshot.Request capture = request;
+                driveSnapshots.execute(() -> {
+                    try {
+                        Map<String, Object> result = LenzeSnapshot.read(capture);
+                        try { fuArchive.save(result); }
+                        catch (IOException error) { result.put("archiveError", "Snapshot could not be saved: " + error.getMessage()); }
+                        broadcastFuResult(result);
+                    }
+                    catch (RuntimeException error) { broadcastFuError(capture, error.getMessage()); }
+                });
+            } catch (java.util.concurrent.RejectedExecutionException busy) {
+                broadcastFuError(request, "FU snapshot workers are busy; retry after the current read completes");
+            } catch (RuntimeException error) { broadcastFuError(request, error.getMessage()); }
+        });
+        registerHandler("iba-fu-list", (session, message) -> {
+            Map<String, Object> envelope = new LinkedHashMap<>();
+            envelope.put("identifier", "fu-snapshot-list");
+            try { envelope.put("data", fuArchive.list()); }
+            catch (IOException | RuntimeException error) { envelope.put("error", "Cannot read FU archive: " + error.getMessage()); }
+            send(session, gson.toJson(envelope));
+        });
+        registerHandler("iba-fu-open", (session, message) -> {
+            Map<String, Object> envelope = new LinkedHashMap<>();
+            envelope.put("identifier", "fu-snapshot-open");
+            try { envelope.put("data", fuArchive.read(message.data.getAsJsonObject().get("snapshotId").getAsString())); }
+            catch (IOException | RuntimeException error) { envelope.put("error", "Cannot open FU snapshot: " + error.getMessage()); }
+            send(session, gson.toJson(envelope));
+        });
         registerHandler("iba-connect", (session, message) -> {
             System.out.println("iba-connect clientUUID: " + message.clientUUID);
             broadcastCurrentState();
@@ -334,6 +376,21 @@ public final class WsServer implements Runnable, AutoCloseable {
         }
     }
 
+    private void broadcastFuResult(Map<String, Object> result) {
+        Map<String, Object> envelope = new LinkedHashMap<>();
+        envelope.put("identifier", "fu-snapshot"); envelope.put("data", result);
+        broadcast(gson.toJson(envelope));
+    }
+
+    private void broadcastFuError(LenzeSnapshot.Request request, String error) {
+        Map<String, Object> result = new LinkedHashMap<>();
+        if (request != null) {
+            result.put("requestId", request.requestId); result.put("ip", request.ip); result.put("profile", request.profile);
+        }
+        result.put("ok", false); result.put("error", error); result.put("completedAt", System.currentTimeMillis());
+        broadcastFuResult(result);
+    }
+
     private void broadcastPing() {
         broadcast("{\"identifier\":\"ping\"}");
     }
@@ -445,6 +502,7 @@ public final class WsServer implements Runnable, AutoCloseable {
 
     @Override
     public void close() {
+        driveSnapshots.shutdownNow();
         stateBroadcaster.shutdownNow();
         try { server.stop(); }
         catch (Exception e) { System.err.println("WebSocket server stop failed: " + e); }

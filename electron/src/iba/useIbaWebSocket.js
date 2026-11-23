@@ -21,6 +21,8 @@ export function decodeSessionData(payload) {
 export default function useIbaWebSocket() {
   //useEffect(startGraphDiagnostics, []);
   const [clientUUID] = useState(() => uuidv4());
+  const [fuSnapshot, setFuSnapshot] = useState(null);
+  const [fuHistory, setFuHistory] = useState({ items: [], error: '' });
   const [currentSchema] = useState(0);
   const [sessions, setSessions] = useState({});
   const [groups, setGroups] = useState([]);
@@ -218,6 +220,19 @@ export default function useIbaWebSocket() {
           }
           return;
         }
+        if (message?.identifier === 'fu-snapshot-list') {
+          setFuHistory({ items: message.data || [], error: message.error || '' });
+          return;
+        }
+        if (message?.identifier === 'fu-snapshot-open') {
+          if (message.error) setFuHistory((current) => ({ ...current, error: message.error }));
+          else setFuSnapshot(message.data);
+          return;
+        }
+        if (message?.identifier === 'fu-snapshot') {
+          setFuSnapshot(message.data);
+          return;
+        }
         if (message?.identifier === 'ping') {
           sendMessage({}, 'pong');
           return;
@@ -321,6 +336,8 @@ export default function useIbaWebSocket() {
     setGroups,
     observingResponses,
     programResponses,
+    fuSnapshot,
+    fuHistory,
     ws,
     connected,
     incomingKBps,

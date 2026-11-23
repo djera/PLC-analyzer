@@ -8,3 +8,4 @@ backups/
 *.class
 .idea
 /logs
+/fu-snapshots/
