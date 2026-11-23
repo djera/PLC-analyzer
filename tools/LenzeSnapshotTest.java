@@ -49,7 +49,7 @@ public final class LenzeSnapshotTest {
     public static void main(String[] args) throws Exception {
         Map<String, Object> gci = exchange("9400-gci", socket -> {
             DataInputStream input = new DataInputStream(socket.getInputStream());
-            int[] codes = {51, 52, 53, 54, 61, 168, 183, 200, 99};
+            int[] codes = {51, 52, 53, 54, 61, 168, 183, 200, 99, 201};
             for (int i = 0; i < codes.length; i++) {
                 byte[] query = new byte[28]; input.readFully(query);
                 check(query[0] == 1 && (query[1] & 255) == 0x82 && query[2] == 0 && (query[3] & 255) == i, "Only GCI read requests");
@@ -65,11 +65,33 @@ public final class LenzeSnapshotTest {
             check(input.read() == -1, "One-shot GCI connection closes");
         });
         List<Map<String, Object>> parameters = (List<Map<String, Object>>) gci.get("values");
-        check(Boolean.TRUE.equals(gci.get("ok")) && parameters.size() == 9, "GCI partial parameter success");
+        check(Boolean.TRUE.equals(gci.get("ok")) && parameters.size() == 10, "GCI partial parameter success");
         check(((Number) parameters.get(0).get("value")).intValue() == -1234, "Signed GCI native value");
         check(parameters.get(5).containsKey("error"), "GCI errors retained without inventing values");
         check("E94AFH".equals(parameters.get(7).get("value")), "Appended GCI product string");
         check("E94AFH".equals(parameters.get(8).get("value")), "Firmware string is acquired");
+        LenzeSnapshot.Request moduleIdentity = request("9400-gci");
+        moduleIdentity.parameters = java.util.Arrays.asList("13900:0", "13901:0", "13902:0", "14900:0", "14901:0", "14902:0", "203:2", "204:2");
+        Map<String, Object> moduleResult = exchange(moduleIdentity, socket -> {
+            DataInputStream input = new DataInputStream(socket.getInputStream());
+            int[] codes = {13900, 13901, 13902, 14900, 14901, 14902, 203, 204};
+            for (int i = 0; i < codes.length; i++) {
+                byte[] query = new byte[28]; input.readFully(query);
+                check((query[1] & 255) == 0x82 && (query[12] & 255) == (codes[i] & 255) && (query[13] & 255) == (codes[i] >> 8), "9400 module C-code encoded without index conversion");
+                check(query[16] == (i < 6 ? 0 : 2), "Power-section hardware subcode");
+                byte[] body = new byte[24]; body[2] = 10; body[4] = query[12]; body[5] = query[13]; body[8] = query[16]; body[11] = 4;
+                System.arraycopy(new byte[] {'t','e','s','t'}, 0, body, 20, 4);
+                socket.getOutputStream().write(new byte[] {1, (byte) 0x82, (byte) 0x80, (byte) i, 24, 0, 0, 0});
+                socket.getOutputStream().write(body);
+            }
+            check(input.read() == -1, "Module identification snapshot closes");
+        });
+        check(Boolean.TRUE.equals(moduleResult.get("ok")) && ((List<?>) moduleResult.get("values")).size() == 8, "9400 selected module and hardware identities");
+        for (int subcode = 1; subcode <= 6; subcode++) {
+            final int component = subcode;
+            check(LenzeSnapshot.parameters("9400-gci").stream().anyMatch(parameter -> parameter.code == 203 && parameter.subcode == component), "Hardware type available for component " + component);
+            check(LenzeSnapshot.parameters("9400-gci").stream().anyMatch(parameter -> parameter.code == 204 && parameter.subcode == component), "Serial number available for component " + component);
+        }
 
         LenzeSnapshot.Request selected = request("i550-gci");
         selected.parameters = java.util.Arrays.asList(0x2000 + ":4", 0x2DDD + ":0", 0x2382 + ":5");
@@ -161,7 +183,7 @@ public final class LenzeSnapshotTest {
             FuSnapshotArchive archive = new FuSnapshotArchive(directory);
             archive.save(i550); archive.save(gci);
             check(archive.list().size() == 2, "Separate snapshots persisted");
-            check(archive.read((String) gci.get("snapshotId")).getAsJsonArray("values").size() == 9, "Archived data restored without a drive read");
+            check(archive.read((String) gci.get("snapshotId")).getAsJsonArray("values").size() == 10, "Archived data restored without a drive read");
             try { archive.read("../outside"); throw new AssertionError("Unsafe ID accepted"); } catch (IllegalArgumentException expected) { }
         } finally {
             try (java.nio.file.DirectoryStream<Path> files = Files.newDirectoryStream(directory)) { for (Path file : files) Files.delete(file); }

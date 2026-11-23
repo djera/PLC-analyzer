@@ -33,8 +33,20 @@ public final class LenzeSnapshot {
         List<Parameter> result = new ArrayList<>();
         if ("9400-gci".equals(profile)) {
             int[] codes = {51, 52, 53, 54, 61, 168, 183, 200, 99};
-            String[] names = {"Actual speed", "Motor voltage", "DC-bus voltage", "Motor current", "Heatsink temperature", "Error number", "Device status", "Product type", "Firmware version"};
+            String[] names = {"Actual speed", "Motor voltage", "DC-bus voltage", "Motor current", "Heatsink temperature", "Error number", "Device status", "Firmware product type", "Firmware version"};
             for (int i = 0; i < codes.length; i++) result.add(new Parameter(profile, names[i], codes[i], 0, 1, true));
+            result.add(new Parameter(profile, "Firmware compilation date · drive", 201, 0, 1, true));
+            for (int slot = 1; slot <= 2; slot++) {
+                int base = slot == 1 ? 13900 : 14900;
+                result.add(new Parameter(profile, "Firmware product type · MXI" + slot, base, 0, 1, false));
+                result.add(new Parameter(profile, "Firmware compilation date · MXI" + slot, base + 1, 0, 1, false));
+                result.add(new Parameter(profile, "Firmware version · MXI" + slot, base + 2, 0, 1, false));
+            }
+            String[] components = {"control card", "power section", "MXI1", "MXI2", "memory module", "safety module"};
+            for (int i = 0; i < components.length; i++) {
+                result.add(new Parameter(profile, "Hardware type · " + components[i], 203, i + 1, 1, false));
+                result.add(new Parameter(profile, "Serial number · " + components[i], 204, i + 1, 1, false));
+            }
             result.add(new Parameter(profile, "MAC address · Ethernet MXI1", 13003, 1, 6, false));
             result.add(new Parameter(profile, "MAC address · Ethernet MXI2", 14003, 1, 6, false));
         } else if ("i550-gci".equals(profile)) {
