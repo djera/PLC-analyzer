@@ -221,6 +221,32 @@ public class Session extends RealtimeSerializable implements Serializable, WebSt
                     Map<String, Object> sample = new LinkedHashMap<>();
                     sample.put("payloadHex", new String(hex)); sample.put("byteLength", bytes.length);
                     sample.put("lastUpdateTime", capturedAt);
+                    ArrayList<DBValue> fields = DBValue.flattenChildren(value);
+                    ArrayList<DBValue> decodable = new ArrayList<>(fields);
+                    decodable.removeIf(field -> field.packedOnly);
+                    ArrayList<String> memberValues = null;
+                    String decodeError = null;
+                    try {
+                        if (decodable.size() != fields.size() && decodable.stream().anyMatch(field -> field.stdO == null || field.stdO.trim().isEmpty()))
+                            throw new IllegalArgumentException("Cannot safely skip packed-only fields without offsets");
+                        memberValues = decodePackedResponse(packed, decodable);
+                    } catch (RuntimeException error) {
+                        decodeError = error.getMessage() == null ? "Packed member decoding unavailable" : error.getMessage();
+                        sample.put("decodingError", decodeError);
+                    }
+                    ArrayList<Map<String, Object>> members = new ArrayList<>();
+                    int memberIndex = 0;
+                    for (DBValue field : fields) {
+                        Map<String, Object> member = new LinkedHashMap<>();
+                        member.put("name", field.name); member.put("memAddress", field.memAddress); member.put("type", field.type);
+                        String actual = field.packedOnly || memberValues == null ? null : memberValues.get(memberIndex);
+                        if (!field.packedOnly) memberIndex++;
+                        member.put("actualValue", actual); member.put("lastUpdateTime", actual == null ? null : capturedAt);
+                        if (field.packedOnly) member.put("status", "Packed-only member skipped");
+                        else if (actual == null) member.put("status", decodeError == null ? "Member decoding unavailable" : decodeError);
+                        members.add(member);
+                    }
+                    sample.put("members", members);
                     readings.put(value.memAddress, sample);
                     continue;
                 }
