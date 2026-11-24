@@ -382,3 +382,9 @@ Next step is to record raw signals under session uuid so a later analysis is pos
 - [Eli Biham, Sara Bitan, Aviad Carmel Alon Dankner Uriel Malin Avishal Wool](https://i.blackhat.com/USA-19/Thursday/us-19-Bitan-Rogue7-Rogue-Engineering-Station-Attacks-On-S7-Simatic-PLCs-wp.pdf) - ditto
 
 - [everyone else](http://www.alltheotherepos.com) - a lot of resources were read so if someone is missing, mi scusi
+
+### Local values in ladder backtraces
+
+Backtraces replay relevant local writes in network position and element execution order, preserving the value at each use. Locals provisionally start at FALSE/0 on each capture. Disabled conditional assignments retain their previous value; unknown conditions produce an unknown value unless both outcomes agree. MOVE, arithmetic, INC and DEC are evaluated with the selected numeric type, including integer range checks.
+
+Snapshots include `localInputs`, `indexInputs`, `localValues` and executed `localWrites` with source elements and networks. Indexed symbol names expose their resolved indices; a resolved name alone does not supply a CPU address or reading. Missing external readings, unsupported calls and unavailable timer history remain unknown.

@@ -267,6 +267,137 @@ test('execution order resolves successive local coils before lower-row contacts'
   assert.equal(result.snapshot.nodes.later.expectedValue, 'OFF');
   assert.equal(result.snapshot.nodes['40'].operand.state, 'ON');
 });
+
+function localProgram() {
+  const input = fixture();
+  Object.assign(input.program.symbols, {
+    counter: {name:'#counter',scope:'Local',type:'DInt'},
+    alias: {name:'#counter',scope:'Local',type:'DInt'},
+    early: {name:'#early',scope:'Local',type:'Bool'}
+  });
+  input.program.networks = [];
+  const constant = value => {
+    const ref = `const:${value}`; input.program.symbols[ref] = {name:String(value),scope:'Constant'}; return ref;
+  };
+  const net = position => {
+    const network = {refId:`local-${position}`,position,title:'Local history',elements:{},executionOrder:[],rungs:[]};
+    const node = (id,kind,refs={}) => {
+      const result = {id,kind,gate:kind,operandRefs:refs,incoming:[],outgoing:[],negatedPins:[]};
+      network.elements[id] = result; network.executionOrder.push(id); return result;
+    };
+    const wire = (from,to,fromPin='out',toPin='EN') => {
+      const edge = {wireId:`${from}-${to}-${toPin}`,fromElementId:from,toElementId:to,fromPin,toPin};
+      network.elements[from].outgoing.push(edge); network.elements[to].incoming.push(edge);
+    };
+    node('$power','POWER_RAIL');
+    const assign = (id,instruction,refs,condition) => {
+      const element = node(id,'FUNCTION',refs);element.instruction = instruction;element.gate = instruction;
+      element.templateValues = {SrcType:'DInt',DestType:'DInt'};
+      element.powerInputs=['EN'];element.powerOutputs=['ENO'];element.pinDirections={EN:'INPUT',ENO:'OUTPUT'};
+      for (const pin of Object.keys(refs)) element.pinDirections[pin] = pin.toLowerCase().startsWith('out')?'OUTPUT':'INPUT';
+      if (instruction==='INC'||instruction==='DEC') {delete element.pinDirections.operand;element.pinDirections['IN/OUT']='IN_OUT';}
+      if (condition) {node(`enable-${id}`,'CONTACT',{operand:condition});wire('$power',`enable-${id}`,'out','in');wire(`enable-${id}`,id);network.executionOrder.splice(network.executionOrder.indexOf(`enable-${id}`),1);network.executionOrder.splice(network.executionOrder.indexOf(id),0,`enable-${id}`);}
+      else wire('$power',id);
+      return element;
+    };
+    const check = (id,expected,destination='out') => {
+      const compare = assign(`cmp-${id}`,'CMP ==',{'<Operand1>':'alias','<Operand2>':constant(expected)});
+      compare.powerInputs=['in'];compare.powerOutputs=['out'];compare.pinDirections={'<Operand1>':'INPUT','<Operand2>':'INPUT',in:'INPUT',out:'OUTPUT'};
+      compare.incoming[0].toPin='in';
+      node(id,'COIL',{operand:destination});wire(`cmp-${id}`,id,'out','in');
+      network.rungs.push({elementIds:network.executionOrder.filter(id=>id!=='$power')});
+    };
+    input.program.networks.push(network);
+    return {network,assign,check};
+  };
+  return {input,net,constant};
+}
+
+test('local numeric writes and increments retain point-in-time values and exclude later writes', () => {
+  const {input,net,constant} = localProgram();const n=net(1);
+  n.assign('set2','MOVE',{IN:constant(2),OUT1:'counter'});n.check('early',2,'early');
+  n.assign('set3','MOVE',{IN:constant(3),OUT1:'counter'});n.assign('inc','INC',{operand:'alias'});n.check('final',4);
+  n.assign('later','MOVE',{IN:constant(99),OUT1:'counter'});
+  input.network=n.network;input.writerIds=['early','final'];
+  const result=compare(input).snapshot;
+  assert.equal(result.nodes['cmp-early'].dataInputs.operand1,'2');
+  assert.equal(result.nodes.inc.dataInputs.inout,'3');
+  assert.equal(result.nodes['cmp-final'].dataInputs.operand1,'4');
+  assert.equal(result.nodes.final.expectedValue,'ON');
+  assert.equal(result.localValues['#counter'].value,'4');
+  assert.deepEqual(result.localWrites.filter(w=>w.name==='#counter').map(w=>w.elementId),['set2','set3','inc']);
+  assert.ok(!result.nodes.later);
+});
+
+test('local history replays prior networks in position order and preserves disabled assignments', () => {
+  const {input,net,constant} = localProgram();
+  net(1).assign('set','MOVE',{IN:constant(2),OUT1:'counter'});
+  net(2).assign('set','MOVE',{IN:constant(3),OUT1:'counter'},'a');
+  net(3).assign('inc','INC',{operand:'counter'});
+  const last=net(4);last.check('final',3);
+  net(5).assign('future','MOVE',{IN:constant(99),OUT1:'counter'});
+  input.network=last.network;input.writerIds=['final'];
+  input.program.networks.reverse();input.readings.a.actualValue='false';
+  const dependencies=JSON.parse(run(java('java'),[...javaOptions,'-cp',classpath,'SignalApiTest','dependencies'],
+    {input:JSON.stringify({...input,address:'out'})}));
+  assert.ok(dependencies.includes('a'),'the batch must read the condition on an earlier local assignment');
+  let result=compare(input).snapshot;
+  assert.equal(result.nodes['cmp-final'].dataInputs.operand1,'3');
+  assert.equal(result.nodes.final.expectedValue,'ON');
+  assert.deepEqual(result.localWrites.filter(w=>w.name==='#counter').map(w=>w.networkPosition),[1,3]);
+  assert.ok(result.samples.a,'earlier-network prerequisites are returned for one-shot capture');
+  input.readings.a.actualValue='true';result=compare(input).snapshot;
+  assert.equal(result.nodes['cmp-final'].dataInputs.operand1,'4');
+  assert.equal(result.nodes.final.expectedValue,'OFF');
+  delete input.readings.a;result=compare(input).snapshot;
+  assert.equal(result.nodes['cmp-final'].dataInputs.operand1,'UNKNOWN');
+  assert.equal(result.nodes.final.expectedValue,'UNKNOWN');
+});
+
+test('local initialization, self assignments and fresh captures use false/zero', () => {
+  const {input,net,constant} = localProgram();const n=net(1);
+  n.assign('inc','INC',{operand:'counter'});
+  n.assign('self','ADD',{IN1:'counter',IN2:constant(2),OUT:'counter'});n.check('final',3);
+  input.network=n.network;input.writerIds=['final'];
+  for(let repeat=0;repeat<2;repeat++) {
+    const result=compare(input).snapshot;
+    assert.equal(result.nodes.inc.dataInputs.inout,'0');
+    assert.equal(result.nodes.self.dataInputs.in1,'1');
+    assert.equal(result.nodes.final.expectedValue,'ON');
+    assert.equal(result.localValues['#early'].value,false);
+    assert.match(result.localInitialization,/FALSE\/0/);
+  }
+});
+
+test('indexed operands include earlier local index assignments without prefix collisions', () => {
+  const {input,net,constant}=localProgram();
+  input.program.symbols.counter.name='#i_L';
+  input.program.symbols.other={name:'#i',scope:'Local',type:'DInt'};
+  input.program.symbols.alias={name:'"Storage".Level[#i_L].Value',scope:'Global',type:'DInt'};
+  net(1).assign('set-index','MOVE',{IN:constant(2),OUT1:'counter'});
+  const last=net(2);last.check('final',7);
+  input.network=last.network;input.writerIds=['final'];
+  input.readings['"Storage".Level[2].Value']={actualValue:'7',lastUpdateTime:input.capturedAt};
+  const result=compare(input).snapshot;
+  assert.equal(result.samples.alias.resolvedName,'"Storage".Level[2].Value');
+  assert.equal(result.nodes['cmp-final'].dataInputs.operand1,'7');
+  assert.equal(result.localValues['#i_L'].value,'2');
+  assert.deepEqual(Object.keys(result.samples.alias.indexValues),['#i_L']);
+});
+
+test('integer assignments preserve 64-bit precision and report overflow or divide by zero', () => {
+  for(const [instruction,values,type,expected] of [
+    ['INC',{inout:'9007199254740993'},'LInt','9007199254740994'],
+    ['DIV',{in1:'-7',in2:'2'},'Int','-3'],
+    ['SUB',{in1:'21',in2:'1'},'Int','20'],
+    ['INC',{inout:'32767'},'Int',null],
+    ['DIV',{in1:'7',in2:'0'},'DInt',null]
+  ]) {
+    const actual=JSON.parse(run(java('java'),[...javaOptions,'-cp',classpath,'SignalApiTest','assignment'],{input:JSON.stringify({instruction,values,type})}));
+    assert.deepEqual(actual,renderer.calculateAssignment(instruction,values,type));
+    if(expected===null)assert.equal(actual.status,'ERROR');else {assert.equal(actual.status,'OK');assert.equal(actual.value,expected);}
+  }
+});
 test('Gt, Lt, Ge and Le evaluate REAL comparisons including equality and incoming rung power', () => {
   const input = fixture();
   input.program.symbols.a = { name: 'ActualPosition', type: 'REAL', memAddress: 'a', address: '%DB1.DBD0' };

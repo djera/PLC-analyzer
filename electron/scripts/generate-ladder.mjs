@@ -12,6 +12,7 @@ let methods = portable.replace(/public static (?:String|double|void|boolean|Json
   (_, name, args) => `export function ${name}(${args.replace(/\b(?:String|double|boolean|JsonObject|JsonArray)\s+/g, '')})`);
 methods = methods.replace(/([A-Za-z_]\w*)\.get\(("(?:[^"\\]|\\.)*")\)/g, '$1[$2]');
 methods = methods.replace(/([A-Za-z_]\w*)\.get\(([A-Za-z_]\w*)\)/g, '$1[$2]');
+methods = methods.replace(/([A-Za-z_]\w*)\.get\((\d+)\)/g, '$1[$2]');
 methods = methods.split(/("(?:[^"\\]|\\.)*"|\/\/[^\n]*)/g).map((part, index) => index % 2 ? part : part
   .replace(/for\s*\(\s*(?:String|JsonElement)\s+(\w+)\s*:/g, 'for (const $1 of')
   .replace(/\b(?:JsonObject|JsonArray|String|double|boolean|int)\s+(\w+)\s*=/g, 'let $1 =')
@@ -79,6 +80,47 @@ const orBits = (first, second, width) => {
     return result;
   };
   return (parse(first) | parse(second)).toString();
+};
+const localPattern = name => name.replace(/[|\\{}()[\]^$+*?.]/g, '\\$&') + '(?![A-Za-z0-9_])';
+const localToken = (value,name) => new RegExp(localPattern(name)).test(value);
+const replaceLocalToken = (value,name,replacement) => value.replace(new RegExp(localPattern(name),'g'), () => replacement);
+const orderedNetworks = program => [...list(program, 'networks')].sort((a,b) => number(a,'position') - number(b,'position'));
+const integerOperation = (operation, values, type) => {
+  const name = normalized(type);
+  const widths = {sint:8,usint:8,int:16,uint:16,dint:32,udint:32,lint:64,ulint:64};
+  const width = widths[name];
+  if (!width) throw new Error('Unsupported integer type: ' + type);
+  const unsigned = name.startsWith('u');
+  const minimum = unsigned ? 0n : -(1n << BigInt(width-1));
+  const maximum = (1n << BigInt(unsigned ? width : width-1)) - 1n;
+  const operands = values.map(value => {
+    const raw = String(value).trim().replace(/^(SINT|USINT|INT|UINT|DINT|UDINT|LINT|ULINT)#/i,'');
+    if (!/^[+-]?[0-9]+$/.test(raw)) throw new Error('Integer operand unavailable');
+    const parsed = BigInt(raw);
+    if (parsed < minimum || parsed > maximum) throw new Error('Integer operand outside ' + type + ' range');
+    return parsed;
+  });
+  let result = operands[0];
+  if (operation === 'INC') result += 1n;
+  else if (operation === 'DEC') result -= 1n;
+  else if (operation === 'ABS') result = result < 0n ? -result : result;
+  else for (const next of operands.slice(1)) {
+    if (operation === 'ADD') result += next;
+    else if (operation === 'SUB') result -= next;
+    else if (operation === 'MUL') result *= next;
+    else if (operation === 'DIV') {
+      if (next === 0n) throw new Error('Division by zero');
+      result /= next;
+    }
+  }
+  if (result < minimum || result > maximum) throw new Error('Integer result outside ' + type + ' range');
+  return result.toString();
+};
+const integerComparison = (first, second, operator, type) => {
+  const a = BigInt(integerOperation('ADD',[first],type));
+  const b = BigInt(integerOperation('ADD',[second],type));
+  return (operator === '==' ? a === b : operator === '<>' ? a !== b : operator === '>' ? a > b
+    : operator === '>=' ? a >= b : operator === '<=' ? a <= b : a < b) ? 'ON' : 'OFF';
 };
 `;
 const output = process.argv[2] ? path.resolve(process.argv[2]) : new URL('../src/iba/ladder.generated.js', import.meta.url);

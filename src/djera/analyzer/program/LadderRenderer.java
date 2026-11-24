@@ -7,6 +7,7 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
 import java.util.regex.Pattern;
+import java.util.regex.Matcher;
 
 import com.google.gson.*;
 
@@ -88,8 +89,188 @@ public final class LadderRenderer {
         return result;
     }
     private static String orBits(String first, String second, double width) { return bitString(first, (int) width).or(bitString(second, (int) width)).toString(); }
+    private static JsonArray orderedNetworks(JsonObject program) {
+        List<JsonElement> networks = new ArrayList<>();
+        for (JsonElement entry : list(program, "networks")) networks.add(entry);
+        networks.sort(Comparator.comparingDouble(entry -> number(object(entry), "position")));
+        JsonArray result = array(); for (JsonElement entry : networks) result.add(entry); return result;
+    }
+    private static String integerOperation(String operation, JsonArray values, String type) {
+        String name = normalized(type);
+        int width = name.equals("sint") || name.equals("usint") ? 8 : name.equals("int") || name.equals("uint") ? 16
+            : name.equals("dint") || name.equals("udint") ? 32 : name.equals("lint") || name.equals("ulint") ? 64 : 0;
+        if (width == 0) throw new IllegalArgumentException("Unsupported integer type: " + type);
+        boolean unsigned = name.startsWith("u");
+        BigInteger minimum = unsigned ? BigInteger.ZERO : BigInteger.ONE.shiftLeft(width - 1).negate();
+        BigInteger maximum = BigInteger.ONE.shiftLeft(unsigned ? width : width - 1).subtract(BigInteger.ONE);
+        List<BigInteger> operands = new ArrayList<>();
+        for (JsonElement value : values) {
+            String raw = value.getAsString().trim().replaceFirst("(?i)^(SINT|USINT|INT|UINT|DINT|UDINT|LINT|ULINT)#", "");
+            if (!raw.matches("[+-]?[0-9]+")) throw new IllegalArgumentException("Integer operand unavailable");
+            BigInteger parsed = new BigInteger(raw);
+            if (parsed.compareTo(minimum) < 0 || parsed.compareTo(maximum) > 0) throw new IllegalArgumentException("Integer operand outside " + type + " range");
+            operands.add(parsed);
+        }
+        BigInteger result = operands.get(0);
+        if (operation.equals("INC")) result = result.add(BigInteger.ONE);
+        else if (operation.equals("DEC")) result = result.subtract(BigInteger.ONE);
+        else if (operation.equals("ABS")) result = result.abs();
+        else for (int index = 1; index < operands.size(); index++) {
+            BigInteger next = operands.get(index);
+            if (operation.equals("ADD")) result = result.add(next);
+            else if (operation.equals("SUB")) result = result.subtract(next);
+            else if (operation.equals("MUL")) result = result.multiply(next);
+            else if (operation.equals("DIV")) {
+                if (next.signum() == 0) throw new IllegalArgumentException("Division by zero");
+                result = result.divide(next);
+            }
+        }
+        if (result.compareTo(minimum) < 0 || result.compareTo(maximum) > 0) throw new IllegalArgumentException("Integer result outside " + type + " range");
+        return result.toString();
+    }
+    private static String integerComparison(String first, String second, String operator, String type) {
+        JsonArray values = array(); values.add(first); BigInteger left = new BigInteger(integerOperation("ADD", values, type));
+        values = array(); values.add(second); BigInteger right = new BigInteger(integerOperation("ADD", values, type));
+        int compared = left.compareTo(right);
+        boolean result = operator.equals("==") ? compared == 0 : operator.equals("<>") ? compared != 0
+            : operator.equals(">") ? compared > 0 : operator.equals(">=") ? compared >= 0 : operator.equals("<=") ? compared <= 0 : compared < 0;
+        return result ? "ON" : "OFF";
+    }
+    private static boolean localToken(String value, String name) {
+        return Pattern.compile(Pattern.quote(name) + "(?![A-Za-z0-9_])").matcher(value).find();
+    }
+    private static String replaceLocalToken(String value, String name, String replacement) {
+        return value.replaceAll(Pattern.quote(name) + "(?![A-Za-z0-9_])", Matcher.quoteReplacement(replacement));
+    }
 
     // @js-begin
+    public static boolean assignmentInstruction(String instruction) {
+        return eq(instruction, "MOVE") || eq(instruction, "ADD") || eq(instruction, "SUB") || eq(instruction, "MUL")
+            || eq(instruction, "DIV") || eq(instruction, "ABS") || eq(instruction, "FLOOR") || eq(instruction, "INC") || eq(instruction, "DEC");
+    }
+
+    public static String valueState(String value) {
+        String raw = normalized(value);
+        return eq(raw, "true") || eq(raw, "1") ? "ON" : eq(raw, "false") || eq(raw, "0") ? "OFF" : "UNKNOWN";
+    }
+
+    public static JsonObject calculateAssignment(String instruction, JsonObject values, String type) {
+        JsonObject result = object(); String name = normalized(type);
+        try {
+            JsonArray operands = array();
+            if (eq(instruction, "MOVE") || eq(instruction, "ABS") || eq(instruction, "FLOOR")) {
+                if (!has(values, "in") || eq(text(values, "in"), "UNKNOWN")) fail("Input is unavailable");
+                add(operands, text(values, "in"));
+            } else if (eq(instruction, "INC") || eq(instruction, "DEC")) {
+                String pin = has(values, "inout") ? "inout" : "operand";
+                if (!has(values, pin) || eq(text(values, pin), "UNKNOWN")) fail("Previous operand is unavailable");
+                add(operands, text(values, pin));
+            } else {
+                for (int index = 1; index <= 1024; index++) {
+                    String pin = "in" + numeric(index);
+                    if (!has(values, pin)) break;
+                    if (eq(text(values, pin), "UNKNOWN")) fail("Input is unavailable");
+                    add(operands, text(values, pin));
+                }
+                if (length(operands) < 2) fail("Two numeric inputs are required");
+            }
+            if (eq(instruction, "MOVE")) {
+                String value = string(operands.get(0));
+                if (eq(name, "bool")) {
+                    if (eq(valueState(value), "UNKNOWN")) fail("Boolean input is unavailable");
+                    value = eq(valueState(value), "ON") ? "true" : "false";
+                }
+                put(result, "value", value);
+            } else if (eq(instruction, "FLOOR")) {
+                double value = floating(string(operands.get(0)), false);
+                if (!finite(value) || Math.floor(value) < -2147483648.0 || Math.floor(value) > 2147483647.0) fail("FLOOR result is outside DINT range");
+                put(result, "value", numeric(Math.floor(value))); name = "dint";
+            } else if (eq(name, "real") || eq(name, "lreal")) {
+                boolean real = eq(name, "real");
+                double value = floating(string(operands.get(0)), real);
+                if (!finite(value)) fail("Numeric input is unavailable");
+                if (eq(instruction, "ABS")) value = Math.abs(value);
+                else if (eq(instruction, "INC") || eq(instruction, "DEC")) fail("INC/DEC requires an integer type");
+                else for (int index = 1; index < length(operands); index++) {
+                    double next = floating(string(operands.get(index)), real);
+                    if (!finite(next)) fail("Numeric input is unavailable");
+                    value = eq(instruction, "ADD") ? value + next : eq(instruction, "SUB") ? value - next : eq(instruction, "MUL") ? value * next : value / next;
+                    value = roundValue(value, real);
+                }
+                if (!finite(value)) fail("Numeric result is not finite");
+                put(result, "value", numeric(value));
+            } else put(result, "value", integerOperation(instruction, operands, name));
+            put(result, "status", "OK"); put(result, "reason", ""); put(result, "outputType", name);
+        } catch (RuntimeException error) {
+            String reason = errorMessage(error);
+            put(result, "status", reason.contains("range") || reason.contains("zero") || reason.contains("not finite") ? "ERROR" : "UNKNOWN");
+            put(result, "value", "UNKNOWN"); put(result, "reason", reason);
+        }
+        return result;
+    }
+
+    public static String assignmentType(JsonObject program, JsonObject element) {
+        for (String key : parts("DestType|SrcType|Type", "|")) if (!eq(text(child(element, "templateValues"), key), "")) return text(child(element, "templateValues"), key);
+        for (String pin : keys(child(element, "operandRefs"))) {
+            if (!writesOperand(element, pin)) continue;
+            String type = text(child(element, "pinTypes"), canonicalPin(element, pin));
+            if (!eq(type, "")) return type;
+            type = text(child(child(program, "symbols"), text(child(element, "operandRefs"), pin)), "type");
+            if (!eq(type, "")) return type;
+        }
+        return "";
+    }
+
+    public static String operandDirection(JsonObject element, String pin) {
+        String name = canonicalPin(element, pin);
+        for (String candidate : keys(child(element, "pinDirections"))) if (eq(pinName(candidate), pinName(name))) return text(child(element, "pinDirections"), candidate);
+        if (pinName(pin).startsWith("out")) for (String candidate : keys(child(element, "pinDirections")))
+            if (eq(pinName(candidate), "out1")) return text(child(element, "pinDirections"), candidate);
+        return "";
+    }
+
+    public static JsonArray indexedLocalRefs(JsonObject program, String ref) {
+        JsonArray result = array(); String source = text(child(child(program, "symbols"), ref), "name");
+        if (localKey(program, ref).startsWith("local:")) return result;
+        JsonObject seen = object();
+        for (String candidate : keys(child(program, "symbols"))) {
+            String key = localKey(program, candidate); String name = text(child(child(program, "symbols"), candidate), "name");
+            if (key.startsWith("local:") && !eq(name, "") && !has(seen, key) && localToken(source, name)) {
+                add(result, candidate); put(seen, key, true);
+            }
+        }
+        return result;
+    }
+
+    public static JsonArray operandReadKeys(JsonObject program, JsonObject element, String pin) {
+        JsonArray result = array(); String ref = text(child(element, "operandRefs"), pin);
+        boolean retaining = (!eq(coilMode(element), "") && eq(pin, "operand")) || assignmentInstruction(text(element, "instruction"));
+        if (!writesOperand(element, pin) || retaining || eq(operandDirection(element, pin), "IN_OUT")) add(result, localKey(program, ref));
+        for (JsonElement entry : indexedLocalRefs(program, ref)) {
+            String key = localKey(program, string(entry)); if (!contains(result, key)) add(result, key);
+        }
+        return result;
+    }
+
+    public static JsonObject initialLocalMemory(JsonObject program, double capturedAt) {
+        JsonObject memory = object();
+        for (String ref : keys(child(program, "symbols"))) {
+            String key = localKey(program, ref); if (!key.startsWith("local:") || has(memory, key)) continue;
+            boolean bool = eq(normalized(text(child(child(program, "symbols"), ref), "type")), "bool");
+            for (JsonElement entry : list(program, "networks")) for (String id : keys(child(object(entry), "elements"))) {
+                JsonObject element = child(child(object(entry), "elements"), id);
+                for (String pin : keys(child(element, "operandRefs"))) if (eq(localKey(program, text(child(element, "operandRefs"), pin)), key)
+                    && (eq(text(element, "kind"), "CONTACT") || eq(text(element, "kind"), "COIL") || eq(normalized(text(child(element, "pinTypes"), pin)), "bool"))) bool = true;
+            }
+            JsonObject stored = object(); put(stored, "state", "OFF");
+            if (bool) put(stored, "value", false); else put(stored, "value", "0");
+            put(stored, "assumed", true); put(stored, "source", "Assumed local initialization (FALSE/0)");
+            put(stored, "sourceElementId", ""); put(stored, "sourceNetworkRefId", ""); put(stored, "lastUpdateTime", capturedAt);
+            put(memory, key, stored);
+        }
+        put(memory, "$localWrites", array());
+        return memory;
+    }
     public static JsonObject calculateOr(JsonObject inputs, String type, double count) {
         JsonObject result = object();
         try {
@@ -218,12 +399,12 @@ public final class LadderRenderer {
     public static JsonObject dataInputs(JsonObject program, JsonObject element, JsonObject samples, JsonObject memory, JsonObject nodes) {
         JsonObject values = object();
         for (String pin : keys(child(element, "operandRefs"))) {
-            if (writesOperand(element, pin) && !eq(text(child(element, "pinDirections"), pin), "IN_OUT")) continue;
+            if (writesOperand(element, pin) && !eq(operandDirection(element, pin), "IN_OUT")) continue;
             String ref = text(child(element, "operandRefs"), pin); String identity = localKey(program, ref);
             JsonObject symbol = child(child(program, "symbols"), ref); String name = pinName(canonicalPin(element, pin));
             if (eq(text(symbol, "scope"), "Constant")) put(values, name, text(symbol, "name"));
             else {
-                JsonObject stored = has(memory, identity) ? child(memory, identity) : child(samples, ref);
+                JsonObject stored = has(memory, identity) && length(indexedLocalRefs(program, ref)) == 0 ? child(memory, identity) : child(samples, ref);
                 if (has(stored, "value")) put(values, name, stored.get("value"));
                 else if (has(memory, identity)) put(values, name, "UNKNOWN");
             }
@@ -246,26 +427,33 @@ public final class LadderRenderer {
         String type = normalized(text(child(element, "templateValues"), "SrcType"));
         if (eq(type, "")) type = normalized(text(child(element, "templateValues"), "Type"));
         if (eq(type, "")) type = normalized(text(left, "type"));
-        if (!eq(type, "real") && !eq(type, "lreal")) return "UNKNOWN";
         String a = eq(text(left, "scope"), "Constant") ? text(left, "name") : text(child(samples, leftRef), "value");
         String b = eq(text(right, "scope"), "Constant") ? text(right, "name") : text(child(samples, rightRef), "value");
         if (has(values, "operand1")) a = text(values, "operand1"); else if (has(values, "in1")) a = text(values, "in1");
         if (has(values, "operand2")) b = text(values, "operand2"); else if (has(values, "in2")) b = text(values, "in2");
+        String op = comparison(text(element, "instruction"));
+        if (eq(type, "bool")) {
+            if (eq(valueState(a), "UNKNOWN") || eq(valueState(b), "UNKNOWN")) return "UNKNOWN";
+            return eq(op, "==") ? eq(valueState(a), valueState(b)) ? "ON" : "OFF" : eq(op, "<>") ? !eq(valueState(a), valueState(b)) ? "ON" : "OFF" : "UNKNOWN";
+        }
+        if (!eq(type, "real") && !eq(type, "lreal")) {
+            try { return integerComparison(a, b, op, eq(type, "") ? "lint" : type); }
+            catch (RuntimeException error) { return "UNKNOWN"; }
+        }
         double first = floating(a, eq(type, "real")); double second = floating(b, eq(type, "real"));
         if (!finite(first) || !finite(second)) return "UNKNOWN";
-        String op = comparison(text(element, "instruction"));
-        return (eq(op, ">") ? first > second : eq(op, ">=") ? first >= second : eq(op, "<=") ? first <= second : first < second) ? "ON" : "OFF";
+        return (eq(op, "==") ? first == second : eq(op, "<>") ? first != second : eq(op, ">") ? first > second : eq(op, ">=") ? first >= second : eq(op, "<=") ? first <= second : first < second) ? "ON" : "OFF";
     }
 
     public static String localKey(JsonObject program, String refId) {
         JsonObject symbol = child(child(program, "symbols"), refId);
         String name = text(symbol, "name");
         String address = text(symbol, "memAddress");
-        return !eq(address, "") ? "address:" + address : name.startsWith("#") ? "local:" + name : "symbol:" + refId;
+        return name.startsWith("#") || eq(text(symbol, "scope"), "Local") ? "local:" + name : !eq(address, "") ? "address:" + address : "symbol:" + refId;
     }
 
     public static boolean writesOperand(JsonObject element, String pin) {
-        String direction = text(child(element, "pinDirections"), canonicalPin(element, pin));
+        String direction = operandDirection(element, pin);
         return (eq(text(element, "kind"), "COIL") && eq(pin, "operand")) || eq(direction, "OUTPUT") || eq(direction, "IN_OUT") || eq(direction, "RETURN");
     }
 
@@ -288,12 +476,16 @@ public final class LadderRenderer {
         JsonObject element = child(child(network, "elements"), id);
         for (JsonElement entry : list(element, "incoming")) requireElement(text(object(entry), "fromElementId"), program, network, required);
         for (String pin : keys(child(element, "operandRefs"))) {
-            boolean retaining = !eq(coilMode(element), "") && eq(pin, "operand");
-            if (!retaining && writesOperand(element, pin) && !eq(text(child(element, "pinDirections"), pin), "IN_OUT")) continue;
-            String key = localKey(program, text(child(element, "operandRefs"), pin));
+          for (JsonElement keyEntry : operandReadKeys(program, element, pin)) {
+            String key = string(keyEntry);
             if (eq(key, "")) continue;
-            String writer = precedingWriter(program, network, id, key);
-            if (!eq(writer, "")) requireElement(writer, program, network, required);
+            for (JsonElement entry : list(network, "executionOrder")) {
+                String writer = string(entry); if (eq(writer, id)) break;
+                JsonObject candidate = child(child(network, "elements"), writer);
+                for (String outputPin : keys(child(candidate, "operandRefs")))
+                    if (writesOperand(candidate, outputPin) && eq(localKey(program, text(child(candidate, "operandRefs"), outputPin)), key)) requireElement(writer, program, network, required);
+            }
+          }
         }
     }
 
@@ -305,38 +497,36 @@ public final class LadderRenderer {
 
     public static void planNetwork(JsonObject program, JsonObject network, JsonArray writerIds, JsonArray plan, JsonObject planned) {
         String networkId = text(network, "refId");
-        JsonObject required = requiredElements(program, network, writerIds);
-        for (String id : keys(required)) {
-            JsonObject element = child(child(network, "elements"), id);
-            for (String pin : keys(child(element, "operandRefs"))) {
-                if (writesOperand(element, pin)) continue;
-                String key = localKey(program, text(child(element, "operandRefs"), pin));
-                if (!key.startsWith("local:") || !eq(precedingWriter(program, network, id, key), "")) continue;
-                JsonObject writerNetwork = object(); String writerId = ""; double writerPosition = -1;
-                for (JsonElement candidateEntry : list(program, "networks")) {
-                    JsonObject candidate = object(candidateEntry);
-                    if (number(candidate, "position") >= number(network, "position") || number(candidate, "position") < writerPosition) continue;
-                    String candidateWriter = "";
-                    for (JsonElement order : list(candidate, "executionOrder")) {
-                        String candidateId = string(order); JsonObject candidateElement = child(child(candidate, "elements"), candidateId);
-                        for (String outputPin : keys(child(candidateElement, "operandRefs"))) {
-                            if (writesOperand(candidateElement, outputPin) && eq(localKey(program, text(child(candidateElement, "operandRefs"), outputPin)), key)) candidateWriter = candidateId;
-                        }
-                    }
-                    if (!eq(candidateWriter, "")) { writerNetwork = candidate; writerId = candidateWriter; writerPosition = number(candidate, "position"); }
-                }
-                if (!eq(writerId, "")) {
-                    JsonArray earlierIds = array(); add(earlierIds, writerId);
-                    planNetwork(program, writerNetwork, earlierIds, plan, planned);
-                }
-            }
-        }
         if (!has(planned, networkId)) {
             JsonObject step = object(); put(step, "networkRefId", networkId); put(step, "writerIds", array());
             put(planned, networkId, step); add(plan, step);
         }
-        JsonArray ids = list(child(planned, networkId), "writerIds");
-        for (JsonElement writer : writerIds) if (!contains(ids, string(writer))) add(ids, writer);
+        JsonArray ids = list(child(planned, networkId), "writerIds"); JsonArray added = array();
+        for (JsonElement writer : writerIds) if (!contains(ids, string(writer))) { add(ids, writer); add(added, writer); }
+        if (length(added) == 0) return;
+        JsonObject required = requiredElements(program, network, added);
+        for (String id : keys(required)) {
+            JsonObject element = child(child(network, "elements"), id);
+            for (String pin : keys(child(element, "operandRefs"))) {
+              for (JsonElement keyEntry : operandReadKeys(program, element, pin)) {
+                String key = string(keyEntry);
+                if (!key.startsWith("local:")) continue;
+                for (JsonElement candidateEntry : list(program, "networks")) {
+                    JsonObject candidate = object(candidateEntry);
+                    if (number(candidate, "position") >= number(network, "position")) continue;
+                    JsonArray earlierIds = array();
+                    for (JsonElement order : list(candidate, "executionOrder")) {
+                        String candidateId = string(order); JsonObject candidateElement = child(child(candidate, "elements"), candidateId);
+                        for (String outputPin : keys(child(candidateElement, "operandRefs"))) {
+                            if (writesOperand(candidateElement, outputPin) && eq(localKey(program, text(child(candidateElement, "operandRefs"), outputPin)), key)
+                                && !contains(earlierIds, candidateId)) add(earlierIds, candidateId);
+                        }
+                    }
+                    if (length(earlierIds) > 0) planNetwork(program, candidate, earlierIds, plan, planned);
+                }
+              }
+            }
+        }
     }
 
     public static JsonArray explorationPlan(JsonObject program, JsonObject network, JsonArray writerIds) {
@@ -532,6 +722,39 @@ public final class LadderRenderer {
         return result;
     }
 
+    public static JsonObject memorySample(String ref, JsonObject program, JsonObject readings, boolean connected, double capturedAt, JsonObject samples, JsonObject memory) {
+        JsonObject value = copy(sample(ref, program, readings, connected, capturedAt, samples));
+        String resolvedName = text(child(child(program, "symbols"), ref), "name");
+        JsonObject indices = object(); boolean indexed = false;
+        for (JsonElement entry : indexedLocalRefs(program, ref)) {
+            indexed = true; String indexRef = string(entry); String name = text(child(child(program, "symbols"), indexRef), "name");
+            JsonObject stored = child(memory, localKey(program, indexRef)); put(indices, name, stored.get("value"));
+            if (has(stored, "value") && !eq(text(stored, "value"), "UNKNOWN")) resolvedName = replaceLocalToken(resolvedName, name, text(stored, "value"));
+        }
+        if (indexed) {
+            put(value, "value", "UNKNOWN"); put(value, "state", "UNKNOWN"); put(value, "available", false);
+            put(value, "resolvedName", resolvedName); put(value, "indexValues", indices);
+            JsonObject reading = child(readings, resolvedName);
+            if (has(reading, "actualValue")) {
+                put(value, "value", reading.get("actualValue")); put(value, "state", valueState(text(reading, "actualValue")));
+                put(value, "available", true); put(value, "reason", ""); put(value, "source", "Resolved indexed reading");
+            }
+            put(samples, ref, value);
+        }
+        String key = localKey(program, ref);
+        if (indexed || !has(memory, key)) return value;
+        JsonObject stored = child(memory, key);
+        put(value, "value", stored.get("value")); put(value, "state", text(stored, "state"));
+        put(value, "available", has(stored, "value") && !eq(text(stored, "value"), "UNKNOWN"));
+        put(value, "reason", flag(value, "available") ? "" : "Earlier assignment is unknown");
+        put(value, "source", flag(stored, "assumed") ? "Assumed local initialization (FALSE/0)" : "Calculated assignment");
+        put(value, "assumed", flag(stored, "assumed"));
+        put(value, "sourceElementId", text(stored, "sourceElementId")); put(value, "writerId", text(stored, "sourceElementId"));
+        put(value, "sourceNetworkRefId", text(stored, "sourceNetworkRefId")); put(value, "lastUpdateTime", capturedAt);
+        put(samples, ref, value);
+        return value;
+    }
+
     public static String evaluate(String id, JsonObject program, JsonObject network, JsonObject readings, boolean connected, double capturedAt, JsonObject nodes, JsonObject samples, JsonObject visiting, JsonArray issues, JsonObject memory, boolean ordered) {
         if (has(nodes, id)) return text(child(nodes, id), "output");
         if (flag(visiting, id)) { add(issues, "Connection cycle at element " + id + "; its state is unknown."); return "UNKNOWN"; }
@@ -561,23 +784,40 @@ public final class LadderRenderer {
         }
         if (eq(kind, "OR") && length(inputs) < number(child(element, "templateValues"), "Card")) add(inputs, "UNKNOWN");
         String input = any(inputs);
+        JsonObject localInputs = object();
+        JsonObject indexInputs = object();
+        for (String pin : keys(child(element, "operandRefs"))) {
+            String ref = text(child(element, "operandRefs"), pin);
+            for (JsonElement entry : indexedLocalRefs(program, ref)) {
+                String indexRef = string(entry); put(indexInputs, indexRef, copy(memorySample(indexRef, program, readings, connected, capturedAt, samples, memory)));
+            }
+            if (writesOperand(element, pin) && !eq(operandDirection(element, pin), "IN_OUT")) continue;
+            JsonObject value = memorySample(ref, program, readings, connected, capturedAt, samples, memory);
+            if (localKey(program, ref).startsWith("local:")) put(localInputs, pin, copy(value));
+        }
         String refId = text(child(element, "operandRefs"), "operand");
         JsonObject operand = object();
-        if (!eq(refId, "")) operand = copy(sample(refId, program, readings, connected, capturedAt, samples));
+        if (!eq(refId, "")) operand = copy(localKey(program, refId).startsWith("local:")
+            ? memorySample(refId, program, readings, connected, capturedAt, samples, memory) : sample(refId, program, readings, connected, capturedAt, samples));
         String key = localKey(program, refId);
         if (eq(kind, "CONTACT") && has(memory, key)) {
             JsonObject stored = child(memory, key);
             put(operand, "state", text(stored, "state")); put(operand, "value", stored.get("value"));
-            put(operand, "reason", eq(text(stored, "state"), "UNKNOWN") ? "Earlier coil result is unknown" : ""); put(operand, "sourceElementId", text(stored, "sourceElementId"));
-            put(operand, "source", "Calculated from coil " + text(stored, "sourceElementId"));
+            put(operand, "reason", eq(text(stored, "state"), "UNKNOWN") ? "Earlier assignment is unknown" : ""); put(operand, "sourceElementId", text(stored, "sourceElementId"));
+            put(operand, "source", flag(stored, "assumed") ? "Assumed local initialization (FALSE/0)" : "Calculated from assignment " + text(stored, "sourceElementId"));
             put(operand, "sourceNetworkRefId", text(stored, "sourceNetworkRefId"));
-            put(operand, "writerId", text(stored, "sourceElementId")); put(operand, "available", !eq(text(stored, "state"), "UNKNOWN"));
+            put(operand, "writerId", text(stored, "sourceElementId")); put(operand, "available", has(stored, "value") && !eq(text(stored, "value"), "UNKNOWN"));
             put(operand, "lastUpdateTime", capturedAt);
         }
         for (String pin : keys(child(element, "operandRefs"))) sample(text(child(element, "operandRefs"), pin), program, readings, connected, capturedAt, samples);
         JsonObject dataValues = dataInputs(program, element, samples, memory, nodes);
+        if (eq(kind, "FUNCTION") || eq(kind, "CALL")) {
+            for (String pin : keys(child(element, "operandRefs"))) if (powerPin(element, pin, false) && has(dataValues, pinName(canonicalPin(element, pin))))
+                add(inputs, valueState(text(dataValues, pinName(canonicalPin(element, pin)))));
+            input = any(inputs);
+        }
         if (eq(kind, "FUNCTION") || eq(kind, "CALL")) for (String pin : keys(child(element, "operandRefs"))) {
-            if (powerPin(element, pin, false) || writesOperand(element, pin)) continue;
+            if (powerPin(element, pin, false) || (writesOperand(element, pin) && !eq(operandDirection(element, pin), "IN_OUT"))) continue;
             String ref = text(child(element, "operandRefs"), pin); String name = pinName(canonicalPin(element, pin));
             JsonObject value = child(samples, ref);
             if (has(dataValues, name) && !eq(text(dataValues, name), "UNKNOWN") && !eq(normalized(text(dataValues, name)), "")) {
@@ -628,12 +868,19 @@ public final class LadderRenderer {
                 expected = eq(input, "ON") ? written : eq(input, "OFF") ? previous : eq(previous, written) ? written : "UNKNOWN";
             }
         }
-        else if (eq(comparison(text(element, "instruction")), ">") || eq(comparison(text(element, "instruction")), "<") || eq(comparison(text(element, "instruction")), ">=") || eq(comparison(text(element, "instruction")), "<=")) {
+        else if (!eq(comparison(text(element, "instruction")), "")) {
             condition = floatingComparison(program, element, samples, dataValues);
             JsonArray states = array(); add(states, input); add(states, condition); output = all(states);
-            if (eq(condition, "UNKNOWN")) add(issues, "Comparison " + id + " requires known finite REAL or LREAL operands");
+            if (eq(condition, "UNKNOWN")) add(issues, "Comparison " + id + " requires known compatible operands");
         }
         else if (eq(kind, "OR")) output = any(inputs);
+        else if (assignmentInstruction(text(element, "instruction"))) {
+            if (!eq(input, "OFF")) calculation = calculateAssignment(text(element, "instruction"), dataValues, assignmentType(program, element));
+            else { put(calculation, "status", "UNKNOWN"); put(calculation, "value", "UNKNOWN"); put(calculation, "reason", "Assignment is disabled or its enable is unknown"); }
+            put(calculation, "inputs", copy(dataValues));
+            output = eq(input, "OFF") ? "OFF" : eq(input, "UNKNOWN") ? "UNKNOWN" : eq(text(calculation, "status"), "OK") ? "ON" : eq(text(calculation, "status"), "ERROR") ? "OFF" : "UNKNOWN";
+            if (eq(input, "ON") && !eq(text(calculation, "status"), "OK")) add(issues, text(element, "instruction") + " " + id + ": " + text(calculation, "reason"));
+        }
         else if (eq(text(element, "instruction"), "CALCULATE") || eq(text(element, "instruction"), "OR")) {
             JsonObject values = dataValues;
             String operation = text(element, "instruction"); String type = text(child(element, "templateValues"), "SrcType");
@@ -650,11 +897,16 @@ public final class LadderRenderer {
         else if ((eq(kind, "FUNCTION") || eq(kind, "CALL")) && powerPin(element, "EN", false) && powerPin(element, "ENO", true)) output = any(inputs);
         else add(issues, "Unsupported element " + id + ": " + text(element, "gate"));
         if (contains(list(element, "negatedPins"), "out")) output = invert(output);
+        JsonArray writeHistory = array();
         for (String pin : keys(child(element, "operandRefs"))) {
             if (eq(text(element, "instruction"), "--|P|--") || eq(text(element, "gate"), "PContact")) break;
             if (!writesOperand(element, pin)) continue;
             String writtenKey = localKey(program, text(child(element, "operandRefs"), pin));
-            if (eq(writtenKey, "")) continue;
+            if (eq(writtenKey, "") || length(indexedLocalRefs(program, text(child(element, "operandRefs"), pin))) > 0) continue;
+            JsonObject previous = has(memory, writtenKey) ? copy(child(memory, writtenKey)) : object();
+            boolean conditionalWrite = (eq(kind, "FUNCTION") || eq(kind, "CALL")) && !packedTimer(element)
+                && !eq(text(element, "instruction"), "SR") && !eq(text(element, "instruction"), "RS");
+            if (conditionalWrite && (eq(input, "OFF") || eq(text(calculation, "status"), "ERROR"))) continue;
             JsonObject stored = object();
             String state = eq(kind, "COIL") ? expected : "UNKNOWN";
             if (eq(text(element, "instruction"), "SR") || eq(text(element, "instruction"), "RS")) state = output;
@@ -663,27 +915,42 @@ public final class LadderRenderer {
             if (packedTimer(element)) {
                 String timerPin = eq(pinName(canonicalPin(element, pin)), "q") ? "Q" : eq(pinName(canonicalPin(element, pin)), "et") ? "ET" : "";
                 if (!eq(timerPin, "") && has(child(calculation, "values"), timerPin)) {
-                    put(stored, "value", child(calculation, "values").get(timerPin));
+                    JsonObject timerValues = child(calculation, "values");
+                    put(stored, "value", timerValues.get(timerPin));
                     if (eq(timerPin, "Q")) put(stored, "state", output);
                 }
             }
             if (!eq(state, "UNKNOWN")) put(stored, "value", eq(state, "ON"));
-            if (eq(text(calculation, "status"), "OK") && eq(pinName(pin), "out")) {
+            if (eq(text(calculation, "status"), "OK") && (assignmentInstruction(text(element, "instruction"))
+                    || eq(pinName(pin), "out"))) {
                 put(stored, "value", calculation.get("value"));
-                if (eq(text(calculation, "outputType"), "BOOL")) put(stored, "state", eq(text(calculation, "value"), "true") ? "ON" : "OFF");
+                put(stored, "state", valueState(text(calculation, "value")));
+            }
+            if (conditionalWrite && eq(input, "UNKNOWN")) {
+                if (has(previous, "value") && has(stored, "value") && eq(text(previous, "value"), text(stored, "value"))) stored = copy(previous);
+                else { put(stored, "value", "UNKNOWN"); put(stored, "state", "UNKNOWN"); put(stored, "conditional", true); }
             }
             put(memory, writtenKey, stored);
+            if (writtenKey.startsWith("local:")) {
+                JsonObject write = object(); put(write, "name", text(child(child(program, "symbols"), text(child(element, "operandRefs"), pin)), "name"));
+                put(write, "elementId", id); put(write, "networkRefId", text(network, "refId")); put(write, "networkPosition", number(network, "position"));
+                put(write, "instruction", text(element, "instruction")); put(write, "pin", pin); put(write, "enabled", input);
+                put(write, "before", previous.get("value")); put(write, "after", stored.get("value"));
+                add(writeHistory, write); if (has(memory, "$localWrites")) add(list(memory, "$localWrites"), write);
+            }
+            state = text(stored, "state");
                 if (eq(pin, "operand") && eq(text(child(child(program, "symbols"), refId), "memAddress"), "")) {
                 put(operand, "state", state); put(operand, "value", stored.get("value"));
                 put(operand, "reason", "Computed local write"); put(operand, "lastUpdateTime", capturedAt);
                 put(operand, "sourceElementId", "");
-                put(operand, "available", !eq(state, "UNKNOWN"));
+                put(operand, "available", has(stored, "value") && !eq(text(stored, "value"), "UNKNOWN"));
             }
         }
         JsonObject node = object();
         put(node, "id", id); put(node, "kind", kind); put(node, "gate", text(element, "gate"));
         put(node, "input", input); put(node, "condition", condition); put(node, "output", output);
         put(node, "inputStates", pinStates);
+        put(node, "localInputs", localInputs); put(node, "indexInputs", indexInputs); put(node, "localWrites", writeHistory);
         if (eq(text(element, "instruction"), "SR") || eq(text(element, "instruction"), "RS")) {
             JsonObject latchOutputs = object();
             if (eq(output, "UNKNOWN")) put(latchOutputs, "Q", "UNKNOWN");
@@ -700,9 +967,13 @@ public final class LadderRenderer {
             put(timerOutputs, "ET", has(timerValues, "ET") ? text(timerValues, "ET") : "UNKNOWN");
             put(node, "dataOutputs", timerOutputs);
         }
-        if (eq(text(element, "instruction"), "CALCULATE") || eq(text(element, "instruction"), "OR")) {
+        if (assignmentInstruction(text(element, "instruction")) || eq(text(element, "instruction"), "CALCULATE") || eq(text(element, "instruction"), "OR")) {
             put(node, "calculation", calculation); JsonObject dataOutputs = object();
-            put(dataOutputs, "OUT", calculation.get("value")); put(node, "dataOutputs", dataOutputs);
+            if (assignmentInstruction(text(element, "instruction"))) {
+                for (String pin : keys(child(element, "pinDirections"))) if (eq(operandDirection(element, pin), "OUTPUT") && !powerPin(element, pin, true)) put(dataOutputs, pin, calculation.get("value"));
+                for (String pin : keys(child(element, "operandRefs"))) if (writesOperand(element, pin) && !powerPin(element, pin, true)) put(dataOutputs, pin, calculation.get("value"));
+            } else put(dataOutputs, "OUT", calculation.get("value"));
+            put(node, "dataOutputs", dataOutputs);
         }
         JsonArray comparisonOperands = array();
         if (!eq(comparison(eq(text(element, "instruction"), "") ? text(element, "gate") : text(element, "instruction")), "")) {
@@ -731,21 +1002,28 @@ public final class LadderRenderer {
         String source = text(child(node, "operand"), "sourceElementId");
         // A local coil dependency continues the trace; it is not another root blocker.
         if (eq(text(node, "kind"), "CONTACT") && eq(text(node, "condition"), "OFF") && eq(source, "")) add(blockers, id);
-        if (!eq(source, "")) traceOff(source, network, nodes, visited, blockers);
+        if (!eq(source, "") && eq(text(child(node, "operand"), "sourceNetworkRefId"), text(network, "refId"))) traceOff(source, network, nodes, visited, blockers);
         for (JsonElement edge : list(child(child(network, "elements"), id), "incoming")) traceOff(text(object(edge), "fromElementId"), network, nodes, visited, blockers);
     }
 
     public static JsonObject captureSnapshot(JsonObject program, JsonObject network, JsonArray writerIds, JsonObject readings, boolean connected, double capturedAt) {
-        JsonObject memory = object(); JsonObject result = object();
+        JsonObject memory = initialLocalMemory(program, capturedAt); JsonObject result = object(); JsonObject allSamples = object();
         JsonArray plan = explorationPlan(program, network, writerIds);
-        for (JsonElement networkEntry : list(program, "networks")) {
+        for (JsonElement networkEntry : orderedNetworks(program)) {
             JsonObject candidate = object(networkEntry);
             for (JsonElement stepEntry : plan) {
                 JsonObject step = object(stepEntry);
-                if (eq(text(candidate, "refId"), text(step, "networkRefId"))) result = captureNetworkSnapshot(program, candidate, list(step, "writerIds"), readings, connected, capturedAt, memory);
+                if (eq(text(candidate, "refId"), text(step, "networkRefId"))) {
+                    result = captureNetworkSnapshot(program, candidate, list(step, "writerIds"), readings, connected, capturedAt, memory);
+                    JsonObject capturedSamples = child(result, "samples");
+                    for (String ref : keys(capturedSamples)) put(allSamples, ref, capturedSamples.get(ref));
+                }
             }
         }
         if (!has(result, "nodes")) result = captureNetworkSnapshot(program, network, writerIds, readings, connected, capturedAt, memory);
+        JsonObject capturedSamples = child(result, "samples");
+        for (String ref : keys(capturedSamples)) put(allSamples, ref, capturedSamples.get(ref));
+        put(result, "samples", allSamples);
         return result;
     }
 
@@ -779,6 +1057,13 @@ public final class LadderRenderer {
                 JsonObject dependency = object(); put(dependency, "reader", id); put(dependency, "writer", writer);
                 put(dependency, "writerNetworkRefId", text(child(child(nodes, id), "operand"), "sourceNetworkRefId")); add(dependencies, dependency);
             }
+            for (String pin : keys(child(child(nodes, id), "localInputs"))) {
+                JsonObject value = child(child(child(nodes, id), "localInputs"), pin);
+                String source = text(value, "sourceElementId");
+                if (eq(source, "") || (eq(pin, "operand") && eq(source, writer))) continue;
+                JsonObject dependency = object(); put(dependency, "reader", id); put(dependency, "pin", pin); put(dependency, "writer", source);
+                put(dependency, "writerNetworkRefId", text(value, "sourceNetworkRefId")); add(dependencies, dependency);
+            }
             for (JsonElement entry : list(child(child(network, "elements"), id), "incoming")) {
                 if (has(nodes, text(object(entry), "fromElementId"))) add(connections, entry);
             }
@@ -789,6 +1074,10 @@ public final class LadderRenderer {
         put(result, "coilId", coilId); put(result, "writerIds", writerIds); put(result, "nodes", nodes); put(result, "samples", samples);
         put(result, "executionOrder", executionOrder);
         put(result, "signalDependencies", dependencies); put(result, "simulated", false);
+        JsonObject localValues = object();
+        for (String key : keys(memory)) if (key.startsWith("local:")) put(localValues, slice(key, 6, stringLength(key)), child(memory, key));
+        put(result, "localValues", localValues); put(result, "localWrites", list(memory, "$localWrites"));
+        put(result, "localInitialization", "Assumed FALSE/0 at block entry");
         put(result, "blockingContactIds", blockers); put(result, "issues", issues); put(result, "connections", connections);
         return result;
     }

@@ -9,7 +9,7 @@ export function captureCoilSnapshot(program, network, coilId, readSymbol, connec
       if (reading) readings[symbol.memAddress] = { ...reading };
     }
   }
-  for (const element of Object.values(network.elements || {})) {
+  for (const element of [network, ...(program.networks || [])].flatMap(block => Object.values(block.elements || {}))) {
     if (!element.timerMemAddress) continue;
     const reading = readSymbol(element.timerMemAddress);
     if (reading) readings[element.timerMemAddress] = { ...reading };

@@ -25,6 +25,15 @@ public final class SignalApiTest {
     private static void check(boolean condition, String message) { if (!condition) throw new AssertionError(message); }
 
     public static void main(String[] args) throws Exception {
+        if (args.length > 0 && (args[0].equals("snapshot") || args[0].equals("dependencies"))) {
+            JsonObject input = JsonParser.parseReader(new InputStreamReader(System.in, StandardCharsets.UTF_8)).getAsJsonObject();
+            if (args[0].equals("dependencies")) {
+                ProgramNode program = GSON.fromJson(input.get("program"), ProgramNode.class);
+                System.out.print(GSON.toJson(SignalExplorer.dependencies(SignalExplorer.index(Arrays.asList(program)).get(input.get("address").getAsString()))));
+            } else System.out.print(GSON.toJson(LadderRenderer.captureSnapshot(input.getAsJsonObject("program"), input.getAsJsonObject("network"),
+                input.getAsJsonArray("writerIds"), input.getAsJsonObject("readings"), input.get("connected").getAsBoolean(), input.get("capturedAt").getAsDouble())));
+            return;
+        }
         if (args.length > 1 && args[0].equals("hardware-dump")) {
             byte[] data = java.nio.file.Files.readAllBytes(java.nio.file.Paths.get(args[1]));
             testHardware(data);
@@ -51,6 +60,11 @@ public final class SignalApiTest {
         if (args.length > 0 && args[0].equals("formula")) {
             JsonObject input = JsonParser.parseReader(new InputStreamReader(System.in, StandardCharsets.UTF_8)).getAsJsonObject();
             System.out.print(GSON.toJson(LadderRenderer.calculateEquation(input.get("equation").getAsString(), input.getAsJsonObject("inputs"), input.get("type").getAsString())));
+            return;
+        }
+        if (args.length > 0 && args[0].equals("assignment")) {
+            JsonObject input = JsonParser.parseReader(new InputStreamReader(System.in, StandardCharsets.UTF_8)).getAsJsonObject();
+            System.out.print(GSON.toJson(LadderRenderer.calculateAssignment(input.get("instruction").getAsString(), input.getAsJsonObject("values"), input.get("type").getAsString())));
             return;
         }
         if (args.length > 0 && args[0].equals("typed-or")) {

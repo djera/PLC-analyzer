@@ -59,7 +59,175 @@ const orBits = (first, second, width) => {
   };
   return (parse(first) | parse(second)).toString();
 };
+const localPattern = name => name.replace(/[|\\{}()[\]^$+*?.]/g, '\\$&') + '(?![A-Za-z0-9_])';
+const localToken = (value,name) => new RegExp(localPattern(name)).test(value);
+const replaceLocalToken = (value,name,replacement) => value.replace(new RegExp(localPattern(name),'g'), () => replacement);
+const orderedNetworks = program => [...list(program, 'networks')].sort((a,b) => number(a,'position') - number(b,'position'));
+const integerOperation = (operation, values, type) => {
+  const name = normalized(type);
+  const widths = {sint:8,usint:8,int:16,uint:16,dint:32,udint:32,lint:64,ulint:64};
+  const width = widths[name];
+  if (!width) throw new Error('Unsupported integer type: ' + type);
+  const unsigned = name.startsWith('u');
+  const minimum = unsigned ? 0n : -(1n << BigInt(width-1));
+  const maximum = (1n << BigInt(unsigned ? width : width-1)) - 1n;
+  const operands = values.map(value => {
+    const raw = String(value).trim().replace(/^(SINT|USINT|INT|UINT|DINT|UDINT|LINT|ULINT)#/i,'');
+    if (!/^[+-]?[0-9]+$/.test(raw)) throw new Error('Integer operand unavailable');
+    const parsed = BigInt(raw);
+    if (parsed < minimum || parsed > maximum) throw new Error('Integer operand outside ' + type + ' range');
+    return parsed;
+  });
+  let result = operands[0];
+  if (operation === 'INC') result += 1n;
+  else if (operation === 'DEC') result -= 1n;
+  else if (operation === 'ABS') result = result < 0n ? -result : result;
+  else for (const next of operands.slice(1)) {
+    if (operation === 'ADD') result += next;
+    else if (operation === 'SUB') result -= next;
+    else if (operation === 'MUL') result *= next;
+    else if (operation === 'DIV') {
+      if (next === 0n) throw new Error('Division by zero');
+      result /= next;
+    }
+  }
+  if (result < minimum || result > maximum) throw new Error('Integer result outside ' + type + ' range');
+  return result.toString();
+};
+const integerComparison = (first, second, operator, type) => {
+  const a = BigInt(integerOperation('ADD',[first],type));
+  const b = BigInt(integerOperation('ADD',[second],type));
+  return (operator === '==' ? a === b : operator === '<>' ? a !== b : operator === '>' ? a > b
+    : operator === '>=' ? a >= b : operator === '<=' ? a <= b : a < b) ? 'ON' : 'OFF';
+};
 
+    export function assignmentInstruction(instruction) {
+        return eq(instruction, "MOVE") || eq(instruction, "ADD") || eq(instruction, "SUB") || eq(instruction, "MUL")
+            || eq(instruction, "DIV") || eq(instruction, "ABS") || eq(instruction, "FLOOR") || eq(instruction, "INC") || eq(instruction, "DEC");
+    }
+
+    export function valueState(value) {
+        let raw = normalized(value);
+        return eq(raw, "true") || eq(raw, "1") ? "ON" : eq(raw, "false") || eq(raw, "0") ? "OFF" : "UNKNOWN";
+    }
+
+    export function calculateAssignment(instruction, values, type) {
+        let result = object(); let name = normalized(type);
+        try {
+            let operands = array();
+            if (eq(instruction, "MOVE") || eq(instruction, "ABS") || eq(instruction, "FLOOR")) {
+                if (!has(values, "in") || eq(text(values, "in"), "UNKNOWN")) fail("Input is unavailable");
+                add(operands, text(values, "in"));
+            } else if (eq(instruction, "INC") || eq(instruction, "DEC")) {
+                let pin = has(values, "inout") ? "inout" : "operand";
+                if (!has(values, pin) || eq(text(values, pin), "UNKNOWN")) fail("Previous operand is unavailable");
+                add(operands, text(values, pin));
+            } else {
+                for (let index = 1; index <= 1024; index++) {
+                    let pin = "in" + numeric(index);
+                    if (!has(values, pin)) break;
+                    if (eq(text(values, pin), "UNKNOWN")) fail("Input is unavailable");
+                    add(operands, text(values, pin));
+                }
+                if (length(operands) < 2) fail("Two numeric inputs are required");
+            }
+            if (eq(instruction, "MOVE")) {
+                let value = string(operands[0]);
+                if (eq(name, "bool")) {
+                    if (eq(valueState(value), "UNKNOWN")) fail("Boolean input is unavailable");
+                    value = eq(valueState(value), "ON") ? "true" : "false";
+                }
+                put(result, "value", value);
+            } else if (eq(instruction, "FLOOR")) {
+                let value = floating(string(operands[0]), false);
+                if (!finite(value) || Math.floor(value) < -2147483648.0 || Math.floor(value) > 2147483647.0) fail("FLOOR result is outside DINT range");
+                put(result, "value", numeric(Math.floor(value))); name = "dint";
+            } else if (eq(name, "real") || eq(name, "lreal")) {
+                let real = eq(name, "real");
+                let value = floating(string(operands[0]), real);
+                if (!finite(value)) fail("Numeric input is unavailable");
+                if (eq(instruction, "ABS")) value = Math.abs(value);
+                else if (eq(instruction, "INC") || eq(instruction, "DEC")) fail("INC/DEC requires an integer type");
+                else for (let index = 1; index < length(operands); index++) {
+                    let next = floating(string(operands[index]), real);
+                    if (!finite(next)) fail("Numeric input is unavailable");
+                    value = eq(instruction, "ADD") ? value + next : eq(instruction, "SUB") ? value - next : eq(instruction, "MUL") ? value * next : value / next;
+                    value = roundValue(value, real);
+                }
+                if (!finite(value)) fail("Numeric result is not finite");
+                put(result, "value", numeric(value));
+            } else put(result, "value", integerOperation(instruction, operands, name));
+            put(result, "status", "OK"); put(result, "reason", ""); put(result, "outputType", name);
+        } catch (error) {
+            let reason = errorMessage(error);
+            put(result, "status", reason.includes("range") || reason.includes("zero") || reason.includes("not finite") ? "ERROR" : "UNKNOWN");
+            put(result, "value", "UNKNOWN"); put(result, "reason", reason);
+        }
+        return result;
+    }
+
+    export function assignmentType(program, element) {
+        for (const key of parts("DestType|SrcType|Type", "|")) if (!eq(text(child(element, "templateValues"), key), "")) return text(child(element, "templateValues"), key);
+        for (const pin of keys(child(element, "operandRefs"))) {
+            if (!writesOperand(element, pin)) continue;
+            let type = text(child(element, "pinTypes"), canonicalPin(element, pin));
+            if (!eq(type, "")) return type;
+            type = text(child(child(program, "symbols"), text(child(element, "operandRefs"), pin)), "type");
+            if (!eq(type, "")) return type;
+        }
+        return "";
+    }
+
+    export function operandDirection(element, pin) {
+        let name = canonicalPin(element, pin);
+        for (const candidate of keys(child(element, "pinDirections"))) if (eq(pinName(candidate), pinName(name))) return text(child(element, "pinDirections"), candidate);
+        if (pinName(pin).startsWith("out")) for (const candidate of keys(child(element, "pinDirections")))
+            if (eq(pinName(candidate), "out1")) return text(child(element, "pinDirections"), candidate);
+        return "";
+    }
+
+    export function indexedLocalRefs(program, ref) {
+        let result = array(); let source = text(child(child(program, "symbols"), ref), "name");
+        if (localKey(program, ref).startsWith("local:")) return result;
+        let seen = object();
+        for (const candidate of keys(child(program, "symbols"))) {
+            let key = localKey(program, candidate); let name = text(child(child(program, "symbols"), candidate), "name");
+            if (key.startsWith("local:") && !eq(name, "") && !has(seen, key) && localToken(source, name)) {
+                add(result, candidate); put(seen, key, true);
+            }
+        }
+        return result;
+    }
+
+    export function operandReadKeys(program, element, pin) {
+        let result = array(); let ref = text(child(element, "operandRefs"), pin);
+        let retaining = (!eq(coilMode(element), "") && eq(pin, "operand")) || assignmentInstruction(text(element, "instruction"));
+        if (!writesOperand(element, pin) || retaining || eq(operandDirection(element, pin), "IN_OUT")) add(result, localKey(program, ref));
+        for (const entry of indexedLocalRefs(program, ref)) {
+            let key = localKey(program, string(entry)); if (!contains(result, key)) add(result, key);
+        }
+        return result;
+    }
+
+    export function initialLocalMemory(program, capturedAt) {
+        let memory = object();
+        for (const ref of keys(child(program, "symbols"))) {
+            let key = localKey(program, ref); if (!key.startsWith("local:") || has(memory, key)) continue;
+            let bool = eq(normalized(text(child(child(program, "symbols"), ref), "type")), "bool");
+            for (const entry of list(program, "networks")) for (const id of keys(child(object(entry), "elements"))) {
+                let element = child(child(object(entry), "elements"), id);
+                for (const pin of keys(child(element, "operandRefs"))) if (eq(localKey(program, text(child(element, "operandRefs"), pin)), key)
+                    && (eq(text(element, "kind"), "CONTACT") || eq(text(element, "kind"), "COIL") || eq(normalized(text(child(element, "pinTypes"), pin)), "bool"))) bool = true;
+            }
+            let stored = object(); put(stored, "state", "OFF");
+            if (bool) put(stored, "value", false); else put(stored, "value", "0");
+            put(stored, "assumed", true); put(stored, "source", "Assumed local initialization (FALSE/0)");
+            put(stored, "sourceElementId", ""); put(stored, "sourceNetworkRefId", ""); put(stored, "lastUpdateTime", capturedAt);
+            put(memory, key, stored);
+        }
+        put(memory, "$localWrites", array());
+        return memory;
+    }
     export function calculateOr(inputs, type, count) {
         let result = object();
         try {
@@ -188,12 +356,12 @@ const orBits = (first, second, width) => {
     export function dataInputs(program, element, samples, memory, nodes) {
         let values = object();
         for (const pin of keys(child(element, "operandRefs"))) {
-            if (writesOperand(element, pin) && !eq(text(child(element, "pinDirections"), pin), "IN_OUT")) continue;
+            if (writesOperand(element, pin) && !eq(operandDirection(element, pin), "IN_OUT")) continue;
             let ref = text(child(element, "operandRefs"), pin); let identity = localKey(program, ref);
             let symbol = child(child(program, "symbols"), ref); let name = pinName(canonicalPin(element, pin));
             if (eq(text(symbol, "scope"), "Constant")) put(values, name, text(symbol, "name"));
             else {
-                let stored = has(memory, identity) ? child(memory, identity) : child(samples, ref);
+                let stored = has(memory, identity) && length(indexedLocalRefs(program, ref)) == 0 ? child(memory, identity) : child(samples, ref);
                 if (has(stored, "value")) put(values, name, stored["value"]);
                 else if (has(memory, identity)) put(values, name, "UNKNOWN");
             }
@@ -216,26 +384,33 @@ const orBits = (first, second, width) => {
         let type = normalized(text(child(element, "templateValues"), "SrcType"));
         if (eq(type, "")) type = normalized(text(child(element, "templateValues"), "Type"));
         if (eq(type, "")) type = normalized(text(left, "type"));
-        if (!eq(type, "real") && !eq(type, "lreal")) return "UNKNOWN";
         let a = eq(text(left, "scope"), "Constant") ? text(left, "name") : text(child(samples, leftRef), "value");
         let b = eq(text(right, "scope"), "Constant") ? text(right, "name") : text(child(samples, rightRef), "value");
         if (has(values, "operand1")) a = text(values, "operand1"); else if (has(values, "in1")) a = text(values, "in1");
         if (has(values, "operand2")) b = text(values, "operand2"); else if (has(values, "in2")) b = text(values, "in2");
+        let op = comparison(text(element, "instruction"));
+        if (eq(type, "bool")) {
+            if (eq(valueState(a), "UNKNOWN") || eq(valueState(b), "UNKNOWN")) return "UNKNOWN";
+            return eq(op, "==") ? eq(valueState(a), valueState(b)) ? "ON" : "OFF" : eq(op, "<>") ? !eq(valueState(a), valueState(b)) ? "ON" : "OFF" : "UNKNOWN";
+        }
+        if (!eq(type, "real") && !eq(type, "lreal")) {
+            try { return integerComparison(a, b, op, eq(type, "") ? "lint" : type); }
+            catch (error) { return "UNKNOWN"; }
+        }
         let first = floating(a, eq(type, "real")); let second = floating(b, eq(type, "real"));
         if (!finite(first) || !finite(second)) return "UNKNOWN";
-        let op = comparison(text(element, "instruction"));
-        return (eq(op, ">") ? first > second : eq(op, ">=") ? first >= second : eq(op, "<=") ? first <= second : first < second) ? "ON" : "OFF";
+        return (eq(op, "==") ? first == second : eq(op, "<>") ? first != second : eq(op, ">") ? first > second : eq(op, ">=") ? first >= second : eq(op, "<=") ? first <= second : first < second) ? "ON" : "OFF";
     }
 
     export function localKey(program, refId) {
         let symbol = child(child(program, "symbols"), refId);
         let name = text(symbol, "name");
         let address = text(symbol, "memAddress");
-        return !eq(address, "") ? "address:" + address : name.startsWith("#") ? "local:" + name : "symbol:" + refId;
+        return name.startsWith("#") || eq(text(symbol, "scope"), "Local") ? "local:" + name : !eq(address, "") ? "address:" + address : "symbol:" + refId;
     }
 
     export function writesOperand(element, pin) {
-        let direction = text(child(element, "pinDirections"), canonicalPin(element, pin));
+        let direction = operandDirection(element, pin);
         return (eq(text(element, "kind"), "COIL") && eq(pin, "operand")) || eq(direction, "OUTPUT") || eq(direction, "IN_OUT") || eq(direction, "RETURN");
     }
 
@@ -258,12 +433,16 @@ const orBits = (first, second, width) => {
         let element = child(child(network, "elements"), id);
         for (const entry of list(element, "incoming")) requireElement(text(object(entry), "fromElementId"), program, network, required);
         for (const pin of keys(child(element, "operandRefs"))) {
-            let retaining = !eq(coilMode(element), "") && eq(pin, "operand");
-            if (!retaining && writesOperand(element, pin) && !eq(text(child(element, "pinDirections"), pin), "IN_OUT")) continue;
-            let key = localKey(program, text(child(element, "operandRefs"), pin));
+          for (const keyEntry of operandReadKeys(program, element, pin)) {
+            let key = string(keyEntry);
             if (eq(key, "")) continue;
-            let writer = precedingWriter(program, network, id, key);
-            if (!eq(writer, "")) requireElement(writer, program, network, required);
+            for (const entry of list(network, "executionOrder")) {
+                let writer = string(entry); if (eq(writer, id)) break;
+                let candidate = child(child(network, "elements"), writer);
+                for (const outputPin of keys(child(candidate, "operandRefs")))
+                    if (writesOperand(candidate, outputPin) && eq(localKey(program, text(child(candidate, "operandRefs"), outputPin)), key)) requireElement(writer, program, network, required);
+            }
+          }
         }
     }
 
@@ -275,38 +454,36 @@ const orBits = (first, second, width) => {
 
     export function planNetwork(program, network, writerIds, plan, planned) {
         let networkId = text(network, "refId");
-        let required = requiredElements(program, network, writerIds);
-        for (const id of keys(required)) {
-            let element = child(child(network, "elements"), id);
-            for (const pin of keys(child(element, "operandRefs"))) {
-                if (writesOperand(element, pin)) continue;
-                let key = localKey(program, text(child(element, "operandRefs"), pin));
-                if (!key.startsWith("local:") || !eq(precedingWriter(program, network, id, key), "")) continue;
-                let writerNetwork = object(); let writerId = ""; let writerPosition = -1;
-                for (const candidateEntry of list(program, "networks")) {
-                    let candidate = object(candidateEntry);
-                    if (number(candidate, "position") >= number(network, "position") || number(candidate, "position") < writerPosition) continue;
-                    let candidateWriter = "";
-                    for (const order of list(candidate, "executionOrder")) {
-                        let candidateId = string(order); let candidateElement = child(child(candidate, "elements"), candidateId);
-                        for (const outputPin of keys(child(candidateElement, "operandRefs"))) {
-                            if (writesOperand(candidateElement, outputPin) && eq(localKey(program, text(child(candidateElement, "operandRefs"), outputPin)), key)) candidateWriter = candidateId;
-                        }
-                    }
-                    if (!eq(candidateWriter, "")) { writerNetwork = candidate; writerId = candidateWriter; writerPosition = number(candidate, "position"); }
-                }
-                if (!eq(writerId, "")) {
-                    let earlierIds = array(); add(earlierIds, writerId);
-                    planNetwork(program, writerNetwork, earlierIds, plan, planned);
-                }
-            }
-        }
         if (!has(planned, networkId)) {
             let step = object(); put(step, "networkRefId", networkId); put(step, "writerIds", array());
             put(planned, networkId, step); add(plan, step);
         }
-        let ids = list(child(planned, networkId), "writerIds");
-        for (const writer of writerIds) if (!contains(ids, string(writer))) add(ids, writer);
+        let ids = list(child(planned, networkId), "writerIds"); let added = array();
+        for (const writer of writerIds) if (!contains(ids, string(writer))) { add(ids, writer); add(added, writer); }
+        if (length(added) == 0) return;
+        let required = requiredElements(program, network, added);
+        for (const id of keys(required)) {
+            let element = child(child(network, "elements"), id);
+            for (const pin of keys(child(element, "operandRefs"))) {
+              for (const keyEntry of operandReadKeys(program, element, pin)) {
+                let key = string(keyEntry);
+                if (!key.startsWith("local:")) continue;
+                for (const candidateEntry of list(program, "networks")) {
+                    let candidate = object(candidateEntry);
+                    if (number(candidate, "position") >= number(network, "position")) continue;
+                    let earlierIds = array();
+                    for (const order of list(candidate, "executionOrder")) {
+                        let candidateId = string(order); let candidateElement = child(child(candidate, "elements"), candidateId);
+                        for (const outputPin of keys(child(candidateElement, "operandRefs"))) {
+                            if (writesOperand(candidateElement, outputPin) && eq(localKey(program, text(child(candidateElement, "operandRefs"), outputPin)), key)
+                                && !contains(earlierIds, candidateId)) add(earlierIds, candidateId);
+                        }
+                    }
+                    if (length(earlierIds) > 0) planNetwork(program, candidate, earlierIds, plan, planned);
+                }
+              }
+            }
+        }
     }
 
     export function explorationPlan(program, network, writerIds) {
@@ -502,6 +679,39 @@ const orBits = (first, second, width) => {
         return result;
     }
 
+    export function memorySample(ref, program, readings, connected, capturedAt, samples, memory) {
+        let value = copy(sample(ref, program, readings, connected, capturedAt, samples));
+        let resolvedName = text(child(child(program, "symbols"), ref), "name");
+        let indices = object(); let indexed = false;
+        for (const entry of indexedLocalRefs(program, ref)) {
+            indexed = true; let indexRef = string(entry); let name = text(child(child(program, "symbols"), indexRef), "name");
+            let stored = child(memory, localKey(program, indexRef)); put(indices, name, stored["value"]);
+            if (has(stored, "value") && !eq(text(stored, "value"), "UNKNOWN")) resolvedName = replaceLocalToken(resolvedName, name, text(stored, "value"));
+        }
+        if (indexed) {
+            put(value, "value", "UNKNOWN"); put(value, "state", "UNKNOWN"); put(value, "available", false);
+            put(value, "resolvedName", resolvedName); put(value, "indexValues", indices);
+            let reading = child(readings, resolvedName);
+            if (has(reading, "actualValue")) {
+                put(value, "value", reading["actualValue"]); put(value, "state", valueState(text(reading, "actualValue")));
+                put(value, "available", true); put(value, "reason", ""); put(value, "source", "Resolved indexed reading");
+            }
+            put(samples, ref, value);
+        }
+        let key = localKey(program, ref);
+        if (indexed || !has(memory, key)) return value;
+        let stored = child(memory, key);
+        put(value, "value", stored["value"]); put(value, "state", text(stored, "state"));
+        put(value, "available", has(stored, "value") && !eq(text(stored, "value"), "UNKNOWN"));
+        put(value, "reason", flag(value, "available") ? "" : "Earlier assignment is unknown");
+        put(value, "source", flag(stored, "assumed") ? "Assumed local initialization (FALSE/0)" : "Calculated assignment");
+        put(value, "assumed", flag(stored, "assumed"));
+        put(value, "sourceElementId", text(stored, "sourceElementId")); put(value, "writerId", text(stored, "sourceElementId"));
+        put(value, "sourceNetworkRefId", text(stored, "sourceNetworkRefId")); put(value, "lastUpdateTime", capturedAt);
+        put(samples, ref, value);
+        return value;
+    }
+
     export function evaluate(id, program, network, readings, connected, capturedAt, nodes, samples, visiting, issues, memory, ordered) {
         if (has(nodes, id)) return text(child(nodes, id), "output");
         if (flag(visiting, id)) { add(issues, "Connection cycle at element " + id + "; its state is unknown."); return "UNKNOWN"; }
@@ -531,23 +741,40 @@ const orBits = (first, second, width) => {
         }
         if (eq(kind, "OR") && length(inputs) < number(child(element, "templateValues"), "Card")) add(inputs, "UNKNOWN");
         let input = any(inputs);
+        let localInputs = object();
+        let indexInputs = object();
+        for (const pin of keys(child(element, "operandRefs"))) {
+            let ref = text(child(element, "operandRefs"), pin);
+            for (const entry of indexedLocalRefs(program, ref)) {
+                let indexRef = string(entry); put(indexInputs, indexRef, copy(memorySample(indexRef, program, readings, connected, capturedAt, samples, memory)));
+            }
+            if (writesOperand(element, pin) && !eq(operandDirection(element, pin), "IN_OUT")) continue;
+            let value = memorySample(ref, program, readings, connected, capturedAt, samples, memory);
+            if (localKey(program, ref).startsWith("local:")) put(localInputs, pin, copy(value));
+        }
         let refId = text(child(element, "operandRefs"), "operand");
         let operand = object();
-        if (!eq(refId, "")) operand = copy(sample(refId, program, readings, connected, capturedAt, samples));
+        if (!eq(refId, "")) operand = copy(localKey(program, refId).startsWith("local:")
+            ? memorySample(refId, program, readings, connected, capturedAt, samples, memory) : sample(refId, program, readings, connected, capturedAt, samples));
         let key = localKey(program, refId);
         if (eq(kind, "CONTACT") && has(memory, key)) {
             let stored = child(memory, key);
             put(operand, "state", text(stored, "state")); put(operand, "value", stored["value"]);
-            put(operand, "reason", eq(text(stored, "state"), "UNKNOWN") ? "Earlier coil result is unknown" : ""); put(operand, "sourceElementId", text(stored, "sourceElementId"));
-            put(operand, "source", "Calculated from coil " + text(stored, "sourceElementId"));
+            put(operand, "reason", eq(text(stored, "state"), "UNKNOWN") ? "Earlier assignment is unknown" : ""); put(operand, "sourceElementId", text(stored, "sourceElementId"));
+            put(operand, "source", flag(stored, "assumed") ? "Assumed local initialization (FALSE/0)" : "Calculated from assignment " + text(stored, "sourceElementId"));
             put(operand, "sourceNetworkRefId", text(stored, "sourceNetworkRefId"));
-            put(operand, "writerId", text(stored, "sourceElementId")); put(operand, "available", !eq(text(stored, "state"), "UNKNOWN"));
+            put(operand, "writerId", text(stored, "sourceElementId")); put(operand, "available", has(stored, "value") && !eq(text(stored, "value"), "UNKNOWN"));
             put(operand, "lastUpdateTime", capturedAt);
         }
         for (const pin of keys(child(element, "operandRefs"))) sample(text(child(element, "operandRefs"), pin), program, readings, connected, capturedAt, samples);
         let dataValues = dataInputs(program, element, samples, memory, nodes);
+        if (eq(kind, "FUNCTION") || eq(kind, "CALL")) {
+            for (const pin of keys(child(element, "operandRefs"))) if (powerPin(element, pin, false) && has(dataValues, pinName(canonicalPin(element, pin))))
+                add(inputs, valueState(text(dataValues, pinName(canonicalPin(element, pin)))));
+            input = any(inputs);
+        }
         if (eq(kind, "FUNCTION") || eq(kind, "CALL")) for (const pin of keys(child(element, "operandRefs"))) {
-            if (powerPin(element, pin, false) || writesOperand(element, pin)) continue;
+            if (powerPin(element, pin, false) || (writesOperand(element, pin) && !eq(operandDirection(element, pin), "IN_OUT"))) continue;
             let ref = text(child(element, "operandRefs"), pin); let name = pinName(canonicalPin(element, pin));
             let value = child(samples, ref);
             if (has(dataValues, name) && !eq(text(dataValues, name), "UNKNOWN") && !eq(normalized(text(dataValues, name)), "")) {
@@ -598,12 +825,19 @@ const orBits = (first, second, width) => {
                 expected = eq(input, "ON") ? written : eq(input, "OFF") ? previous : eq(previous, written) ? written : "UNKNOWN";
             }
         }
-        else if (eq(comparison(text(element, "instruction")), ">") || eq(comparison(text(element, "instruction")), "<") || eq(comparison(text(element, "instruction")), ">=") || eq(comparison(text(element, "instruction")), "<=")) {
+        else if (!eq(comparison(text(element, "instruction")), "")) {
             condition = floatingComparison(program, element, samples, dataValues);
             let states = array(); add(states, input); add(states, condition); output = all(states);
-            if (eq(condition, "UNKNOWN")) add(issues, "Comparison " + id + " requires known finite REAL or LREAL operands");
+            if (eq(condition, "UNKNOWN")) add(issues, "Comparison " + id + " requires known compatible operands");
         }
         else if (eq(kind, "OR")) output = any(inputs);
+        else if (assignmentInstruction(text(element, "instruction"))) {
+            if (!eq(input, "OFF")) calculation = calculateAssignment(text(element, "instruction"), dataValues, assignmentType(program, element));
+            else { put(calculation, "status", "UNKNOWN"); put(calculation, "value", "UNKNOWN"); put(calculation, "reason", "Assignment is disabled or its enable is unknown"); }
+            put(calculation, "inputs", copy(dataValues));
+            output = eq(input, "OFF") ? "OFF" : eq(input, "UNKNOWN") ? "UNKNOWN" : eq(text(calculation, "status"), "OK") ? "ON" : eq(text(calculation, "status"), "ERROR") ? "OFF" : "UNKNOWN";
+            if (eq(input, "ON") && !eq(text(calculation, "status"), "OK")) add(issues, text(element, "instruction") + " " + id + ": " + text(calculation, "reason"));
+        }
         else if (eq(text(element, "instruction"), "CALCULATE") || eq(text(element, "instruction"), "OR")) {
             let values = dataValues;
             let operation = text(element, "instruction"); let type = text(child(element, "templateValues"), "SrcType");
@@ -620,11 +854,16 @@ const orBits = (first, second, width) => {
         else if ((eq(kind, "FUNCTION") || eq(kind, "CALL")) && powerPin(element, "EN", false) && powerPin(element, "ENO", true)) output = any(inputs);
         else add(issues, "Unsupported element " + id + ": " + text(element, "gate"));
         if (contains(list(element, "negatedPins"), "out")) output = invert(output);
+        let writeHistory = array();
         for (const pin of keys(child(element, "operandRefs"))) {
             if (eq(text(element, "instruction"), "--|P|--") || eq(text(element, "gate"), "PContact")) break;
             if (!writesOperand(element, pin)) continue;
             let writtenKey = localKey(program, text(child(element, "operandRefs"), pin));
-            if (eq(writtenKey, "")) continue;
+            if (eq(writtenKey, "") || length(indexedLocalRefs(program, text(child(element, "operandRefs"), pin))) > 0) continue;
+            let previous = has(memory, writtenKey) ? copy(child(memory, writtenKey)) : object();
+            let conditionalWrite = (eq(kind, "FUNCTION") || eq(kind, "CALL")) && !packedTimer(element)
+                && !eq(text(element, "instruction"), "SR") && !eq(text(element, "instruction"), "RS");
+            if (conditionalWrite && (eq(input, "OFF") || eq(text(calculation, "status"), "ERROR"))) continue;
             let stored = object();
             let state = eq(kind, "COIL") ? expected : "UNKNOWN";
             if (eq(text(element, "instruction"), "SR") || eq(text(element, "instruction"), "RS")) state = output;
@@ -633,27 +872,42 @@ const orBits = (first, second, width) => {
             if (packedTimer(element)) {
                 let timerPin = eq(pinName(canonicalPin(element, pin)), "q") ? "Q" : eq(pinName(canonicalPin(element, pin)), "et") ? "ET" : "";
                 if (!eq(timerPin, "") && has(child(calculation, "values"), timerPin)) {
-                    put(stored, "value", child(calculation, "values").get(timerPin));
+                    let timerValues = child(calculation, "values");
+                    put(stored, "value", timerValues[timerPin]);
                     if (eq(timerPin, "Q")) put(stored, "state", output);
                 }
             }
             if (!eq(state, "UNKNOWN")) put(stored, "value", eq(state, "ON"));
-            if (eq(text(calculation, "status"), "OK") && eq(pinName(pin), "out")) {
+            if (eq(text(calculation, "status"), "OK") && (assignmentInstruction(text(element, "instruction"))
+                    || eq(pinName(pin), "out"))) {
                 put(stored, "value", calculation["value"]);
-                if (eq(text(calculation, "outputType"), "BOOL")) put(stored, "state", eq(text(calculation, "value"), "true") ? "ON" : "OFF");
+                put(stored, "state", valueState(text(calculation, "value")));
+            }
+            if (conditionalWrite && eq(input, "UNKNOWN")) {
+                if (has(previous, "value") && has(stored, "value") && eq(text(previous, "value"), text(stored, "value"))) stored = copy(previous);
+                else { put(stored, "value", "UNKNOWN"); put(stored, "state", "UNKNOWN"); put(stored, "conditional", true); }
             }
             put(memory, writtenKey, stored);
+            if (writtenKey.startsWith("local:")) {
+                let write = object(); put(write, "name", text(child(child(program, "symbols"), text(child(element, "operandRefs"), pin)), "name"));
+                put(write, "elementId", id); put(write, "networkRefId", text(network, "refId")); put(write, "networkPosition", number(network, "position"));
+                put(write, "instruction", text(element, "instruction")); put(write, "pin", pin); put(write, "enabled", input);
+                put(write, "before", previous["value"]); put(write, "after", stored["value"]);
+                add(writeHistory, write); if (has(memory, "$localWrites")) add(list(memory, "$localWrites"), write);
+            }
+            state = text(stored, "state");
                 if (eq(pin, "operand") && eq(text(child(child(program, "symbols"), refId), "memAddress"), "")) {
                 put(operand, "state", state); put(operand, "value", stored["value"]);
                 put(operand, "reason", "Computed local write"); put(operand, "lastUpdateTime", capturedAt);
                 put(operand, "sourceElementId", "");
-                put(operand, "available", !eq(state, "UNKNOWN"));
+                put(operand, "available", has(stored, "value") && !eq(text(stored, "value"), "UNKNOWN"));
             }
         }
         let node = object();
         put(node, "id", id); put(node, "kind", kind); put(node, "gate", text(element, "gate"));
         put(node, "input", input); put(node, "condition", condition); put(node, "output", output);
         put(node, "inputStates", pinStates);
+        put(node, "localInputs", localInputs); put(node, "indexInputs", indexInputs); put(node, "localWrites", writeHistory);
         if (eq(text(element, "instruction"), "SR") || eq(text(element, "instruction"), "RS")) {
             let latchOutputs = object();
             if (eq(output, "UNKNOWN")) put(latchOutputs, "Q", "UNKNOWN");
@@ -670,9 +924,13 @@ const orBits = (first, second, width) => {
             put(timerOutputs, "ET", has(timerValues, "ET") ? text(timerValues, "ET") : "UNKNOWN");
             put(node, "dataOutputs", timerOutputs);
         }
-        if (eq(text(element, "instruction"), "CALCULATE") || eq(text(element, "instruction"), "OR")) {
+        if (assignmentInstruction(text(element, "instruction")) || eq(text(element, "instruction"), "CALCULATE") || eq(text(element, "instruction"), "OR")) {
             put(node, "calculation", calculation); let dataOutputs = object();
-            put(dataOutputs, "OUT", calculation["value"]); put(node, "dataOutputs", dataOutputs);
+            if (assignmentInstruction(text(element, "instruction"))) {
+                for (const pin of keys(child(element, "pinDirections"))) if (eq(operandDirection(element, pin), "OUTPUT") && !powerPin(element, pin, true)) put(dataOutputs, pin, calculation["value"]);
+                for (const pin of keys(child(element, "operandRefs"))) if (writesOperand(element, pin) && !powerPin(element, pin, true)) put(dataOutputs, pin, calculation["value"]);
+            } else put(dataOutputs, "OUT", calculation["value"]);
+            put(node, "dataOutputs", dataOutputs);
         }
         let comparisonOperands = array();
         if (!eq(comparison(eq(text(element, "instruction"), "") ? text(element, "gate") : text(element, "instruction")), "")) {
@@ -701,21 +959,28 @@ const orBits = (first, second, width) => {
         let source = text(child(node, "operand"), "sourceElementId");
         // A local coil dependency continues the trace; it is not another root blocker.
         if (eq(text(node, "kind"), "CONTACT") && eq(text(node, "condition"), "OFF") && eq(source, "")) add(blockers, id);
-        if (!eq(source, "")) traceOff(source, network, nodes, visited, blockers);
+        if (!eq(source, "") && eq(text(child(node, "operand"), "sourceNetworkRefId"), text(network, "refId"))) traceOff(source, network, nodes, visited, blockers);
         for (const edge of list(child(child(network, "elements"), id), "incoming")) traceOff(text(object(edge), "fromElementId"), network, nodes, visited, blockers);
     }
 
     export function captureSnapshot(program, network, writerIds, readings, connected, capturedAt) {
-        let memory = object(); let result = object();
+        let memory = initialLocalMemory(program, capturedAt); let result = object(); let allSamples = object();
         let plan = explorationPlan(program, network, writerIds);
-        for (const networkEntry of list(program, "networks")) {
+        for (const networkEntry of orderedNetworks(program)) {
             let candidate = object(networkEntry);
             for (const stepEntry of plan) {
                 let step = object(stepEntry);
-                if (eq(text(candidate, "refId"), text(step, "networkRefId"))) result = captureNetworkSnapshot(program, candidate, list(step, "writerIds"), readings, connected, capturedAt, memory);
+                if (eq(text(candidate, "refId"), text(step, "networkRefId"))) {
+                    result = captureNetworkSnapshot(program, candidate, list(step, "writerIds"), readings, connected, capturedAt, memory);
+                    let capturedSamples = child(result, "samples");
+                    for (const ref of keys(capturedSamples)) put(allSamples, ref, capturedSamples[ref]);
+                }
             }
         }
         if (!has(result, "nodes")) result = captureNetworkSnapshot(program, network, writerIds, readings, connected, capturedAt, memory);
+        let capturedSamples = child(result, "samples");
+        for (const ref of keys(capturedSamples)) put(allSamples, ref, capturedSamples[ref]);
+        put(result, "samples", allSamples);
         return result;
     }
 
@@ -749,6 +1014,13 @@ const orBits = (first, second, width) => {
                 let dependency = object(); put(dependency, "reader", id); put(dependency, "writer", writer);
                 put(dependency, "writerNetworkRefId", text(child(child(nodes, id), "operand"), "sourceNetworkRefId")); add(dependencies, dependency);
             }
+            for (const pin of keys(child(child(nodes, id), "localInputs"))) {
+                let value = child(child(child(nodes, id), "localInputs"), pin);
+                let source = text(value, "sourceElementId");
+                if (eq(source, "") || (eq(pin, "operand") && eq(source, writer))) continue;
+                let dependency = object(); put(dependency, "reader", id); put(dependency, "pin", pin); put(dependency, "writer", source);
+                put(dependency, "writerNetworkRefId", text(value, "sourceNetworkRefId")); add(dependencies, dependency);
+            }
             for (const entry of list(child(child(network, "elements"), id), "incoming")) {
                 if (has(nodes, text(object(entry), "fromElementId"))) add(connections, entry);
             }
@@ -759,6 +1031,10 @@ const orBits = (first, second, width) => {
         put(result, "coilId", coilId); put(result, "writerIds", writerIds); put(result, "nodes", nodes); put(result, "samples", samples);
         put(result, "executionOrder", executionOrder);
         put(result, "signalDependencies", dependencies); put(result, "simulated", false);
+        let localValues = object();
+        for (const key of keys(memory)) if (key.startsWith("local:")) put(localValues, slice(key, 6, stringLength(key)), child(memory, key));
+        put(result, "localValues", localValues); put(result, "localWrites", list(memory, "$localWrites"));
+        put(result, "localInitialization", "Assumed FALSE/0 at block entry");
         put(result, "blockingContactIds", blockers); put(result, "issues", issues); put(result, "connections", connections);
         return result;
     }

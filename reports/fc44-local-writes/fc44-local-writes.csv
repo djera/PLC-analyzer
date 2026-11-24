@@ -1,0 +1,156 @@
+﻿variable,writeId,network,element,instruction,valueWritten,enabledWhen,resolvedValueAfter
+#i_b,w0008,2,209,MOVE,21,true,21
+#i_L,w0007,2,208,MOVE,2,true,2
+#i_b2,w0009,2,210,SUB,20,true,20
+#Activate_Flap,w0241,34,293,Coil,((SR latch N34.E292[v02543])),true,Conditional/runtime-dependent: v02548
+#Holder_UP,w0253,39,31,Coil,((SR latch N39.E30[v02710])),true,Conditional/runtime-dependent: v02715
+#DP_Open,w0005,2,206,MOVE,575.0,true,575.0
+#DP_Close,w0006,2,207,MOVE,650.0,true,650.0
+#DP_Pos,w0004,2,205,MOVE,"""M-Vertical-Manipulator-460/01-MASTER"".Act_pos",true,Conditional/runtime-dependent: v00038
+#Board_ON,w0034,4,116,Coil,"(((((((((true AND EXPR[v00061]))) AND TRUE))) AND ""Board_Data"".DP[21].ON)))",true,Conditional/runtime-dependent: v00238
+"#""Flap-is-DOWN""",w0247,35,38,Coil,(((((((SR latch N35.E35[v02598])))) AND i-r-Lv2-flap-down))),true,Conditional/runtime-dependent: v02611
+#Next_Board_ON,w0040,4,38,Coil,"(((((((((true AND EXPR[v00061]))) AND TRUE))) AND ""Board_Data"".DP[20].ON)))",true,Conditional/runtime-dependent: v00260
+"#""S3-Standstill""",w0013,2,94,Coil,((TON TON-StandStill-S3-L2.Q[v00086])),true,Conditional/runtime-dependent: v00089
+#Space_between,w0068,8,45,MOVE,"""Storage"".Level[2].Set_Gap",(((true AND #Gaps_Enabled@w0033))),Conditional/runtime-dependent: v00440
+#End_S3_Sensor,w0051,5,179,Storage_Sens_Filters,Storage_Sens_Filters N5.E179.Q-END-S3[v00323],(((true AND TRUE))),Conditional/runtime-dependent: v00325
+#Start_S2_Sensor,w0048,5,179,Storage_Sens_Filters,Storage_Sens_Filters N5.E179.Q-Start-S2[v00314],(((true AND TRUE))),Conditional/runtime-dependent: v00316
+#End_S2_Sensor,w0049,5,179,Storage_Sens_Filters,Storage_Sens_Filters N5.E179.Q-END-S2[v00317],(((true AND TRUE))),Conditional/runtime-dependent: v00319
+#Start_S3_Sensor,w0050,5,179,Storage_Sens_Filters,Storage_Sens_Filters N5.E179.Q-START-S3[v00320],(((true AND TRUE))),Conditional/runtime-dependent: v00322
+#On_Holder,w0047,5,179,Storage_Sens_Filters,Storage_Sens_Filters N5.E179.Q-On-Holder[v00311],(((true AND TRUE))),Conditional/runtime-dependent: v00313
+#S1_Sensor_Full,w0046,5,179,Storage_Sens_Filters,Storage_Sens_Filters N5.E179.Q-S1[v00308],(((true AND TRUE))),Conditional/runtime-dependent: v00310
+"#""S2-Empty""",w0219,31,72,Coil,((TONR TonR-S2-Empty-L2.Q[v02294])),true,Conditional/runtime-dependent: v02297
+"#""Sensors-Empty-S2""",w0204,30,34,Coil,(((((((((EXPR[v00064]) AND NOT (EXPR[v00316])))) AND NOT (#End_S2_Sensor@w0049)))))),true,Conditional/runtime-dependent: v02151
+#Layer_Width,w0071,8,183,ADD,"(""Storage_Data_NEW"".Lagger_Lv_S2[2].Dimensions.Width + #ActGap_S2@w0069)",(true AND ADD N8.E183.ENO[v00456]),Conditional/runtime-dependent: v00459
+#Layer_Width,w0072,8,185,ADD,"(""Data"".CURRENT.Order.Width + #Space_between@w0068)","(((((((((EXPR[v00457])) AND ""Storage"".Level[2].S2_EMPTY))) AND (""Data"".CURRENT.Order.Width <> 0.0)))) AND ADD N8.E185.ENO[v00472])",Conditional/runtime-dependent: v00475
+#Move_for_emptying_S3,w0266,46,66,Coil,"(((((((((EXPR[v02914] AND EXPR[v02912]))) AND (""Storage"".Emptying.Active_Lv == 2)))) AND #data_OK@w0262)))",true,Conditional/runtime-dependent: v02926
+#Chains_running,w0207,30,154,Coil,"(((((((((EXPR[v00064]) AND NOT (EXPR[v00081]))) OR (((EXPR[v00064]) AND NOT (EXPR[v00338])))))) AND NOT (#""S3-Standstill""@w0013))))",true,Conditional/runtime-dependent: v02175
+#data_OK,w0262,42,27,Coil,"(((((((((EXPR[v02809] OR EXPR[v02810]))) AND (""Stacking ---> Sorting"".Order.ID == ""Storage_Data_NEW"".Lagger_Lv_S3[2].Dimensions.ID)))) AND (""Stacking ---> Sorting"".Order.Pack_ID == ""Storage_Data_NEW"".Lagger_Lv_S3[2].Dimensions.Pack_ID))))",true,Conditional/runtime-dependent: v02823
+"#""S2-Standstill""",w0012,2,79,Coil,((TON TON-StandStill-S2-L2.Q[v00078])),true,Conditional/runtime-dependent: v00081
+#Occupied_Space,w0158,24,22,MUL,"(#Layer_Width@w0072 * ""Storage_Data_NEW"".Lagger_Lv_S2[2].Num)",(true AND MUL N24.E22.ENO[v01826]),Conditional/runtime-dependent: v01829
+#shift_data,w0239,34,61,Coil,(((((((((EXPR[v02503]) AND NOT (EXPR[v00326]))) OR (((EXPR[v02500]) AND NOT (EXPR[v02436]))) OR (((EXPR[v02508]) AND NOT (EXPR[v01890])))))) AND #Board_ON@w0034))),true,Conditional/runtime-dependent: v02521
+"#""Sensors-Empty-S3""",w0206,30,314,Coil,(((((((((EXPR[v00064]) AND NOT (EXPR[v00322])))) AND NOT (#End_S3_Sensor@w0051)))))),true,Conditional/runtime-dependent: v02164
+#Present_Board_Destination,w0035,4,94,MOVE,"""Board_Data"".DP[21].Destination",((((((true AND TRUE))) AND TRUE))),Conditional/runtime-dependent: v00241
+#Next_Board_Destination,w0041,4,106,MOVE,"""Board_Data"".DP[20].Destination",((((((true AND TRUE))) AND TRUE))),Conditional/runtime-dependent: v00263
+#Space_for_lam,w0063,8,258,MOVE,"""Storage"".Size[2]",(((true AND TRUE))),Conditional/runtime-dependent: v00416
+#Space_for_lam,w0066,8,109,MOVE,#S2_Length@w0064,"((((((true AND TRUE))) AND NOT (""Storage"".Level[2].""Move_Together_S2&S3""))))",Conditional/runtime-dependent: v00427
+#Space_for_lam,w0067,8,264,MOVE,"""Storage"".Size[2]",((NOT (((((((EXPR[v00064]) AND NOT (EXPR[v00338]))))))))),Conditional/runtime-dependent: v00434
+"#""S2-Empty-Move-Full""",w0222,31,78,Coil,"(((((((((EXPR[v02314] AND EXPR[v02315]))) AND ""Storage"".Level[#i_L].END_S3@w0202))) AND #""Sensors-Empty-S2""@w0204)))",true,Conditional/runtime-dependent: v02325
+#Move_for_emptying_S2,w0267,46,30,Coil,"(((((((((EXPR[v02931] AND EXPR[v00017]))) AND ""Storage"".Level[#i_L].""Move_Together_S2&S3""@w0264))) AND ""Storage"".Level[#i_L].S2_FULL@w0235)))",true,Conditional/runtime-dependent: v02941
+"#""Data-S2&S3-Same""",w0263,43,43,Coil,"((((((true AND (""Storage_Data_NEW"".Lagger_Lv_S2[2].Dimensions == ""Storage_Data_NEW"".Lagger_Lv_S3[2].Dimensions)))) AND (""Storage_Data_NEW"".Lagger_Lv_S3[2].Dimensions <> ""Layer_Data"".NULL.Dimensions))))",true,Conditional/runtime-dependent: v02834
+#FullFakeFull,w0141,16,31,Coil,"(((((((((true AND EXPR[v00061]))) AND ""Storage"".Level[#i_L].FakeFULL@w0140))) AND NOT (""Storage"".Level[#i_L].Lamellas_OTW@w0132))))",true,Conditional/runtime-dependent: v01295
+#S3Empty,w0231,31,92,ADD,"(""Storage"".Level[#i_L].Emptying_Started_POS@w0224 + ""Storage"".Level[#i_L].Empty_Add@w0229)",((((true AND TRUE))) AND ADD N31.E92.ENO[v02396]),Conditional/runtime-dependent: v02399
+#Set_Lv_Full_Prod_Othr,w0155,22,44,Coil,"((NOT (((((((EXPR[v01792] AND EXPR[v01791]))) AND NOT (#""Set_Full_NewLength/StandStill""@w0154)))))))",true,Conditional/runtime-dependent: v01803
+"#""SlowedDown-S2""",w0314,60,25,Coil,(((((((((true AND EXPR[v00061]))) AND CALCULATE N60.E23.ENO[v03511]))) AND (smr@w0313 > 25.0)))),true,Conditional/runtime-dependent: v03522
+#ActGap_S2,w0069,8,150,MOVE,"""Storage"".Level[2].Act_Gap","(((true AND ""Storage"".Level[2].Was_Filled_wGaps_S2)))",Conditional/runtime-dependent: v00447
+#NrOfLamAtHolder,w0251,38,22,DIV,"(360.0 / ""Data"".CURRENT.Order.Width)",(true AND DIV N38.E22.ENO[v02659]),Conditional/runtime-dependent: v02662
+#MoveFurther,w0274,50,57,Coil,"(((((((((EXPR[v03060]) AND NOT (EXPR[v02436]))) OR (((EXPR[v03060]) AND NOT (EXPR[v02206])))))) AND NOT (""Storage"".Level[#i_L].Was_Filled_wGaps_S2@w0210))))",true,Conditional/runtime-dependent: v03073
+#PosDifference,w0297,58,25,ABS,ABS(smr@w0296),"(((((((((EXPR[v03334])) AND (""Storage"".Level[#i_L].Set_Pos_S2@w0279 >= #Layer_Width@w0072)))) AND SUB N58.E24.ENO[v03342]))) AND ABS N58.E25.ENO[v03349])",Conditional/runtime-dependent: v03352
+#TooMuchFIX,w0310,59,105,MUL,(#Layer_Width@w0072 * 0.9),((((true AND TRUE))) AND MUL N59.E105.ENO[v03462]),Conditional/runtime-dependent: v03465
+"#""Tp-Fixing""",w0295,57,172,Coil,((TON TON-TP-FIX-L2.Q[v03330])),true,Conditional/runtime-dependent: v03333
+"#""AlwForS2&S3""",w0265,44,56,Coil,"(((((((((true AND EXPR[v02872]))) AND #""Data-S2&S3-Same""@w0263))) AND NOT (""Storage"".Level[2].Emptying))))",true,Conditional/runtime-dependent: v02882
+"#""Chains-Empty""",w0218,31,61,Coil,((TONR TonR-Empty-S3-L2.Q[v02274])),true,Conditional/runtime-dependent: v02277
+#Act_Pos_S2,w0010,2,41,MOVE,"""Mem"".Lagger_Lv2.S2_ActPos",(((true AND TRUE))),Conditional/runtime-dependent: v00067
+#Act_Pos_S3,w0011,2,63,MOVE,"""Mem"".Lagger_Lv2.S3_ActPos",(((((true AND TRUE))))),Conditional/runtime-dependent: v00072
+#S2Empty,w0233,31,96,ADD,"(""Storage"".Level[#i_L].Emptying_Started_POS@w0224 + ""Storage"".Level[#i_L].Empty_Add_S2@w0230)",((((true AND TRUE))) AND ADD N31.E96.ENO[v02411]),Conditional/runtime-dependent: v02414
+"#""Flap-is-UP""",w0249,35,42,Coil,(((((((NOT ((EXPR[v02601])))))) AND i-r-Lv2-flap-up))),true,Conditional/runtime-dependent: v02623
+"#""Holder-is-DOWN""",w0259,40,38,Coil,(((((((NOT ((EXPR[v02767])))))) AND NOT (i-r-Lv2-holder-up)))),true,Conditional/runtime-dependent: v02781
+"#""Holder-is-UP""",w0261,40,41,Coil,(((((((SR latch N40.E34[v02764])))) AND i-r-Lv2-holder-up))),true,Conditional/runtime-dependent: v02789
+"#""FakeFull-OTW""",w0134,16,41,Coil,(((((((((true AND EXPR[v00061]))) AND MUL N16.E43.ENO[v01209]))) AND (smr@w0133 >= #Space_for_lam@w0067)))),true,Conditional/runtime-dependent: v01219
+#Area_Storage_ON,w0001,1,31,Coil,((((((true AND m-Area-A33))) AND m-Area-A34))),true,Conditional/runtime-dependent: v00016
+#Auto_Storage_ON,w0002,1,51,Coil,((((((true AND m-Auto-A33))) AND m-Auto-A34))),true,Conditional/runtime-dependent: v00025
+#Auto_Delay_Storage_ON,w0003,1,62,Coil,((((((true AND m-Auto-A33-Delay))) AND m-Auto-A34-Delay))),true,Conditional/runtime-dependent: v00034
+#S3_Acc,w0052,6,22,MOVE,"""Storage"".""S2&3_AccDcc"".Emptying_Acc","((((((true AND TRUE))) AND ""Storage"".Level[2].Emptying)))",Conditional/runtime-dependent: v00332
+#S3_Acc,w0056,6,73,MOVE,"""Storage"".""S2&3_AccDcc"".Loading_Acc","((((((true AND TRUE))) AND NOT (""Storage"".Level[2].Emptying))))",Conditional/runtime-dependent: v00360
+#S2_Acc,w0054,6,51,MOVE,"""Storage"".""S2&3_AccDcc"".Emptying_Acc","(((((((((EXPR[v00334]))) AND ""Storage"".Level[2].""Move_Together_S2&S3""))) AND ""Storage"".Level[2].S2_FULL)))",Conditional/runtime-dependent: v00349
+#S2_Acc,w0057,6,73,MOVE,"""Storage"".""S2&3_AccDcc"".Loading_Acc","((((((true AND TRUE))) AND NOT (""Storage"".Level[2].Emptying))))",Conditional/runtime-dependent: v00362
+#S2_Acc,w0060,6,92,MOVE,"""Storage"".""S2&3_AccDcc"".Loading_Acc","(((((((((true AND EXPR[v00061]))) AND ""Storage"".Level[2].Emptying))) AND NOT (""Storage"".Level[2].""Move_Together_S2&S3""))))",Conditional/runtime-dependent: v00375
+#S3_Dcc,w0053,6,35,MOVE,"""Storage"".""S2&3_AccDcc"".Emptying_Dcc","((((((((true AND TRUE))) AND ""Storage"".Level[2].Emptying)))))",Conditional/runtime-dependent: v00337
+#S3_Dcc,w0058,6,74,MOVE,"""Storage"".""S2&3_AccDcc"".Loading_Dcc","((((((((true AND TRUE))) AND NOT (""Storage"".Level[2].Emptying))))))",Conditional/runtime-dependent: v00367
+#S2_Dcc,w0055,6,58,MOVE,"""Storage"".""S2&3_AccDcc"".Emptying_Dcc","(((((((((EXPR[v00339]) AND ""Storage"".Level[2].""Move_Together_S2&S3""))) AND ""Storage"".Level[2].S2_FULL)))))",Conditional/runtime-dependent: v00353
+#S2_Dcc,w0059,6,74,MOVE,"""Storage"".""S2&3_AccDcc"".Loading_Dcc","((((((((true AND TRUE))) AND NOT (""Storage"".Level[2].Emptying))))))",Conditional/runtime-dependent: v00369
+#S2_Dcc,w0061,6,93,MOVE,"""Storage"".""S2&3_AccDcc"".Loading_Dcc","(((((((((EXPR[v00064]) AND ""Storage"".Level[2].Emptying))) AND NOT (""Storage"".Level[2].""Move_Together_S2&S3""))))))",Conditional/runtime-dependent: v00379
+"#""Chains&Belts-OK""",w0062,7,41,Coil,((TOF TOF-Chains-Running-L2.Q[v00410])),true,Conditional/runtime-dependent: v00413
+#TP_FIX,,,,,No explicit write found; assumed initial value retained,,false
+#S3_Length,w0065,8,229,MOVE,18500.0,(((((true AND TRUE))))),Conditional/runtime-dependent: v00422
+#S2_Length,w0064,8,228,MOVE,13500.0,(((true AND TRUE))),Conditional/runtime-dependent: v00419
+#Set_Lv_Full,w0157,23,37,Coil,"(((((true AND #Set_Lv_Full_Prod_Othr@w0155)) OR ((true AND #FullFakeFull@w0141)) OR ((true AND ""Storage"".Filling.Set_Full_othr_Empty[2])) OR (P_TRIG N23.E39[v01813]))))",true,Conditional/runtime-dependent: v01824
+#NoLamOTW_10s,w0142,17,24,Coil,((TON TON-No-Lam-OTW-L2.Q[v01300])),true,Conditional/runtime-dependent: v01303
+#Move_For_Full_Delay,w0143,17,25,MOVE,"""T#1s""",((((TON TON-No-Lam-OTW-L2.Q[v01300])))),Conditional/runtime-dependent: v01308
+#Move_For_Full_Delay,w0144,17,27,MOVE,"""T#10s""",((NOT (((((((EXPR[v01300]))))))))),Conditional/runtime-dependent: v01315
+#Occupied_Space_S3,w0162,25,22,MUL,"(#Layer_Width_S3@w0161 * ""Storage_Data_NEW"".Lagger_Lv_S3[2].Num)",((((true AND ADD N25.E21.ENO[v01868]))) AND MUL N25.E22.ENO[v01876]),Conditional/runtime-dependent: v01879
+#Layer_Width_S3,w0161,25,21,ADD,"(""Storage_Data_NEW"".Lagger_Lv_S3[2].Dimensions.Width + #ActGap_S3@w0070)",(true AND ADD N25.E21.ENO[v01868]),Conditional/runtime-dependent: v01871
+#HaveToUseLeftOver,w0084,10,118,Coil,(((((NOT ((((EXPR[v00604] AND EXPR[v00605])))))) AND MUL N10.E80.ENO[v00613]))),true,Conditional/runtime-dependent: v00619
+#HowManyPckg_1_Lvl,w0077,10,39,FLOOR,FLOOR(smr@w0076),(((((((true AND (#HowManyLamellasFIT@w0075 <> 0)))) AND DIV N10.E38.ENO[v00502]))) AND FLOOR N10.E39.ENO[v00509]),Conditional/runtime-dependent: v00512
+#HowManyPckg_1_Lvl,w0079,10,58,ADD,(#HowManyPckg_1_Lvl@w0077 + 0.5),(((((((((EXPR[v00524] AND EXPR[v00523])) OR ((EXPR[v00524] AND EXPR[v00526])) OR ((EXPR[v00524] AND EXPR[v00529]))))) AND (#LeftOver@w0078 >= 0.5)))) AND ADD N10.E58.ENO[v00543]),Conditional/runtime-dependent: v00546
+#HowManyPckg_1_Lvl,w0082,10,260,MOVE,smr-OP-Max-Nr-Of-Pckg,(((((((((true AND EXPR[v00210]))) AND (smr-OP-Max-Nr-Of-Pckg <> 0.0)))) AND (#HowManyPckg_1_Lvl@w0079 >= smr-OP-Max-Nr-Of-Pckg)))),Conditional/runtime-dependent: v00573
+#HowManyLam_in_2_LV,w0081,10,60,MUL,(smr@w0080 * 2.0),(((((((((EXPR[v00534])) AND (#LeftOver@w0078 >= 0.5)))) AND MUL N10.E59.ENO[v00548]))) AND MUL N10.E60.ENO[v00556]),Conditional/runtime-dependent: v00559
+#ActGap_S3,w0070,8,278,MOVE,"""Storage"".Level[2].Act_Gap","(((true AND ""Storage"".Level[2].Was_Filled_wGaps_S3)))",Conditional/runtime-dependent: v00453
+"#""LamellasNeededLeftOver.1.5""",w0088,11,57,SUB,"(#HowManyLam_in_2_LV@w0081 - ""Storage_Data_NEW"".Lagger_Lv_S2[#i@w0087].Num)","(((((((((EXPR[v00677])) AND ""Storage"".Level[#i@w0087].FULL))) AND NOT (""Storage"".Level[#i@w0087].Has_Pair)))) AND SUB N11.E57.ENO[v00691])",Conditional/runtime-dependent: v00694
+"#""LamellasNeededLeftOver.1.5""",w0091,11,63,SUB,"(#HowManyLam_in_2_LV@w0081 - ""Storage_Data_NEW"".Lagger_Lv_S2[#i@w0090].Num)","(((((((((EXPR[v00715])) AND ""Storage"".Level[#i@w0090].FULL))) AND NOT (""Storage"".Level[#i@w0090].Has_Pair)))) AND SUB N11.E63.ENO[v00729])",Conditional/runtime-dependent: v00732
+"#""LamellasNeededLeftOver.1.5""",w0094,11,69,SUB,"(#HowManyLam_in_2_LV@w0081 - ""Storage_Data_NEW"".Lagger_Lv_S2[#i@w0093].Num)","(((((((((EXPR[v00754])) AND ""Storage"".Level[#i@w0093].FULL))) AND NOT (""Storage"".Level[#i@w0093].Has_Pair)))) AND SUB N11.E69.ENO[v00768])",Conditional/runtime-dependent: v00771
+"#""LamellasNeededLeftOver.1.5""",w0097,11,75,SUB,"(#HowManyLam_in_2_LV@w0081 - ""Storage_Data_NEW"".Lagger_Lv_S2[#i@w0096].Num)","(((((((((EXPR[v00793])) AND ""Storage"".Level[#i@w0096].FULL))) AND NOT (""Storage"".Level[#i@w0096].Has_Pair)))) AND SUB N11.E75.ENO[v00807])",Conditional/runtime-dependent: v00810
+"#""LamellasNeededLeftOver.1.5""",w0100,11,81,SUB,"(#HowManyLam_in_2_LV@w0081 - ""Storage_Data_NEW"".Lagger_Lv_S2[#i@w0099].Num)","(((((((((EXPR[v00832])) AND ""Storage"".Level[#i@w0099].FULL))) AND NOT (""Storage"".Level[#i@w0099].Has_Pair)))) AND SUB N11.E81.ENO[v00846])",Conditional/runtime-dependent: v00849
+#i,w0087,11,53,MOVE,6,"((((((true AND #HaveToUseLeftOver@w0084))) AND NOT (""Storage"".Level[2].S2_EMPTY))))",Conditional/runtime-dependent: v00659
+#i,w0090,11,59,MOVE,1,"((((((true AND #HaveToUseLeftOver@w0084))) AND NOT (""Storage"".Level[2].S2_EMPTY))))",Conditional/runtime-dependent: v00700
+#i,w0093,11,65,MOVE,3,"((((((true AND #HaveToUseLeftOver@w0084))) AND NOT (""Storage"".Level[2].S2_EMPTY))))",Conditional/runtime-dependent: v00739
+#i,w0096,11,71,MOVE,4,"((((((true AND #HaveToUseLeftOver@w0084))) AND NOT (""Storage"".Level[2].S2_EMPTY))))",Conditional/runtime-dependent: v00778
+#i,w0099,11,77,MOVE,5,"((((((true AND #HaveToUseLeftOver@w0084))) AND NOT (""Storage"".Level[2].S2_EMPTY))))",Conditional/runtime-dependent: v00817
+#i,w0105,12,26,MOVE,6,"((((((true AND #FillUpMax@w0085))) AND NOT (""Storage"".Level[2].S2_EMPTY))))",Conditional/runtime-dependent: v00911
+#i,w0108,12,32,MOVE,1,"((((((true AND #FillUpMax@w0085))) AND NOT (""Storage"".Level[2].S2_EMPTY))))",Conditional/runtime-dependent: v00951
+#i,w0111,12,38,MOVE,3,"((((((true AND #FillUpMax@w0085))) AND NOT (""Storage"".Level[2].S2_EMPTY))))",Conditional/runtime-dependent: v00989
+#i,w0114,12,44,MOVE,4,"((((((true AND #FillUpMax@w0085))) AND NOT (""Storage"".Level[2].S2_EMPTY))))",Conditional/runtime-dependent: v01027
+#i,w0117,12,50,MOVE,5,"((((((true AND #FillUpMax@w0085))) AND NOT (""Storage"".Level[2].S2_EMPTY))))",Conditional/runtime-dependent: v01065
+"#""LamellasNeeded1.5""",w0083,10,80,MUL,(#HowManyPckg_1_Lvl@w0082 * #NumOfLamINPCKG@w0028),(((NOT ((((((EXPR[v00601])) AND (#HowManyPckg_1_Lvl@w0082 <> 7.5))))))) AND MUL N10.E80.ENO[v00613]),Conditional/runtime-dependent: v00616
+"#""LamellasNeeded1.5""",w0103,11,92,MOVE,"#""LamellasNeeded1.5""@w0083","((((((true AND (#HowManyPckg_1_Lvl@w0082 <> 0.0)))) AND NOT (#""DontFillUpMax1.5""@w0102))))",Conditional/runtime-dependent: v00887
+"#""LamellasNeeded1.5""",w0104,11,97,MOVE,"#""LamellasNeededLeftOver.1.5""@w0100","(((((((((EXPR[v00892] AND EXPR[v00619]))) AND (#HowManyPckg_1_Lvl@w0082 <> 0.0)))) AND NOT (""Storage"".Level[2].S2_EMPTY))))",Conditional/runtime-dependent: v00903
+#DontHavetoUseLeftOver,w0123,13,22,MUL,(#HowManyPckg_1_Lvl@w0082 * #NumOfLamINPCKG@w0028),(((((((((EXPR[v01135])) AND NOT (#FillUpMax@w0085)))) AND (#HowManyPckg_1_Lvl@w0082 <> 0.0)))) AND MUL N13.E22.ENO[v01144]),Conditional/runtime-dependent: v01147
+#NumOfLamINPCKG,w0028,3,24,MOVE,"""PC ---> Sorting_NEW"".Lamellas_1Pack[2]",(((true AND TRUE))),Conditional/runtime-dependent: v00187
+#HowManyLamellasFIT,w0075,10,23,DIV,"(""Storage"".Size[2] / smr@w0074)",(((((((true AND ADD N10.E22.ENO[v00482]))) AND (smr@w0074 <> 0.0)))) AND DIV N10.E23.ENO[v00493]),Conditional/runtime-dependent: v00496
+#LeftOver,w0078,10,56,SUB,(smr@w0076 - #HowManyPckg_1_Lvl@w0077),(true AND SUB N10.E56.ENO[v00514]),Conditional/runtime-dependent: v00517
+"#""DontFillUpMax1.5""",w0102,11,89,Coil,"((NOT (((((((EXPR[v00866] AND EXPR[v00865]))) AND NOT (""Storage"".Level[6].Needs_Pair_Max_Cap@w0089)))))))",true,Conditional/runtime-dependent: v00877
+#NewOnWay,w0145,18,40,Coil,((((NOT (((((EXPR[v01350]) AND (EXPR[v01349] <> EXPR[v00660])))))) OR (NOT (((((EXPR[v01381]) AND (EXPR[v01380] <> EXPR[v00660]))))))))),true,Conditional/runtime-dependent: v01393
+#new_lenght_from_rema,w0147,18,65,Coil,"(((((((((EXPR[v01497] AND EXPR[v00526]))) AND NOT (""PC ---> Sorting_NEW"".Order_is_Mixed_Length)))) AND NOT (""PC ---> Sorting_NEW"".Order_is_FixL_MixL))))",true,Conditional/runtime-dependent: v01511
+#NewOrder,w0151,22,452,Coil,"(((((((((EXPR[v01662]) AND (EXPR[v00464] <> EXPR[v00454])))) AND NOT (""PC ---> Sorting_NEW"".Order_is_Asymetrical))) OR ((((((EXPR[v01659]) AND TRUE))) AND (""Data"".CURRENT.Order.Thickness <> ""Storage_Data_NEW"".Lagger_Lv_S2[2].Dimensions.Thickness))) OR ((((((EXPR[v01662]) AND ""Data"".PC_Data_ON))) AND (""Data"".CURRENT.Order.ID <> ""Storage_Data_NEW"".Lagger_Lv_S2[2].Dimensions.Pack_ID))))))",true,Conditional/runtime-dependent: v01686
+#Set_Lv_Full_New_Order,w0152,22,24,Coil,(((((((((EXPR[v01669]) OR (EXPR[v01672]) OR (EXPR[v01679])))))) AND NOT (#NewOnWay@w0145)))),true,Conditional/runtime-dependent: v01693
+#Set_Full_New_Length,w0153,22,48,Coil,(((((((((EXPR[v01721] AND EXPR[v01720]))) AND #new_lenght_from_rema@w0147))) AND NOT (#NewOnWay@w0145)))),true,Conditional/runtime-dependent: v01731
+"#""FakeFull-Exact""",w0135,16,66,Coil,"(((((((((true AND EXPR[v00061]))) AND (#LamellasNeeded@w0129 <> 0)))) AND (""Storage"".Level[#i_L].Num_Lam_OTW@w0131 == #LamellasNeeded@w0129))))",true,Conditional/runtime-dependent: v01228
+#L,w0166,27,65,MOVE,1,"(((((((((EXPR[v01928] OR EXPR[v00905]))) AND #""FakeFull-Exact""@w0135))) AND NOT (""Storage"".Level[#i_L].Lamellas_OTW@w0132))))",Conditional/runtime-dependent: v01939
+#L,w0173,27,72,MOVE,3,"(((((((((EXPR[v01928] OR EXPR[v00905]))) AND #""FakeFull-Exact""@w0135))) AND NOT (""Storage"".Level[#i_L].Lamellas_OTW@w0132))))",Conditional/runtime-dependent: v01979
+#L,w0180,27,86,MOVE,4,"(((((((((EXPR[v01928] OR EXPR[v00905]))) AND #""FakeFull-Exact""@w0135))) AND NOT (""Storage"".Level[#i_L].Lamellas_OTW@w0132))))",Conditional/runtime-dependent: v02015
+#L,w0187,27,100,MOVE,5,"(((((((((EXPR[v01928] OR EXPR[v00905]))) AND #""FakeFull-Exact""@w0135))) AND NOT (""Storage"".Level[#i_L].Lamellas_OTW@w0132))))",Conditional/runtime-dependent: v02051
+#L,w0194,27,114,MOVE,6,"(((((((((EXPR[v01928] OR EXPR[v00905]))) AND #""FakeFull-Exact""@w0135))) AND NOT (""Storage"".Level[#i_L].Lamellas_OTW@w0132))))",Conditional/runtime-dependent: v02087
+#reset_overwrite,w0276,52,188,Coil,"(((((((((true AND EXPR[v03103]))) AND #""S2-Standstill""@w0012))) AND #""S3-Standstill""@w0013)))",true,Conditional/runtime-dependent: v03113
+"#""sm-eu-Tp_Fix-Lv1""",w0299,59,425,Coil,((P_TRIG N59.E424[v03375])),true,Conditional/runtime-dependent: v03381
+#SetSpeed_S2,w0016,2,242,MOVE,"""M-L2-S2-470/23"".""Fast-speed""",(((((true AND TRUE))))),Conditional/runtime-dependent: v00103
+#Act_Speed_S2,w0015,2,22,MOVE,"""M-L2-S2-470/23"".""Actual-speed""",(((true AND TRUE))),Conditional/runtime-dependent: v00100
+#Present_Board_Length,w0036,4,22,MOVE,"""Board_Data"".DP[21].Dimensions.Lenght",((((((true AND TRUE))) AND TRUE))),Conditional/runtime-dependent: v00244
+"#""S1-Standstill""",w0014,2,55,Coil,((TON TON-StandStill-S1-L2.Q[v00094])),true,Conditional/runtime-dependent: v00097
+#Gaps_Enabled,w0033,3,57,Coil,((((((true AND TRUE))) AND m-Gaps-Enabled))),true,Conditional/runtime-dependent: v00230
+"#""Set_Full_NewLength/StandStill""",w0154,22,58,Coil,(((((((((EXPR[v01749]) AND NOT (EXPR[v00170]))) OR (((EXPR[v01776]) AND (EXPR[v01192] > 10)))))) AND NOT (#NewOnWay@w0145)))),true,Conditional/runtime-dependent: v01787
+#FillUpMax,w0085,10,62,Coil,(((true AND (#HowManyPckg_1_Lvl@w0082 < 1.0)))),true,Conditional/runtime-dependent: v00624
+#FillUpMAX_NR,w0121,12,111,MOVE,#HowManyLamellasFIT@w0075,"(((true AND #""DontFillUpMax0.5""@w0120)))",Conditional/runtime-dependent: v01127
+#FillUpMAX_NR,w0122,12,223,MOVE,"#""LamellasNeededLeftOver0.5""@w0118","((NOT ((((((true AND #""DontFillUpMax0.5""@w0120))))))))",Conditional/runtime-dependent: v01134
+"#""DontFillUpMax0.5""",w0120,12,198,Coil,"(((((((((EXPR[v01110] AND EXPR[v01109]))) AND NOT (""Storage"".Level[5].""Needs_Pair_0.5""@w0119)))) AND NOT (""Storage"".Level[6].""Needs_Pair_0.5""@w0107))))",true,Conditional/runtime-dependent: v01122
+"#""LamellasNeededLeftOver0.5""",w0106,12,30,SUB,"(#HowManyLam_in_2_LV@w0081 - ""Storage_Data_NEW"".Lagger_Lv_S2[#i@w0105].Num)","(((((((((EXPR[v00928])) AND ""Storage"".Level[#i@w0105].FULL))) AND NOT (""Storage"".Level[#i@w0105].Has_Pair)))) AND SUB N12.E30.ENO[v00942])",Conditional/runtime-dependent: v00945
+"#""LamellasNeededLeftOver0.5""",w0109,12,36,SUB,"(#HowManyLam_in_2_LV@w0081 - ""Storage_Data_NEW"".Lagger_Lv_S2[#i@w0108].Num)","(((((((((EXPR[v00966])) AND ""Storage"".Level[#i@w0108].FULL))) AND NOT (""Storage"".Level[#i@w0108].Has_Pair)))) AND SUB N12.E36.ENO[v00980])",Conditional/runtime-dependent: v00983
+"#""LamellasNeededLeftOver0.5""",w0112,12,42,SUB,"(#HowManyLam_in_2_LV@w0081 - ""Storage_Data_NEW"".Lagger_Lv_S2[#i@w0111].Num)","(((((((((EXPR[v01004])) AND ""Storage"".Level[#i@w0111].FULL))) AND NOT (""Storage"".Level[#i@w0111].Has_Pair)))) AND SUB N12.E42.ENO[v01018])",Conditional/runtime-dependent: v01021
+"#""LamellasNeededLeftOver0.5""",w0115,12,48,SUB,"(#HowManyLam_in_2_LV@w0081 - ""Storage_Data_NEW"".Lagger_Lv_S2[#i@w0114].Num)","(((((((((EXPR[v01042])) AND ""Storage"".Level[#i@w0114].FULL))) AND NOT (""Storage"".Level[#i@w0114].Has_Pair)))) AND SUB N12.E48.ENO[v01056])",Conditional/runtime-dependent: v01059
+"#""LamellasNeededLeftOver0.5""",w0118,12,54,SUB,"(#HowManyLam_in_2_LV@w0081 - ""Storage_Data_NEW"".Lagger_Lv_S2[#i@w0117].Num)","(((((((((EXPR[v01080])) AND ""Storage"".Level[#i@w0117].FULL))) AND NOT (""Storage"".Level[#i@w0117].Has_Pair)))) AND SUB N12.E54.ENO[v01094])",Conditional/runtime-dependent: v01097
+#LamellasNeeded,w0124,14,44,MOVE,#FillUpMAX_NR@w0122,"((((((true AND #""Filling_All_Exact-MAX_Cap""@w0029))) AND #FillUpMax@w0085)))",Conditional/runtime-dependent: v01155
+#LamellasNeeded,w0125,14,65,MOVE,"#""LamellasNeeded1.5""@w0104","((((((true AND #""Filling_All_Exact-MAX_Cap""@w0029))) AND #HaveToUseLeftOver@w0084)))",Conditional/runtime-dependent: v01160
+#LamellasNeeded,w0126,14,72,MOVE,#DontHavetoUseLeftOver@w0123,(((((((((true AND EXPR[v00197]))) AND NOT (#FillUpMax@w0085)))) AND NOT (#HaveToUseLeftOver@w0084)))),Conditional/runtime-dependent: v01168
+#LamellasNeeded,w0127,14,105,MOVE,#DontHavetoUseLeftOver@w0123,(((true AND #Filling_Exact@w0030))),Conditional/runtime-dependent: v01170
+#LamellasNeeded,w0128,14,92,MOVE,#DontHavetoUseLeftOver@w0123,"((((((true AND #Filling_Exact_Bad_Q@w0031))) AND ""Storage"".Level[#i_L].Is_BadQ_S2@w0022)))",Conditional/runtime-dependent: v01178
+#LamellasNeeded,w0129,14,113,MOVE,0,"(((true AND ""Storage"".Level[2].S2_EMPTY)))",Conditional/runtime-dependent: v01183
+"#""Filling_All_Exact-MAX_Cap""",w0029,3,101,Coil,"((((((((true AND TRUE))) AND ""PC ---> Sorting_NEW"".Storage_Filling_Exact_Max_Cap)) OR (((((true AND TRUE))) AND op-Loading-Exact-Max-CAP)))))",true,Conditional/runtime-dependent: v00197
+#Filling_Exact_Bad_Q,w0031,3,104,Coil,"((((((((true AND TRUE))) AND ""PC ---> Sorting_NEW"".Storage_Bad_Q_Exact)) OR (((((true AND TRUE))) AND op-Loading-BadQ-Exact)))))",true,Conditional/runtime-dependent: v00220
+#DP_ON,w0032,3,127,Coil,((((((true AND TRUE))) AND m-DP-ON))),true,Conditional/runtime-dependent: v00225
+#Filling_Exact,w0030,3,134,Coil,"((((((((true AND TRUE))) AND op-Loading-Exact)) OR (((((true AND TRUE))) AND ""PC ---> Sorting_NEW"".Order_is_Asymetrical)) OR (((((true AND TRUE))) AND ""PC ---> Sorting_NEW"".Storage_Filling_EXACT)))))",true,Conditional/runtime-dependent: v00210
+#Present_Board_Quality,w0037,4,130,MOVE,"""Board_Data"".DP[21].Dimensions.Quality",((((((((true AND TRUE))) AND TRUE))))),Conditional/runtime-dependent: v00249
+#Present_Board_Thickness,w0038,4,142,MOVE,"""Board_Data"".DP[21].Dimensions.Thickness",((((((true AND TRUE))) AND TRUE))),Conditional/runtime-dependent: v00252
+#Present_Board_Width,w0039,4,148,MOVE,"""Board_Data"".DP[21].Dimensions.Width",((((((((true AND TRUE))) AND TRUE))))),Conditional/runtime-dependent: v00255
+#Next_Board_Length,w0042,4,154,MOVE,"""Board_Data"".DP[20].Dimensions.Lenght",((((((true AND TRUE))) AND TRUE))),Conditional/runtime-dependent: v00266
+#Next_Board_Quality,w0043,4,155,MOVE,"""Board_Data"".DP[20].Dimensions.Quality",((((((((true AND TRUE))) AND TRUE))))),Conditional/runtime-dependent: v00269
+#Next_Board_Thickness,w0044,4,156,MOVE,"""Board_Data"".DP[20].Dimensions.Thickness",((((((true AND TRUE))) AND TRUE))),Conditional/runtime-dependent: v00272
+#Next_Board_Width,w0045,4,157,MOVE,"""Board_Data"".DP[20].Dimensions.Width",((((((((true AND TRUE))) AND TRUE))))),Conditional/runtime-dependent: v00275
+#FillUp_S1_Rest,w0139,16,270,Coil,(((((((((EXPR[v01249]) AND MUL N16.E267.ENO[v01252]))) AND (smr@w0137 <= 1500.0)))))),true,Conditional/runtime-dependent: v01267
