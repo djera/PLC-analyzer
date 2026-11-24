@@ -106,7 +106,7 @@ public class Session extends RealtimeSerializable implements Serializable, WebSt
         result.put("ip", ip);
         result.put("addressBookReady", rootObject != null && rootObject.addressBookCompiled);
         result.put("flatList", new LinkedHashMap<>(flatList));
-        result.put("programNodes", new ArrayList<>(programNodes));
+        result.put("programNodes", SignalExplorer.blockDefinitions(programNodes, flatList, connected));
         ArrayList<Map<String, Object>> deviceAddresses = new ArrayList<>();
         if (devices != null) for (Device device : devices) deviceAddresses.add(device.addressData());
         result.put("devices", deviceAddresses);

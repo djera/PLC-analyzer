@@ -25,6 +25,13 @@ public final class SignalApiTest {
     private static void check(boolean condition, String message) { if (!condition) throw new AssertionError(message); }
 
     public static void main(String[] args) throws Exception {
+        if (args.length > 0 && args[0].equals("machine-locals")) {
+            JsonObject input = JsonParser.parseReader(new InputStreamReader(System.in, StandardCharsets.UTF_8)).getAsJsonObject();
+            Session session = new Session();
+            session.programNodes.add(GSON.fromJson(input.get("program"), ProgramNode.class));
+            System.out.print(GSON.toJson(session.getMachineData()));
+            return;
+        }
         if (args.length > 0 && (args[0].equals("snapshot") || args[0].equals("dependencies"))) {
             JsonObject input = JsonParser.parseReader(new InputStreamReader(System.in, StandardCharsets.UTF_8)).getAsJsonObject();
             if (args[0].equals("dependencies")) {

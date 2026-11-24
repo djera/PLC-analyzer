@@ -385,6 +385,22 @@ test('indexed operands include earlier local index assignments without prefix co
   assert.deepEqual(Object.keys(result.samples.alias.indexValues),['#i_L']);
 });
 
+test('machine data embeds ordered local traces in each block definition', () => {
+  const {input,net,constant}=localProgram();
+  net(1).assign('set','MOVE',{IN:constant(2),OUT1:'counter'});
+  const last=net(2);last.assign('inc','INC',{operand:'counter'});last.check('final',3);
+  input.program.networks.reverse();
+  const result=JSON.parse(run(java('java'),[...javaOptions,'-cp',classpath,'SignalApiTest','machine-locals'],{input:JSON.stringify(input)}));
+  assert.ok(!result.localTrace);
+  const block=result.programNodes[0];assert.ok(block.networks);
+  const trace=block.localTrace;
+  assert.equal(trace.localValues['#counter'].value,'3');
+  assert.deepEqual(trace.localWrites.filter(w=>w.name==='#counter').map(w=>w.elementId),['set','inc']);
+  const use=trace.networks.find(n=>n.networkRefId===last.network.refId).uses['cmp-final'];
+  assert.equal(use.localInputs['<Operand1>'].value,'3');
+  assert.match(trace.readingSource,/Cached/);
+});
+
 test('integer assignments preserve 64-bit precision and report overflow or divide by zero', () => {
   for(const [instruction,values,type,expected] of [
     ['INC',{inout:'9007199254740993'},'LInt','9007199254740994'],

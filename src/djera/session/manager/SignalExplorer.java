@@ -6,6 +6,64 @@ import djera.analyzer.models.*;
 import djera.analyzer.program.LadderRenderer;
 
 public final class SignalExplorer {
+    /** Export compact per-block traces using cached readings, without issuing PLC requests. */
+    public static JsonArray blockDefinitions(List<ProgramNode> programs, Map<String, DBValue> values, boolean connected) {
+        Gson gson = new Gson();
+        JsonObject readings = new JsonObject();
+        for (Map.Entry<String, DBValue> entry : values.entrySet()) {
+            DBValue value = entry.getValue();
+            if (value.actualValue == null) continue;
+            JsonObject reading = new JsonObject();
+            reading.addProperty("actualValue", value.actualValue);
+            reading.addProperty("lastUpdateTime", value.lastUpdateTime);
+            readings.add(entry.getKey(), reading);
+        }
+        JsonArray blocks = new JsonArray();
+        long capturedAt = System.currentTimeMillis();
+        for (ProgramNode source : programs) {
+            JsonObject program = gson.toJsonTree(source).getAsJsonObject();
+            JsonObject memory = LadderRenderer.initialLocalMemory(program, capturedAt);
+            JsonObject trace = new JsonObject();
+            trace.addProperty("capturedAt", capturedAt);
+            trace.addProperty("localInitialization", "Assumed FALSE/0 at block entry");
+            trace.addProperty("readingSource", "Cached readings; no fresh PLC read");
+            JsonArray networks = new JsonArray();
+            if (memory.size() > 1) {
+                List<ProgramNode.Network> ordered = new ArrayList<>(source.networks);
+                ordered.sort(Comparator.comparingInt(network -> network.position));
+                for (ProgramNode.Network sourceNetwork : ordered) {
+                    JsonObject network = gson.toJsonTree(sourceNetwork).getAsJsonObject();
+                    JsonArray ids = new JsonArray();
+                    for (String id : sourceNetwork.executionOrder) ids.add(id);
+                    JsonObject snapshot = LadderRenderer.captureNetworkSnapshot(program, network, ids, readings, connected, capturedAt, memory);
+                    JsonObject uses = new JsonObject();
+                    for (Map.Entry<String, JsonElement> entry : snapshot.getAsJsonObject("nodes").entrySet()) {
+                        JsonObject node = entry.getValue().getAsJsonObject();
+                        JsonObject inputs = node.getAsJsonObject("localInputs");
+                        JsonObject indices = node.getAsJsonObject("indexInputs");
+                        if (inputs.size() == 0 && indices.size() == 0) continue;
+                        JsonObject use = new JsonObject();
+                        use.add("localInputs", inputs); use.add("indexInputs", indices);
+                        uses.add(entry.getKey(), use);
+                    }
+                    if (uses.size() > 0 || snapshot.getAsJsonArray("issues").size() > 0) {
+                        JsonObject item = new JsonObject();
+                        item.addProperty("networkRefId", sourceNetwork.refId);
+                        item.addProperty("networkPosition", sourceNetwork.position);
+                        item.add("uses", uses); item.add("issues", snapshot.get("issues"));
+                        networks.add(item);
+                    }
+                }
+            }
+            JsonObject locals = new JsonObject();
+            for (Map.Entry<String, JsonElement> entry : memory.entrySet())
+                if (entry.getKey().startsWith("local:")) locals.add(entry.getKey().substring(6), entry.getValue());
+            trace.add("localValues", locals); trace.add("localWrites", memory.get("$localWrites"));
+            trace.add("networks", networks); program.add("localTrace", trace); blocks.add(program);
+        }
+        return blocks;
+    }
+
     public static final class Reference {
         public final ProgramNode program;
         public final ProgramNode.Network network;

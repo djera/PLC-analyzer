@@ -388,3 +388,5 @@ Next step is to record raw signals under session uuid so a later analysis is pos
 Backtraces replay relevant local writes in network position and element execution order, preserving the value at each use. Locals provisionally start at FALSE/0 on each capture. Disabled conditional assignments retain their previous value; unknown conditions produce an unknown value unless both outcomes agree. MOVE, arithmetic, INC and DEC are evaluated with the selected numeric type, including integer range checks.
 
 Snapshots include `localInputs`, `indexInputs`, `localValues` and executed `localWrites` with source elements and networks. Indexed symbol names expose their resolved indices; a resolved name alone does not supply a CPU address or reading. Missing external readings, unsupported calls and unavailable timer history remain unknown.
+
+`/api/getMachineData` embeds `localTrace` inside each `programNodes` block definition. It contains final `localValues`, ordered `localWrites`, and `networks[].uses[elementId]` with point-of-use `localInputs` and `indexInputs`. Values use cached readings and provisional FALSE/0 initialization; exporting does not issue fresh PLC reads.
