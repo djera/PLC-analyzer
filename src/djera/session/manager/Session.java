@@ -144,6 +144,8 @@ public class Session extends RealtimeSerializable implements Serializable, WebSt
         if (!connected) throw new IllegalStateException("PLC is disconnected");
         for (DBValue value : values) {
             if (snapshot && IecTimerInspection.isTimer(value)) continue;
+            if (snapshot && (value.type == DBValue.DBValueType.STRUCT || value.type == DBValue.DBValueType.ARRAY)
+                    && value.children != null && !value.children.isEmpty() && value.lid != null) continue;
             if (!value.readable || value.lid == null || value.lid.length == 0 || value.type == DBValue.DBValueType.STRUCT
                     || value.type == DBValue.DBValueType.ARRAY || value.type == DBValue.DBValueType.UNKNOWN)
                 throw new IllegalArgumentException("Signal read requires a readable scalar signal: " + value.memAddress);
@@ -185,7 +187,11 @@ public class Session extends RealtimeSerializable implements Serializable, WebSt
             if (response == null || response.rootObject == null || response.rootObject.attributes.size() != read.values.size())
                 throw new IllegalArgumentException("Incomplete signal snapshot response");
             ArrayList<String> decoded = new ArrayList<>();
-            for (Attribute attribute : response.rootObject.attributes) decoded.add(attribute.getString());
+            for (int i = 0; i < read.values.size(); i++) {
+                DBValue value = read.values.get(i);
+                decoded.add(value.type == DBValue.DBValueType.STRUCT || value.type == DBValue.DBValueType.ARRAY
+                    || IecTimerInspection.isTimer(value) ? null : response.rootObject.attributes.get(i).getString());
+            }
             long capturedAt = System.currentTimeMillis();
             Map<String, Object> readings = new LinkedHashMap<>();
             for (int i = 0; i < read.values.size(); i++) {
@@ -195,6 +201,25 @@ public class Session extends RealtimeSerializable implements Serializable, WebSt
                     Map<String, Object> timer = IecTimerInspection.decode(response.rootObject.attributes.get(i).value);
                     sample.put("timerValues", timer.get("values"));
                     sample.put("timerDecoding", timer); sample.put("provisional", true);
+                    sample.put("lastUpdateTime", capturedAt);
+                    readings.put(value.memAddress, sample);
+                    continue;
+                }
+                if (value.type == DBValue.DBValueType.STRUCT || value.type == DBValue.DBValueType.ARRAY) {
+                    S7CommPlusPacket.S7Value packed = response.rootObject.attributes.get(i).value;
+                    BlobValue blob = packed instanceof BlobValue ? (BlobValue) packed
+                        : packed instanceof MultiVarStructValue ? ((MultiVarStructValue) packed).getLargestBlob() : null;
+                    if (blob == null) throw new IllegalArgumentException("Packed response - no byte payload provided: " + value.memAddress);
+                    byte[] bytes = blob.getValue();
+                    char[] hex = new char[bytes.length * 2];
+                    String digits = "0123456789ABCDEF";
+                    for (int offset = 0; offset < bytes.length; offset++) {
+                        int unsigned = bytes[offset] & 0xff;
+                        hex[offset * 2] = digits.charAt(unsigned >>> 4);
+                        hex[offset * 2 + 1] = digits.charAt(unsigned & 15);
+                    }
+                    Map<String, Object> sample = new LinkedHashMap<>();
+                    sample.put("payloadHex", new String(hex)); sample.put("byteLength", bytes.length);
                     sample.put("lastUpdateTime", capturedAt);
                     readings.put(value.memAddress, sample);
                     continue;
@@ -578,6 +603,35 @@ public class Session extends RealtimeSerializable implements Serializable, WebSt
 		}
 	}
 
+    private static ArrayList<String> decodePackedResponse(S7CommPlusPacket.S7Value response, ArrayList<DBValue> flat) {
+			BlobValue b = null;
+			DBType dbType = DBType.STANDARD;
+
+			if (response instanceof BlobValue) {
+				// inner parts of DB
+				b = (BlobValue) response;
+                if (b.isTypedStructure()) {
+                    if (b.getFlags() != 2)
+                        throw new IllegalArgumentException("Unsupported typed-structure packed format");
+                    dbType = DBType.REPORTED_BIG_ENDIAN;
+                }
+			}
+
+			if (response instanceof MultiVarStructValue) {
+				// entire DB
+				MultiVarStructValue s = (MultiVarStructValue) response;
+				b = (BlobValue) s.getLargestBlob();
+				if (b != null && b.idNumber == OPTIMIZED_BLOCK) dbType = DBType.OPTIMIZED;
+			}
+
+			if (b == null)  throw new IllegalArgumentException("Packed response - no data provided");
+
+            byte[] packed = b.getValue();
+            int dataOffset = dbType == DBType.OPTIMIZED && response instanceof MultiVarStructValue
+                ? optimizedDataOffset(packed, flat) : 0;
+            return decodePackedValues(new Cursor(Arrays.copyOfRange(packed, dataOffset, packed.length)), flat, dbType);
+    }
+
     public void updatePackedVariables(S7CommPlusPacket root, S7CommPlusPacket ret, ArrayList<DBValue> flat) {
 		try {
             // Timer placeholders have no independently readable layout. Decode
@@ -590,33 +644,8 @@ public class Session extends RealtimeSerializable implements Serializable, WebSt
             }
 			if (ret == null || ret.rootObject == null || ret.rootObject.attributes.isEmpty())
                 throw new IllegalArgumentException("Packed response requires a non empty response");
-			
-			BlobValue b = null;
-			DBType dbType = DBType.STANDARD;
-			
-			if (ret.rootObject.attributes.get(0).value instanceof BlobValue) {
-				// inner parts of DB
-				b = (BlobValue) ret.rootObject.attributes.get(0).value;
-                if (b.isTypedStructure()) {
-                    if (b.getFlags() != 2)
-                        throw new IllegalArgumentException("Unsupported typed-structure packed format");
-                    dbType = DBType.REPORTED_BIG_ENDIAN;
-                }
-			}
-			
-			if (ret.rootObject.attributes.get(0).value instanceof MultiVarStructValue) {
-				// entire DB
-				MultiVarStructValue s = (MultiVarStructValue) ret.rootObject.attributes.get(0).value;
-				b = (BlobValue) s.getLargestBlob();
-				if (b.idNumber == OPTIMIZED_BLOCK) dbType = DBType.OPTIMIZED;
-			}
-			
-			if (b == null)  throw new IllegalArgumentException("Packed response - no data provided");
-            
-            byte[] packed = b.getValue();
-            int dataOffset = dbType == DBType.OPTIMIZED && ret.rootObject.attributes.get(0).value instanceof MultiVarStructValue
-                ? optimizedDataOffset(packed, flat) : 0;
-            ArrayList<String> decoded = decodePackedValues(new Cursor(Arrays.copyOfRange(packed, dataOffset, packed.length)), flat, dbType);
+
+            ArrayList<String> decoded = decodePackedResponse(ret.rootObject.attributes.get(0).value, flat);
             long timestamp = System.currentTimeMillis();
 			
 			for (int i=0; i<flat.size(); i++) {

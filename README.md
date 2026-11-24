@@ -390,3 +390,9 @@ Backtraces replay relevant local writes in network position and element executio
 Snapshots include `localInputs`, `indexInputs`, `localValues` and executed `localWrites` with source elements and networks. Indexed symbol names expose their resolved indices; a resolved name alone does not supply a CPU address or reading. Missing external readings, unsupported calls and unavailable timer history remain unknown.
 
 `/api/getMachineData` embeds `localTrace` inside each `programNodes` block definition. It contains final `localValues`, ordered `localWrites`, and `networks[].uses[elementId]` with point-of-use `localInputs` and `indexInputs`. Values use cached readings and provisional FALSE/0 initialization; exporting does not issue fresh PLC reads.
+
+### Packed structures in multiSignalTrace
+
+POST `/api/multiSignalTrace` with `{"ip":"10.9.250.88","memAddresses":["8A0E0063","8A0E0267"]}` to request DB99 and DB615 as two entries. Nested STRUCT/ARRAY entries use their exact catalog `memAddress`, including their LID path. Byte offsets are not LIDs. Scalar and packed entries may be mixed (up to 100 entries).
+
+Each packed entry in `readings[address]` contains `payloadHex` (uppercase hexadecimal, two characters per byte), `byteLength`, and `lastUpdateTime`. These are the exact bytes in the returned data blob: no member decoding, endian conversion, or optimized-layout prefix removal is applied. Whole DB responses use the largest data blob from the structure envelope; nested UDT/ARRAY responses use their direct blob. Scalar responses and the existing special IEC_TIMER response are unchanged.

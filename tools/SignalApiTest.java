@@ -25,6 +25,9 @@ public final class SignalApiTest {
     private static void check(boolean condition, String message) { if (!condition) throw new AssertionError(message); }
 
     public static void main(String[] args) throws Exception {
+        if (args.length > 0 && args[0].equals("packed-batch")) {
+            packedBatch(); System.out.println("Packed batch tests passed"); return;
+        }
         if (args.length > 0 && args[0].equals("machine-locals")) {
             JsonObject input = JsonParser.parseReader(new InputStreamReader(System.in, StandardCharsets.UTF_8)).getAsJsonObject();
             Session session = new Session();
@@ -86,6 +89,59 @@ public final class SignalApiTest {
         optimizedDB123();
         optimizedDB63();
         System.out.println("Signal API and queue tests passed");
+    }
+
+    private static void packedBatch() throws Exception {
+        Session session = new Session(); session.connected = true; session.ip = "test-plc";
+        DBValue root = new DBValue(); root.name = "DB99"; root.memAddress = "8A0E0063";
+        root.type = DBValue.DBValueType.STRUCT; root.lid = new long[0]; root.relationId = 0x8a0e0063L;
+        DBValue flag = new DBValue(); flag.name = "Enabled"; flag.memAddress = "flag";
+        flag.type = DBValue.DBValueType.BOOL; flag.stdO = "0";
+        DBValue real = new DBValue(); real.name = "Speed"; real.memAddress = "speed";
+        real.type = DBValue.DBValueType.REAL; real.stdO = "32";
+        root.children = new ArrayList<>(Arrays.asList(flag, real));
+        DBValue scalar = new DBValue(); scalar.memAddress = "scalar"; scalar.type = DBValue.DBValueType.BOOL;
+        scalar.lid = new long[]{1}; scalar.readable = true;
+        HashMap<String, DBValue> index = new HashMap<>(); index.put(root.memAddress, root); index.put("scalar", scalar);
+        session.updateHashMap(index);
+        SessionManager manager = new SessionManager(null) {
+            @Override public synchronized Session getSession(String ip) { return session; }
+        };
+        ApiServlet servlet = new ApiServlet(() -> manager);
+        Exchange exchange = call(servlet, "/multiSignalTrace", "{\"ip\":\"test-plc\",\"memAddresses\":[\"8A0E0063\",\"scalar\"]}");
+        check(session.beginSignalRead().equals(Arrays.asList(root, scalar)), "one entry per structure, mixed with scalar");
+        byte[] bytes = new byte[]{1,0,0,0,0x41,0x48,0,0};
+        S7CommPlusPacket packet = response();
+        S7CommPlusPacket.BlobValue rootBlob = new S7CommPlusPacket.BlobValue(0, bytes); rootBlob.idNumber = 4;
+        Constructor<S7CommPlusPacket.MultiVarStructValue> constructor = S7CommPlusPacket.MultiVarStructValue.class
+            .getDeclaredConstructor(int.class, int.class, long.class, List.class, byte[].class);
+        constructor.setAccessible(true);
+        packet.rootObject.add(new S7CommPlusPacket.Attribute(1, constructor.newInstance(0, 1, 1533L, Arrays.asList(rootBlob), new byte[0])));
+        packet.rootObject.add(new S7CommPlusPacket.Attribute(2, new S7CommPlusPacket.BoolValue(true)));
+        session.finishSignalRead(packet, null);
+        JsonObject readings = exchange.json().getAsJsonObject("readings");
+        JsonObject packed = readings.getAsJsonObject(root.memAddress);
+        check(packed.get("payloadHex").getAsString().equals("0100000041480000"), "root returns exact bytes");
+        check(packed.get("byteLength").getAsInt() == 8 && !packed.has("members"), "payload only, no decoded members");
+        check(readings.getAsJsonObject("scalar").get("actualValue").getAsString().equals("true"), "scalar shape unchanged");
+        root.lid = new long[]{12}; root.name = "Order";
+        CompletableFuture<Object> nested = session.readSignals(new ArrayList<>(Arrays.asList(root)));
+        session.beginSignalRead(); packet = response();
+        packet.rootObject.add(new S7CommPlusPacket.Attribute(1, new S7CommPlusPacket.BlobValue(0, bytes)));
+        session.finishSignalRead(packet, null);
+        JsonObject nestedPayload = GSON.toJsonTree(nested.get()).getAsJsonObject().getAsJsonObject(root.memAddress);
+        check(nestedPayload.get("payloadHex").getAsString().equals("0100000041480000"), "UDT returns unchanged blob bytes");
+        root.type = DBValue.DBValueType.ARRAY; root.children.clear();
+        root.children.add(real); real.type = DBValue.DBValueType.UNKNOWN;
+        CompletableFuture<Object> opaque = session.readSignals(new ArrayList<>(Arrays.asList(root)));
+        session.beginSignalRead(); packet = response();
+        packet.rootObject.add(new S7CommPlusPacket.Attribute(1, new S7CommPlusPacket.BlobValue(0, new byte[]{(byte)0xff, (byte)0x80, 0})));
+        session.finishSignalRead(packet, null);
+        check(GSON.toJson(opaque.get()).contains("FF8000"), "opaque layout and unsigned bytes require no member decoding");
+        CompletableFuture<Object> malformed = session.readSignals(new ArrayList<>(Arrays.asList(root)));
+        session.beginSignalRead(); packet = response();
+        packet.rootObject.add(new S7CommPlusPacket.Attribute(1, new S7CommPlusPacket.BoolValue(true)));
+        session.finishSignalRead(packet, null); check(malformed.isCompletedExceptionally(), "non-blob response fails instead of returning cached bytes");
     }
 
     private static void testDevices() throws Exception {

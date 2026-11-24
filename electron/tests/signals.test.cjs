@@ -385,6 +385,10 @@ test('indexed operands include earlier local index assignments without prefix co
   assert.deepEqual(Object.keys(result.samples.alias.indexValues),['#i_L']);
 });
 
+test('multiSignalTrace returns raw bytes for packed roots and UDT structures alongside scalars', () => {
+  assert.match(run(java('java'),[...javaOptions,'-cp',classpath,'SignalApiTest','packed-batch']),/Packed batch tests passed/);
+});
+
 test('machine data embeds ordered local traces in each block definition', () => {
   const {input,net,constant}=localProgram();
   net(1).assign('set','MOVE',{IN:constant(2),OUT1:'counter'});
