@@ -402,7 +402,7 @@ public final class LadderRenderer {
             if (writesOperand(element, pin) && !eq(operandDirection(element, pin), "IN_OUT")) continue;
             String ref = text(child(element, "operandRefs"), pin); String identity = localKey(program, ref);
             JsonObject symbol = child(child(program, "symbols"), ref); String name = pinName(canonicalPin(element, pin));
-            if (eq(text(symbol, "scope"), "Constant")) put(values, name, text(symbol, "name"));
+            if (eq(text(symbol, "scope"), "Constant")) put(values, name, constantText(symbol));
             else {
                 JsonObject stored = has(memory, identity) && length(indexedLocalRefs(program, ref)) == 0 ? child(memory, identity) : child(samples, ref);
                 if (has(stored, "value")) put(values, name, stored.get("value"));
@@ -427,8 +427,8 @@ public final class LadderRenderer {
         String type = normalized(text(child(element, "templateValues"), "SrcType"));
         if (eq(type, "")) type = normalized(text(child(element, "templateValues"), "Type"));
         if (eq(type, "")) type = normalized(text(left, "type"));
-        String a = eq(text(left, "scope"), "Constant") ? text(left, "name") : text(child(samples, leftRef), "value");
-        String b = eq(text(right, "scope"), "Constant") ? text(right, "name") : text(child(samples, rightRef), "value");
+        String a = eq(text(left, "scope"), "Constant") ? constantText(left) : text(child(samples, leftRef), "value");
+        String b = eq(text(right, "scope"), "Constant") ? constantText(right) : text(child(samples, rightRef), "value");
         if (has(values, "operand1")) a = text(values, "operand1"); else if (has(values, "in1")) a = text(values, "in1");
         if (has(values, "operand2")) b = text(values, "operand2"); else if (has(values, "in2")) b = text(values, "in2");
         String op = comparison(text(element, "instruction"));
@@ -447,6 +447,7 @@ public final class LadderRenderer {
 
     public static String localKey(JsonObject program, String refId) {
         JsonObject symbol = child(child(program, "symbols"), refId);
+        if (eq(text(symbol, "bindingStatus"), "Unresolved")) return "symbol:" + refId;
         String name = text(symbol, "name");
         String address = text(symbol, "memAddress");
         return name.startsWith("#") || eq(text(symbol, "scope"), "Local") ? "local:" + name : !eq(address, "") ? "address:" + address : "symbol:" + refId;
@@ -673,6 +674,10 @@ public final class LadderRenderer {
         return result;
     }
 
+    public static String constantText(JsonObject symbol) {
+        return has(symbol, "constantValue") ? text(symbol, "constantValue") : text(symbol, "name");
+    }
+
     public static JsonObject sample(String refId, JsonObject program, JsonObject readings, boolean connected, double capturedAt, JsonObject samples) {
         if (has(samples, refId)) return child(samples, refId);
         JsonObject symbol = child(child(program, "symbols"), refId);
@@ -680,7 +685,7 @@ public final class LadderRenderer {
         JsonObject reading = child(readings, address);
         boolean constant = eq(text(symbol, "scope"), "Constant");
         boolean fresh = has(readings, address) && has(reading, "actualValue");
-        String raw = constant ? normalized(text(symbol, "name")) : fresh ? normalized(text(reading, "actualValue")) : "";
+        String raw = constant ? normalized(constantText(symbol)) : fresh ? normalized(text(reading, "actualValue")) : "";
         String state = eq(raw, "true") || eq(raw, "1") ? "ON" : eq(raw, "false") || eq(raw, "0") ? "OFF" : "UNKNOWN";
         String reason = !eq(state, "UNKNOWN") ? "" : !connected ? "Disconnected" : eq(address, "") ? "No matching readable address" : !has(readings, address) ? "Not observed" : !fresh ? "No known value" : "Not a Boolean reading";
         JsonObject result = object();
@@ -689,7 +694,7 @@ public final class LadderRenderer {
         put(result, "memAddress", address); put(result, "available", !eq(state, "UNKNOWN"));
         put(result, "lastUpdateTime", reading.get("lastUpdateTime")); put(result, "value", reading.get("actualValue"));
         put(result, "source", constant ? "Constant" : fresh ? "Actual values" : "Unavailable");
-        if (constant) put(result, "value", text(symbol, "name"));
+        if (constant) put(result, "value", constantText(symbol));
         String literal = normalized(text(symbol, "name"));
         if (eq(address, "") && eq(text(symbol, "address"), "") && (eq(literal, "1") || eq(literal, "0"))) {
             boolean value = eq(literal, "1");
@@ -1488,6 +1493,7 @@ public final class LadderRenderer {
             String sourceNetwork = text(child(node, "operand"), "sourceNetworkRefId");
             String sourceElement = text(child(node, "operand"), "sourceElementId");
             boolean externalWriter = !eq(sourceNetwork, "") && !eq(sourceNetwork, text(network, "refId")) && !eq(sourceElement, "");
+            boolean blockCall = eq(kind, "CALL");
             boolean pContact = eq(text(element, "instruction"), "--|P|--") || eq(text(element, "gate"), "PContact");
             String displayState = has(node, "operand") ? text(child(node, "operand"), "state") : "UNKNOWN";
             if (coil) displayState = has(node, "expectedValue") ? text(node, "expectedValue") : "UNKNOWN";
@@ -1496,7 +1502,8 @@ public final class LadderRenderer {
             if (pContact) symbolStroke = wireColor(text(node, "output"));
             svg += "<g data-element-id=\"" + escape(id) + "\" transform=\"translate(" + numeric(number(point, "x")) + "," + numeric(number(point, "y")) + ")\"";
             if (externalWriter) svg += " data-writer-network=\"" + escape(sourceNetwork) + "\" data-writer-element=\"" + escape(sourceElement) + "\"";
-            if (coil || latch || externalWriter) svg += " role=\"button\" tabindex=\"0\" aria-label=\"Explain " + escape(label) + "\" style=\"cursor:pointer\"";
+            if (blockCall) svg += " data-program-call=\"" + escape(id) + "\"";
+            if (coil || latch || externalWriter || blockCall) svg += " role=\"button\" tabindex=\"0\" aria-label=\"" + (blockCall ? "Open " + callBlockType(program, element) + numeric(number(element, "calleeBlockNumber")) : "Explain " + escape(label)) + "\" style=\"cursor:pointer\"";
             svg += "><title>" + escape(text(symbol, "address") + " " + label) + "</title>";
             if (coil) svg += "<rect x=\"-30\" y=\"-65\" width=\"60\" height=\"85\" fill=\"transparent\"/>";
             if (contains(list(snapshot, "blockingContactIds"), id)) svg += "<rect x=\"-30\" y=\"-18\" width=\"60\" height=\"36\" rx=\"5\" fill=\"#edf0f3\" stroke=\"#2455ff\"/>";

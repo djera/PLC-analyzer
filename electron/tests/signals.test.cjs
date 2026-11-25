@@ -49,7 +49,7 @@ test.before(async () => {
   if (fs.existsSync(path.join(wiredIba, 'ladder.generated.js'))) installedRenderer = wiredModule('ladder.generated.js');
   run(java('javac'), ['-encoding', 'UTF-8', '-cp', classpath, '-d', output, '-sourcepath', output,
     'src/djera/analyzer/program/LadderRenderer.java', 'src/djera/session/manager/SignalExplorer.java',
-    'src/djera/session/manager/Session.java', 'src/djera/control/http/ApiServlet.java',
+    'src/djera/session/manager/Session.java', 'src/djera/session/manager/ProgramCallContext.java', 'src/djera/control/http/ApiServlet.java',
     'src/djera/session/manager/SessionManager.java', 'src/djera/analyzer/models/DBValue.java',
     'src/djera/analyzer/models/Device.java',
     'src/djera/analyzer/models/HardwareConfiguration.java', 'src/djera/control/dbstorage/SessionStore.java',
@@ -196,6 +196,23 @@ test('FB instance DB and quoted name appear above its header with reserved label
   assert.ok(long.svg.includes('>%DB191</text>'));
   call.instanceName = '"XC"';
   assert.deepEqual(renderer.instanceLabelLines(call), ['%DB191', '"XC"']);
+});
+
+test('instance-bound symbols read their exact addresses and named constants retain their declared value', () => {
+  const input = fixture();
+  input.program.symbols.a = { name: 'ALWAYS_ENABLED', scope: 'Constant', constantValue: 'true', type: 'Bool' };
+  delete input.readings.a;
+  let result = compare(input);
+  assert.equal(result.snapshot.nodes['20'].condition, 'ON');
+  assert.equal(result.snapshot.samples.a.source, 'Constant');
+  const call = input.network.elements.merge;
+  call.kind = 'CALL'; call.calleeBlockType = 'FB'; call.calleeBlockNumber = 3;
+  result = compare(input);
+  assert.match(result.svg, /data-program-call="merge"/);
+  assert.match(result.svg, /aria-label="Open FB3"/);
+  input.program.symbols.a = { name: '#MissingStatic', scope: 'Local', bindingStatus: 'Unresolved' };
+  result = compare(input);
+  assert.equal(result.snapshot.nodes['20'].condition, 'UNKNOWN');
 });
 test('blocking contacts and negated operands', () => {
   const input = fixture(); input.readings.a.actualValue = 'false';

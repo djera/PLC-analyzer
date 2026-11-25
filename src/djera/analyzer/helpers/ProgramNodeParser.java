@@ -4,6 +4,7 @@ import java.util.Locale;
 
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.Comparator;
@@ -57,6 +58,7 @@ public final class ProgramNodeParser {
             JsonNode block = document.path("BlockInterface").path("Part");
             if (block.has("@BlockRID")) program.blockRid = rid(attribute(block, "BlockRID"));
             readSections(block, program);
+            readInterfaceSections(block, program);
             for (JsonNode ident : entries(document.path("IdentContainer").path("Ident"))) {
                 Symbol symbol = parseSymbol(ident);
                 program.symbols.put(symbol.refId, symbol);
@@ -111,6 +113,18 @@ public final class ProgramNodeParser {
             }
         }
         if (node.isContainerNode()) for (JsonNode child : node) readSections(child, program);
+    }
+
+    private static void readInterfaceSections(JsonNode block, ProgramNode program) {
+        List<JsonNode> parts = entries(block.path("SubParts").path("Part"));
+        for (JsonNode section : entries(block.path("Payload").path("Root").path("Member"))) {
+            String name = attribute(section, "Name");
+            if (!Arrays.asList("Input", "Output", "InOut", "Static", "Temp", "Return", "Constant").contains(name)) continue;
+            JsonNode members = section.path("Member");
+            int index = section.path("@SubPartIndex").asInt(-1);
+            if (index >= 0 && index < parts.size()) members = parts.get(index).path("Payload").path("Member").path("Member");
+            for (JsonNode member : entries(members)) program.interfaceSections.put(decodeName(attribute(member, "Name")), name);
+        }
     }
 
     public static void resolveCalls(List<ProgramNode> programs) {
@@ -204,6 +218,15 @@ public final class ProgramNodeParser {
         symbol.name = decodeName(attribute(source, "Name"));
         symbol.scope = attribute(source, "Scope");
         JsonNode access = source.path("Access");
+        if (access.has("Constant")) {
+            JsonNode constant = access.path("Constant");
+            symbol.accessKind = "Constant";
+            symbol.scope = "Constant";
+            symbol.type = attribute(constant, "Type");
+            symbol.typeRid = attribute(constant, "RId");
+            symbol.constantValue = constant.has("@ValueString") ? attribute(constant, "ValueString") : null;
+            return symbol;
+        }
         if (access.has("Instruction")) {
             symbol.accessKind = "Instruction";
             JsonNode instruction = access.path("Instruction");
@@ -246,6 +269,8 @@ public final class ProgramNodeParser {
         if (access.has("SimpleAccess")) symbol.accessKind = "SimpleAccess";
         else if (access.has("GlobalAccess")) symbol.accessKind = "GlobalAccess";
         else if (access.has("DepDBBlock")) symbol.accessKind = "DepDBBlock";
+        else if (access.has("InterfaceAccess")) symbol.accessKind = "InterfaceAccess";
+        else if (access.has("MultiInstanceAccess")) symbol.accessKind = "MultiInstanceAccess";
         else {
             String callAccessKind = null;
             Iterator<String> fieldNames = access.fieldNames();
@@ -259,6 +284,10 @@ public final class ProgramNodeParser {
             symbol.accessKind = callAccessKind != null ? callAccessKind : "Unknown";
         }
         JsonNode details = access.path(symbol.accessKind);
+        for (JsonNode member : entries(details.path("AccessObject"))) {
+            String memberName = decodeName(attribute(member, "Name"));
+            if (!memberName.isEmpty()) symbol.interfacePath.add(memberName);
+        }
         if (symbol.accessKind.endsWith("Block") && !"DepDBBlock".equals(symbol.accessKind)) {
             symbol.calleeBlockNumber = details.path("@BlockNumber").asInt();
             symbol.calleeBlockType = attribute(details, "BlockType");

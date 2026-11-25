@@ -15,6 +15,7 @@ public final class ProgramNode implements Serializable {
     public Long blockRid;
     public final LinkedHashMap<String, String> parameterDirections = new LinkedHashMap<>();
     public final LinkedHashMap<String, String> parameterTypes = new LinkedHashMap<>();
+    public final LinkedHashMap<String, String> interfaceSections = new LinkedHashMap<>();
     public final LinkedHashMap<String, Symbol> symbols = new LinkedHashMap<>();
     public final ArrayList<Network> networks = new ArrayList<>();
 
@@ -29,6 +30,10 @@ public final class ProgramNode implements Serializable {
         public String type;
         public String typeRid;
         public String accessKind;
+        public String declaredName;
+        public String constantValue;
+        public String bindingStatus;
+        public final ArrayList<String> interfacePath = new ArrayList<>();
         public String area;
         public Integer dbNumber;
         public Long bitOffset;

@@ -397,7 +397,9 @@ public class SessionManager extends RealtimeSerializable implements Serializable
 		if (!part.isObject() || !activeParts.add(part)) return ret;
         JsonNode subParts = part.path("SubParts");
         // Inline structures reference the enclosing table unless they declare their own.
-        if (subParts.isMissingNode() && "Structure".equals(memberAttribute(part, "Kind")) && enclosingSubParts != null) subParts = enclosingSubParts;
+        String partKind = memberAttribute(part, "Kind");
+        if (subParts.isMissingNode() && ("Structure".equals(partKind) || partKind.endsWith("Section"))
+                && enclosingSubParts != null) subParts = enclosingSubParts;
         JsonNode payload = part.path("Payload");
         JsonNode layout = payload.path("Root");
         JsonNode members = layout.path("Member");

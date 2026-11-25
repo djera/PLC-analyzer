@@ -353,6 +353,8 @@ Each request waits for fresh PLC readings, with a 10-second timeout. Invalid/emp
 
 `GET /api/ladder-renderer` serves a standalone ES module with the same gate execution and SVG rendering logic as the Java core. It does not require a PLC session. Cross-origin module imports are supported.
 
+FC/FB calls in Universal's program diagram open inside the same modal. The header keeps caller history and a **Back to OB1/FB…** button. `POST /api/programCall` accepts `ip` and a `callPath` array containing each caller's `programRelationId`, `networkRefId`, and `elementId`. It returns the called `program` with `instanceContext`, binding its interface members to the selected instance DB's existing symbolic paths. Nested multi-instances retain their enclosing DB and member path. Named constants retain `constantValue` and do not require PLC reads; Temp variables and missing/ambiguous members are not assigned invented memory addresses. Opening a call reads definitions only; capturing a coil acquires fresh values for that bound context through `multiSignalTrace`. Rebuild the core and reload the address book after upgrading so interface-section subparts and their nested DB members are indexed.
+
 ```js
 import { captureSnapshot, renderSvg } from 'http://localhost:9000/api/ladder-renderer';
 

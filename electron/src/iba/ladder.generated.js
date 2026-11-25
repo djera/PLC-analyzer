@@ -359,7 +359,7 @@ const integerComparison = (first, second, operator, type) => {
             if (writesOperand(element, pin) && !eq(operandDirection(element, pin), "IN_OUT")) continue;
             let ref = text(child(element, "operandRefs"), pin); let identity = localKey(program, ref);
             let symbol = child(child(program, "symbols"), ref); let name = pinName(canonicalPin(element, pin));
-            if (eq(text(symbol, "scope"), "Constant")) put(values, name, text(symbol, "name"));
+            if (eq(text(symbol, "scope"), "Constant")) put(values, name, constantText(symbol));
             else {
                 let stored = has(memory, identity) && length(indexedLocalRefs(program, ref)) == 0 ? child(memory, identity) : child(samples, ref);
                 if (has(stored, "value")) put(values, name, stored["value"]);
@@ -384,8 +384,8 @@ const integerComparison = (first, second, operator, type) => {
         let type = normalized(text(child(element, "templateValues"), "SrcType"));
         if (eq(type, "")) type = normalized(text(child(element, "templateValues"), "Type"));
         if (eq(type, "")) type = normalized(text(left, "type"));
-        let a = eq(text(left, "scope"), "Constant") ? text(left, "name") : text(child(samples, leftRef), "value");
-        let b = eq(text(right, "scope"), "Constant") ? text(right, "name") : text(child(samples, rightRef), "value");
+        let a = eq(text(left, "scope"), "Constant") ? constantText(left) : text(child(samples, leftRef), "value");
+        let b = eq(text(right, "scope"), "Constant") ? constantText(right) : text(child(samples, rightRef), "value");
         if (has(values, "operand1")) a = text(values, "operand1"); else if (has(values, "in1")) a = text(values, "in1");
         if (has(values, "operand2")) b = text(values, "operand2"); else if (has(values, "in2")) b = text(values, "in2");
         let op = comparison(text(element, "instruction"));
@@ -404,6 +404,7 @@ const integerComparison = (first, second, operator, type) => {
 
     export function localKey(program, refId) {
         let symbol = child(child(program, "symbols"), refId);
+        if (eq(text(symbol, "bindingStatus"), "Unresolved")) return "symbol:" + refId;
         let name = text(symbol, "name");
         let address = text(symbol, "memAddress");
         return name.startsWith("#") || eq(text(symbol, "scope"), "Local") ? "local:" + name : !eq(address, "") ? "address:" + address : "symbol:" + refId;
@@ -630,6 +631,10 @@ const integerComparison = (first, second, operator, type) => {
         return result;
     }
 
+    export function constantText(symbol) {
+        return has(symbol, "constantValue") ? text(symbol, "constantValue") : text(symbol, "name");
+    }
+
     export function sample(refId, program, readings, connected, capturedAt, samples) {
         if (has(samples, refId)) return child(samples, refId);
         let symbol = child(child(program, "symbols"), refId);
@@ -637,7 +642,7 @@ const integerComparison = (first, second, operator, type) => {
         let reading = child(readings, address);
         let constant = eq(text(symbol, "scope"), "Constant");
         let fresh = has(readings, address) && has(reading, "actualValue");
-        let raw = constant ? normalized(text(symbol, "name")) : fresh ? normalized(text(reading, "actualValue")) : "";
+        let raw = constant ? normalized(constantText(symbol)) : fresh ? normalized(text(reading, "actualValue")) : "";
         let state = eq(raw, "true") || eq(raw, "1") ? "ON" : eq(raw, "false") || eq(raw, "0") ? "OFF" : "UNKNOWN";
         let reason = !eq(state, "UNKNOWN") ? "" : !connected ? "Disconnected" : eq(address, "") ? "No matching readable address" : !has(readings, address) ? "Not observed" : !fresh ? "No known value" : "Not a Boolean reading";
         let result = object();
@@ -646,7 +651,7 @@ const integerComparison = (first, second, operator, type) => {
         put(result, "memAddress", address); put(result, "available", !eq(state, "UNKNOWN"));
         put(result, "lastUpdateTime", reading["lastUpdateTime"]); put(result, "value", reading["actualValue"]);
         put(result, "source", constant ? "Constant" : fresh ? "Actual values" : "Unavailable");
-        if (constant) put(result, "value", text(symbol, "name"));
+        if (constant) put(result, "value", constantText(symbol));
         let literal = normalized(text(symbol, "name"));
         if (eq(address, "") && eq(text(symbol, "address"), "") && (eq(literal, "1") || eq(literal, "0"))) {
             let value = eq(literal, "1");
@@ -1445,6 +1450,7 @@ const integerComparison = (first, second, operator, type) => {
             let sourceNetwork = text(child(node, "operand"), "sourceNetworkRefId");
             let sourceElement = text(child(node, "operand"), "sourceElementId");
             let externalWriter = !eq(sourceNetwork, "") && !eq(sourceNetwork, text(network, "refId")) && !eq(sourceElement, "");
+            let blockCall = eq(kind, "CALL");
             let pContact = eq(text(element, "instruction"), "--|P|--") || eq(text(element, "gate"), "PContact");
             let displayState = has(node, "operand") ? text(child(node, "operand"), "state") : "UNKNOWN";
             if (coil) displayState = has(node, "expectedValue") ? text(node, "expectedValue") : "UNKNOWN";
@@ -1453,7 +1459,8 @@ const integerComparison = (first, second, operator, type) => {
             if (pContact) symbolStroke = wireColor(text(node, "output"));
             svg += "<g data-element-id=\"" + escape(id) + "\" transform=\"translate(" + numeric(number(point, "x")) + "," + numeric(number(point, "y")) + ")\"";
             if (externalWriter) svg += " data-writer-network=\"" + escape(sourceNetwork) + "\" data-writer-element=\"" + escape(sourceElement) + "\"";
-            if (coil || latch || externalWriter) svg += " role=\"button\" tabindex=\"0\" aria-label=\"Explain " + escape(label) + "\" style=\"cursor:pointer\"";
+            if (blockCall) svg += " data-program-call=\"" + escape(id) + "\"";
+            if (coil || latch || externalWriter || blockCall) svg += " role=\"button\" tabindex=\"0\" aria-label=\"" + (blockCall ? "Open " + callBlockType(program, element) + numeric(number(element, "calleeBlockNumber")) : "Explain " + escape(label)) + "\" style=\"cursor:pointer\"";
             svg += "><title>" + escape(text(symbol, "address") + " " + label) + "</title>";
             if (coil) svg += "<rect x=\"-30\" y=\"-65\" width=\"60\" height=\"85\" fill=\"transparent\"/>";
             if (contains(list(snapshot, "blockingContactIds"), id)) svg += "<rect x=\"-30\" y=\"-18\" width=\"60\" height=\"36\" rx=\"5\" fill=\"#edf0f3\" stroke=\"#2455ff\"/>";

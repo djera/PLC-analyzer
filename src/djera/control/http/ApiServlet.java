@@ -142,6 +142,10 @@ public final class ApiServlet extends HttpServlet {
     @Override
     protected void doPost(HttpServletRequest request, HttpServletResponse response) throws IOException {
         prepareJsonResponse(response);
+        if ("/programCall".equals(request.getPathInfo())) {
+            handleProgramCall(request, response);
+            return;
+        }
         if ("/multiSignalTrace".equals(request.getPathInfo())) {
             handleMultiSignalTrace(request, response);
             return;
@@ -225,6 +229,22 @@ public final class ApiServlet extends HttpServlet {
             }
         }
         return true;
+    }
+
+    private void handleProgramCall(HttpServletRequest request, HttpServletResponse response) throws IOException {
+        SessionManager manager = managerSupplier.get();
+        if (manager == null) { error(response, 503, "Session manager is not ready"); return; }
+        try {
+            JsonObject payload = gson.fromJson(request.getReader(), JsonObject.class);
+            if (payload == null || !payload.has("ip") || !payload.has("callPath"))
+                throw new IllegalArgumentException("Expected ip and callPath");
+            Session session = manager.getSession(payload.get("ip").getAsString().trim());
+            if (session == null) { error(response, 404, "No session running for this PLC"); return; }
+            JsonObject result = djera.session.manager.ProgramCallContext.open(session, payload.getAsJsonArray("callPath"));
+            gson.toJson(result, response.getWriter());
+        } catch (JsonParseException | IllegalArgumentException | IllegalStateException | NullPointerException e) {
+            error(response, 400, e.getMessage() == null ? "Invalid program call path" : e.getMessage());
+        }
     }
 
     private void handleMachineData(HttpServletRequest request, HttpServletResponse response) throws IOException {
@@ -401,6 +421,7 @@ public final class ApiServlet extends HttpServlet {
         }
         if (!"/getDB".equals(request.getPathInfo()) && !"/traceSignals".equals(request.getPathInfo())
                 && !"/traceSignal".equals(request.getPathInfo()) && !"/exploreSignal".equals(request.getPathInfo())
+                && !"/programCall".equals(request.getPathInfo())
                 && !"/multiSignalTrace".equals(request.getPathInfo())) {
             super.doOptions(request, response);
             return;
