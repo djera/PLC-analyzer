@@ -132,6 +132,7 @@ public final class ProgramNodeParser {
                 element.calleeResolved = true;
                 element.calleeRelationId = callee.relationId;
                 element.calleeBlockNumber = callee.blockNumber;
+                if (callee.blockType != null && !callee.blockType.isEmpty()) element.calleeBlockType = callee.blockType;
                 for (Map.Entry<String, String> pin : callee.parameterDirections.entrySet())
                     element.pinDirections.putIfAbsent(pin.getKey(), pin.getValue());
                 for (Map.Entry<String, String> pin : callee.parameterTypes.entrySet())
@@ -430,6 +431,7 @@ public final class ProgramNodeParser {
             if (callee != null) {
                 element.calleeBlockRid = callee.calleeBlockRid;
                 element.calleeBlockNumber = callee.calleeBlockNumber;
+                element.calleeBlockType = callee.calleeBlockType;
             }
             element.gate = callee != null ? callee.name : "CALL";
             element.kind = ElementKind.CALL;
@@ -441,6 +443,7 @@ public final class ProgramNodeParser {
                 element.pinDirections.putAll(info.parameterDirections);
                 element.pinTypes.putAll(info.parameterTypes);
             }
+            bindInstance(call, element, symbols, network);
             network.elements.put(element.id, element);
         }
         for (JsonNode reference : entries(diagram.path("Parts").path("LRef"))) {
@@ -480,15 +483,7 @@ public final class ProgramNodeParser {
             configurePins(element);
             if (element.pinDirections.containsKey("EN") && !element.powerInputs.contains("EN")) element.powerInputs.add("EN");
             if (element.pinDirections.containsKey("ENO") && !element.powerOutputs.contains("ENO")) element.powerOutputs.add("ENO");
-            element.instanceSymbolRefId = attribute(reference.path("Instance"), "RefId");
-            if (!element.instanceSymbolRefId.isEmpty()) {
-                Symbol instance = symbols.get(element.instanceSymbolRefId);
-                if (instance != null) {
-                    element.instanceName = instance.name;
-                    element.instanceDbNumber = instance.dbNumber != null ? instance.dbNumber
-                            : "DB".equals(instance.calleeBlockType) ? instance.calleeBlockNumber : null;
-                } else network.issues.add("Unresolved instance reference " + element.instanceSymbolRefId);
-            }
+            bindInstance(reference, element, symbols, network);
             network.elements.put(element.id, element);
         }
         for (JsonNode reference : entries(diagram.path("Parts").path("ORef"))) {
@@ -639,6 +634,20 @@ public final class ProgramNodeParser {
     private static void addConnection(Network network, Connection connection) {
         network.elements.get(connection.fromElementId).outgoing.add(connection);
         network.elements.get(connection.toElementId).incoming.add(connection);
+    }
+
+    private static void bindInstance(JsonNode reference, ProgramNode.Element element,
+                                     Map<String, Symbol> symbols, Network network) {
+        element.instanceSymbolRefId = attribute(reference.path("Instance"), "RefId");
+        if (element.instanceSymbolRefId.isEmpty()) return;
+        Symbol instance = symbols.get(element.instanceSymbolRefId);
+        if (instance == null) {
+            network.issues.add("Unresolved instance reference " + element.instanceSymbolRefId);
+            return;
+        }
+        element.instanceName = instance.name;
+        element.instanceDbNumber = instance.dbNumber != null ? instance.dbNumber
+                : "DB".equals(instance.calleeBlockType) ? instance.calleeBlockNumber : null;
     }
 
     private static void groupRungs(Network network) {

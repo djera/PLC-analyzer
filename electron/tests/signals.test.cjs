@@ -142,6 +142,61 @@ test('Java and generated JS agree on parallel paths, escaped SVG, and observed v
   assert.ok(result.svg.includes('&lt;script&gt;'));
   assert.ok(!result.svg.includes('<script>'));
 });
+
+test('FB, FC and OB labels agree in Java and both frontend renderers, including older call symbols', () => {
+  for (const type of ['FB', 'FC', 'OB']) {
+    for (const legacy of [false, true]) {
+      const input = fixture();
+      const call = input.network.elements.merge;
+      call.kind = 'CALL'; call.gate = 'Drive'; call.calleeBlockNumber = 200;
+      call.calleeSymbolRefId = 'drive'; call.powerInputs = ['EN']; call.powerOutputs = ['ENO'];
+      call.pinDirections = { EN: 'INPUT', ENO: 'OUTPUT' };
+      if (!legacy) call.calleeBlockType = type;
+      input.program.symbols.drive = { calleeBlockType: type };
+      for (const edge of call.incoming) edge.toPin = 'EN';
+      for (const edge of call.outgoing) edge.fromPin = 'ENO';
+      const result = compare(input);
+      assert.ok(result.svg.includes(`>%${type}200</text>`));
+      for (const other of ['FB', 'FC', 'OB'].filter(value => value !== type)) {
+        assert.ok(!result.svg.includes(`>%${other}200</text>`));
+      }
+    }
+  }
+  for (const [type, relationId] of [['FB', 0x8a120003], ['FC', 0x8a130003], ['OB', 0x8a320003]]) {
+    assert.equal(renderer.programBlockType({ blockType: type }), type);
+    assert.equal(renderer.programBlockType({ relationId }), type);
+    if (installedRenderer) {
+      assert.equal(installedRenderer.programBlockType({ blockType: type }), type);
+      assert.equal(wiredModule('programCrossReference.js').programKind({ relationId }), type);
+    }
+  }
+});
+
+test('FB instance DB and quoted name appear above its header with reserved label space', () => {
+  const input = fixture();
+  const call = input.network.elements.merge;
+  call.kind = 'CALL'; call.gate = 'FB2 - XCUT'; call.calleeBlockNumber = 3; call.calleeBlockType = 'FB';
+  call.instanceDbNumber = 191; call.instanceName = 'XC'; call.instanceSymbolRefId = '218';
+  call.powerInputs = ['EN']; call.powerOutputs = ['ENO']; call.pinDirections = { EN: 'INPUT', ENO: 'OUTPUT' };
+  for (const edge of call.incoming) edge.toPin = 'EN';
+  for (const edge of call.outgoing) edge.fromPin = 'ENO';
+  const result = compare(input);
+  assert.deepEqual(renderer.instanceLabelLines(call), ['%DB191', '"XC"']);
+  assert.match(result.svg, />%DB191<\/text>/);
+  assert.match(result.svg, />&quot;XC&quot;<\/text>/);
+  assert.match(result.svg, />%FB3<\/text>/);
+  assert.match(result.svg, />&quot;FB2 - XCUT&quot;<\/text>/);
+  assert.ok(result.svg.indexOf('>%DB191</text>') < result.svg.indexOf('>%FB3</text>'));
+  const geometry = renderer.instructionGeometry(input.program, input.network, 'merge');
+  assert.ok(geometry.topExtent >= -geometry.top + 30, 'DB and name fit above the block');
+  call.instanceName = 'A very long instance name that wraps across multiple lines';
+  const long = compare(input);
+  const longGeometry = renderer.instructionGeometry(input.program, input.network, 'merge');
+  assert.ok(longGeometry.topExtent > geometry.topExtent);
+  assert.ok(long.svg.includes('>%DB191</text>'));
+  call.instanceName = '"XC"';
+  assert.deepEqual(renderer.instanceLabelLines(call), ['%DB191', '"XC"']);
+});
 test('blocking contacts and negated operands', () => {
   const input = fixture(); input.readings.a.actualValue = 'false';
   let result = compare(input);

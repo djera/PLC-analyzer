@@ -19,6 +19,7 @@ import RefreshIcon from '@mui/icons-material/Refresh';
 import LadderDiagram from './LadderDiagram';
 import { captureProgramSnapshot } from './captureProgramSnapshot';
 import { getIbaApiUrl } from './ibaApi';
+import { programBlockType } from './ladder.generated';
 
 function SnapshotDetails({ snapshot, onRefresh, onClear, connected }) {
   const target = snapshot.nodes[snapshot.coilId];
@@ -133,7 +134,7 @@ export default function ProgramBlocks({ ip, schemaHash, responses, connected, pl
     }
   };
   const query = filter.trim().toLowerCase();
-  const visible = programs.filter((program) => !query || [program.name, program.blockNumber, 'FC' + program.blockNumber].some((value) => String(value).toLowerCase().includes(query)));
+  const visible = programs.filter((program) => !query || [program.name, program.blockNumber, programBlockType(program) + program.blockNumber].some((value) => String(value).toLowerCase().includes(query)));
   if (!ip) return <Box sx={{ p: 3, color: 'text.secondary' }}>Select an open session to view its program blocks.</Box>;
   return (
     <Box sx={{ flex: 1, minHeight: 0, overflow: 'auto' }}>
@@ -166,7 +167,7 @@ export default function ProgramBlocks({ ip, schemaHash, responses, connected, pl
         <TableBody>
           {visible.map((program) => (
             <TableRow key={program.relationId} hover>
-              <TableCell>FC{program.blockNumber}</TableCell>
+              <TableCell>{programBlockType(program)}{program.blockNumber}</TableCell>
               <TableCell>{program.name}</TableCell>
               <TableCell>{program.networks.length}</TableCell>
               <TableCell align="right">

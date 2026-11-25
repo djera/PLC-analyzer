@@ -95,6 +95,7 @@ public final class ProgramNode implements Serializable {
         public Long calleeBlockRid;
         public Long calleeRelationId;
         public Integer calleeBlockNumber;
+        public String calleeBlockType;
         public boolean calleeResolved;
         public final LinkedHashMap<String, String> pinTypes = new LinkedHashMap<>();
         public final ArrayList<String> powerInputs = new ArrayList<>();

@@ -124,8 +124,9 @@ const integerComparison = (first, second, operator, type) => {
 };
 `;
 const output = process.argv[2] ? path.resolve(process.argv[2]) : new URL('../src/iba/ladder.generated.js', import.meta.url);
-await writeFile(output, bridge + methods);
+const generated = (bridge + methods).trimEnd() + '\n';
+await writeFile(output, generated);
 if (!process.argv[2]) {
-  await writeFile(new URL('../../src/djera/analyzer/program/ladder.generated.js', import.meta.url), bridge + methods);
+  await writeFile(new URL('../../src/djera/analyzer/program/ladder.generated.js', import.meta.url), generated);
 }
 console.log(`Generated ${typeof output === 'string' ? output : fileURLToPath(output)}`);

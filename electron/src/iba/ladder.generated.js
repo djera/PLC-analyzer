@@ -1105,6 +1105,21 @@ const integerComparison = (first, second, operator, type) => {
         return label;
     }
 
+    export function instructionTitle(element) {
+        let title = eq(text(element, "instruction"), "") ? text(element, "gate") : text(element, "instruction");
+        if (eq(text(element, "kind"), "CALL") && !eq(title, "") && !title.startsWith("\"")) title = "\"" + title + "\"";
+        return title;
+    }
+
+    export function instanceLabelLines(element) {
+        let lines = array();
+        if (has(element, "instanceDbNumber")) add(lines, "%DB" + numeric(number(element, "instanceDbNumber")));
+        let name = text(element, "instanceName");
+        if (eq(text(element, "kind"), "CALL") && !eq(name, "") && !name.startsWith("\"") && !name.startsWith("#")) name = "\"" + name + "\"";
+        for (let offset = 0; offset < stringLength(name); offset += 26) add(lines, slice(name, offset, offset + 26));
+        return lines;
+    }
+
     export function instructionGeometry(program, network, id) {
         let element = child(child(network, "elements"), id); let pins = object();
         for (const name of keys(child(element, "pinDirections"))) addPin(pins, element, name, text(child(element, "pinDirections"), name), "");
@@ -1149,7 +1164,7 @@ const integerComparison = (first, second, operator, type) => {
         for (const key of keys(child(element, "templateValues"))) {
             if (normalized(key).includes("type") && !contains(types, text(child(element, "templateValues"), key))) add(types, text(child(element, "templateValues"), key));
         }
-        let title = eq(text(element, "instruction"), "") ? text(element, "gate") : text(element, "instruction");
+        let title = instructionTitle(element);
         let leftLabel = 0; let rightLabel = 0;
         for (const pin of left) leftLabel = Math.max(leftLabel, measure(text(object(pin), "name"), 10));
         for (const pin of right) rightLabel = Math.max(rightLabel, measure(text(object(pin), "name"), 10));
@@ -1163,7 +1178,12 @@ const integerComparison = (first, second, operator, type) => {
         put(result, "top", length(types) > 0 ? -42 : -28); put(result, "bottom", Math.max(Math.max(leftY, rightY), 28) - 14);
         if (eq(text(element, "kind"), "CALL") && has(element, "calleeBlockNumber")) put(result, "top", number(result, "top") - 14);
         if (!eq(text(element, "equation"), "")) put(result, "top", number(result, "top") - 16);
-        let instanceLines = Math.ceil(stringLength(text(element, "instanceName")) / 26.0) + (has(element, "instanceDbNumber") ? 1 : 0);
+        let instanceLabels = instanceLabelLines(element);
+        let instanceLines = length(instanceLabels);
+        for (const line of instanceLabels) {
+            leftExtent = Math.max(leftExtent, measure(string(line), 10) / 2 + 6);
+            rightExtent = Math.max(rightExtent, measure(string(line), 10) / 2 + 6);
+        }
         let operandLabelLines = array();
         if (eq(title, "SR") || eq(title, "RS")) {
             let operandSymbol = child(child(program, "symbols"), text(child(element, "operandRefs"), "operand"));
@@ -1176,7 +1196,7 @@ const integerComparison = (first, second, operator, type) => {
         }
         put(result, "operandLabelLines", operandLabelLines);
         instanceLines += length(operandLabelLines);
-        put(result, "topExtent", Math.max(65, -number(result, "top") + 8 + Math.max(0, instanceLines - 1) * 12));
+        put(result, "topExtent", Math.max(65, -number(result, "top") + 18 + Math.max(0, instanceLines - 1) * 12));
         let cmp = comparison(title);
         if (!eq(cmp, "")) {
             let extent = 0; half = Math.max(18, Math.max(Math.ceil(measure(join(types, " / "), 10) / 2) + 5, Math.ceil(measure(cmp, 11) / 2) + 5));
@@ -1292,11 +1312,34 @@ const integerComparison = (first, second, operator, type) => {
         let result = object(); put(result, "layout", layout); put(result, "blocks", blocks); return result;
     }
 
+    export function relationBlockType(relationId) {
+        let family = Math.floor(relationId / 65536) % 65536;
+        if (family == 0x8a12) return "FB";
+        if (family == 0x8a13) return "FC";
+        if (family == 0x8a32) return "OB";
+        return "";
+    }
+
+    export function programBlockType(program) {
+        let type = text(program, "blockType");
+        if (eq(type, "FB") || eq(type, "FC") || eq(type, "OB")) return type;
+        type = relationBlockType(number(program, "relationId"));
+        return eq(type, "") ? "BLOCK" : type;
+    }
+
+    export function callBlockType(program, element) {
+        let type = text(element, "calleeBlockType");
+        if (eq(type, "")) type = text(child(child(program, "symbols"), text(element, "calleeSymbolRefId")), "calleeBlockType");
+        if (eq(type, "")) type = text(child(child(program, "symbols"), text(element, "interfaceSymbolRefId")), "calleeBlockType");
+        if (eq(type, "")) type = relationBlockType(number(element, "calleeRelationId"));
+        return eq(type, "FB") || eq(type, "OB") ? type : "FC";
+    }
+
     export function svgText(x, y, anchor, fill, size, value) {
         return "<text x=\"" + numeric(x) + "\" y=\"" + numeric(y) + "\" text-anchor=\"" + anchor + "\" fill=\"" + fill + "\" font-size=\"" + numeric(size) + "\">" + escape(value) + "</text>";
     }
 
-    export function drawInstruction(element, block, stroke, inputStroke, calculation, node) {
+    export function drawInstruction(program, element, block, stroke, inputStroke, calculation, node) {
         let half = number(block, "halfWidth"); let top = number(block, "top"); let bottom = number(block, "bottom");
         let svg = "<g font-family=\"Arial\">";
         if (has(block, "comparison")) {
@@ -1309,19 +1352,17 @@ const integerComparison = (first, second, operator, type) => {
                 for (const line of lines) { let value = string(line); svg += svgText(0, side == 1 ? -23 - (length(lines) - index - 1) * 12 : 28 + index * 12, "middle", value.startsWith("%") ? "#1599aa" : "#155b8c", 10, value); index++; }
             }
         } else {
-            let instances = array(); if (has(element, "instanceDbNumber")) add(instances, "%DB" + numeric(number(element, "instanceDbNumber")));
-            let instance = text(element, "instanceName");
-            for (let offset = 0; offset < stringLength(instance); offset += 26) add(instances, slice(instance, offset, offset + 26));
+            let instances = instanceLabelLines(element);
             for (const line of list(block, "operandLabelLines")) add(instances, line);
-            let index = 0; for (const line of instances) { svg += svgText(0, top - 8 - (length(instances) - index - 1) * 12, "middle", string(line).startsWith("%") ? "#1599aa" : "#155b8c", 10, string(line)); index++; }
+            let index = 0; for (const line of instances) { svg += svgText(0, top - 8 - (length(instances) - index - 1) * 12, "middle", string(line).startsWith("%") ? "#1599aa" : eq(text(element, "kind"), "CALL") ? "#15212b" : "#155b8c", 10, string(line)); index++; }
             svg += "<rect x=\"" + numeric(-half) + "\" y=\"" + numeric(top) + "\" width=\"" + numeric(half * 2) + "\" height=\"" + numeric(bottom - top) + "\" fill=\"#e1e1e9\" stroke=\"#b9bcc8\"/>";
             svg += "<rect x=\"" + numeric(-half) + "\" y=\"" + numeric(top) + "\" width=\"" + numeric(half * 2) + "\" height=\"" + numeric(-14 - top) + "\" fill=\"#c8cad7\"/>";
             let titleOffset = 0;
             if (eq(text(element, "kind"), "CALL") && has(element, "calleeBlockNumber")) {
-                svg += svgText(0, top + 12, "middle", "#1599aa", 10, "%FC" + numeric(number(element, "calleeBlockNumber")));
+                svg += svgText(0, top + 12, "middle", "#1599aa", 10, "%" + callBlockType(program, element) + numeric(number(element, "calleeBlockNumber")));
                 titleOffset = 14;
             }
-            svg += svgText(0, top + 12 + titleOffset, "middle", "#15212b", 11, eq(text(element, "instruction"), "") ? text(element, "gate") : text(element, "instruction"));
+            svg += svgText(0, top + 12 + titleOffset, "middle", "#15212b", 11, instructionTitle(element));
             if (length(list(block, "types")) > 0) svg += svgText(0, top + 26 + titleOffset, "middle", "#205c70", 10, join(list(block, "types"), " / "));
             if (!eq(text(element, "equation"), "")) svg += svgText(0, -19, "middle", "#15212b", 10, text(element, "equation"));
             for (let side = -1; side <= 1; side += 2) for (const entry of list(block, side < 0 ? "left" : "right")) {
@@ -1421,7 +1462,7 @@ const integerComparison = (first, second, operator, type) => {
                 let sourcePosition = sourceNetwork;
                 for (const networkEntry of list(program, "networks")) if (eq(text(object(networkEntry), "refId"), sourceNetwork)) sourcePosition = numeric(number(object(networkEntry), "position"));
                 svg += "<rect x=\"-29\" y=\"-19\" width=\"58\" height=\"38\" rx=\"5\" fill=\"#eef3ff\" stroke=\"#497bcc\"/><g transform=\"translate(20,-14)\"><title>Written in network " + escape(sourcePosition) + "; open source element " + escape(sourceElement) + "</title><path d=\"M -6 1 V -5 H 0 M -3 4 V -2 H 3 M 0 7 V 1 H 6\" fill=\"none\" stroke=\"#497bcc\" stroke-width=\"1.5\"/></g>";
-                svg += svgText(34, -16, "start", "#497bcc", 10, "FC" + numeric(number(program, "blockNumber")) + " · Network " + sourcePosition);
+                svg += svgText(34, -16, "start", "#497bcc", 10, programBlockType(program) + numeric(number(program, "blockNumber")) + " · Network " + sourcePosition);
             }
             if (eq(kind, "CONTACT") || coil) {
                 svg += "<line x1=\"-70\" x2=\"-18\"" + wireStyle(wireColor(text(node, "input"))) + " stroke-width=\"2\"/><line x1=\"18\" x2=\"70\"" + wireStyle(stroke) + " stroke-width=\"2\"/>";
@@ -1437,7 +1478,7 @@ const integerComparison = (first, second, operator, type) => {
                 svg += "<line x1=\"-70\" x2=\"-18\"" + wireStyle(wireColor(text(node, "input"))) + " stroke-width=\"2\"/><line x1=\"18\" x2=\"70\"" + wireStyle(stroke) + " stroke-width=\"2\"/>";
                 svg += "<path d=\"M -18 -11 V 11 M 18 -11 V 11\" stroke=\"#15212b\" stroke-width=\"2\"/>" + svgText(0, 4, "middle", "#15212b", 10, "NOT");
             }
-            else if (has(blocks, id)) svg += drawInstruction(element, child(blocks, id), stroke, wireColor(text(node, "input")), child(node, "calculation"), node);
+            else if (has(blocks, id)) svg += drawInstruction(program, element, child(blocks, id), stroke, wireColor(text(node, "input")), child(node, "calculation"), node);
             else svg += "<rect x=\"-18\" y=\"-14\" width=\"36\" height=\"28\" fill=\"#fff3d4\" stroke=\"#b67b17\"/><text text-anchor=\"middle\" y=\"4\" fill=\"#80500b\" font-size=\"11\">?</text>";
             if (!eq(kind, "OR") && !eq(kind, "NOT") && !has(blocks, id)) {
                 svg += "<g font-size=\"12\" text-anchor=\"middle\" fill=\"#007e9b\"><text y=\"-52\">" + escape(text(symbol, "address")) + "</text>";
@@ -1455,4 +1496,3 @@ const integerComparison = (first, second, operator, type) => {
         }
         return svg + "</svg>";
     }
-    
