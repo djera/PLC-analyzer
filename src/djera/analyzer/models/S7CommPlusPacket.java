@@ -328,13 +328,13 @@ public final class S7CommPlusPacket extends RealtimeSerializable {
 			if (test) {
 				return l == (this.relationId & 0xFFFFFFFF);
 			} else {
+				if (!programBlockType(this.relationId).isEmpty()) return false;
 			    int pair = (int) ((this.relationId >>> 16) & 0xFFFFL);
 			    int tail = (int) (this.relationId & 0xFF);
 			    int last2Bytes = (int) (this.relationId & 0xFFFF);
 			    
 			    switch (pair) {
 			        case 0x8A24:
-			        case 0x8A12:
 			        case 0x8A20:
 			        case 0x8A0E:
 			        case 0x2000:
@@ -358,19 +358,19 @@ public final class S7CommPlusPacket extends RealtimeSerializable {
 			if (test) {
 				return l == (this.relationId & 0xFFFFFFFF);
 			} else {
-			    int pair = (int) ((this.relationId >>> 16) & 0xFFFFL);
-//			    int tail = (int) (this.relationId & 0xFF);
 			    int last2Bytes = (int) (this.relationId & 0xFFFF);
-			    
-			    switch (pair) {
-			        case 0x8A13: // FC
-			        case 0x8A32: // OB
-			            return last2Bytes < SYSTEM_BLOCKS;
-			    }
+			    return !programBlockType(this.relationId).isEmpty() && last2Bytes < SYSTEM_BLOCKS;
 			}
-
-		    return false;
 		}
+
+        public static String programBlockType(long relationId) {
+            switch ((int) ((relationId >>> 16) & 0xffffL)) {
+                case 0x8a12: return "FB";
+                case 0x8a13: return "FC";
+                case 0x8a32: return "OB";
+                default: return "";
+            }
+        }
 
 		public long getHexId() {
 			for (Attribute a : this.attributes) {

@@ -220,7 +220,13 @@ public final class SignalApiTest {
         check(api.contains("\"ioMappings\"") && !api.contains("rawDeviceData") && !api.contains("StructuredBlobValue"),
             "machine API exports address mappings without the raw hardware tree");
         if (raw.length < 100000) {
-            ProgramRawDump dump = new ProgramRawDump("hardware-test");
+            Properties previous = djera.analyzer.helpers.PropUtils.properties;
+            ProgramRawDump dump;
+            try {
+                djera.analyzer.helpers.PropUtils.properties = new Properties();
+                djera.analyzer.helpers.PropUtils.properties.setProperty("dump-raw-program", "true");
+                dump = new ProgramRawDump("hardware-test");
+            } finally { djera.analyzer.helpers.PropUtils.properties = previous; }
             Field outputPath = ProgramRawDump.class.getDeclaredField("path"); outputPath.setAccessible(true);
             java.nio.file.Path path = (java.nio.file.Path)outputPath.get(dump);
             try {

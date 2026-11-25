@@ -9,6 +9,8 @@ import java.nio.file.Paths;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.annotation.JsonAutoDetect;
@@ -18,6 +20,7 @@ import djera.analyzer.models.HardwareConfiguration;
 import djera.analyzer.models.S7CommPlusPacket;
 
 public final class ProgramRawDump implements AutoCloseable {
+    private static final Pattern HISTORY_BLOCK = Pattern.compile("^(OB|FC|FB)([0-9]+)(?:-|;|$)");
     private BufferedWriter writer;
     private Path path;
 
@@ -38,22 +41,41 @@ public final class ProgramRawDump implements AutoCloseable {
     }
 
     public void writeProgram(List<JsonNode> documents, String name, int blockNumber) {
+        writeProgram(documents, name, blockNumber, 0L);
+    }
+
+    public void writeProgram(List<JsonNode> documents, String name, int blockNumber, long relationId) {
         if (writer == null) return;
+        String blockType = blockType(documents, blockNumber, relationId);
         try {
-            write("------------ FC: " + blockNumber + " (" + name + ") SOURCE JSON BEGIN ----------");
+            write("------------ " + blockType + ": " + blockNumber + " (" + name + ") SOURCE JSON BEGIN ----------");
             for (JsonNode document : documents) write(document.toPrettyString());
-            write("------------ FC: " + blockNumber + " SOURCE JSON END ----------");
+            write("------------ " + blockType + ": " + blockNumber + " SOURCE JSON END ----------");
             for (JsonNode document : documents) {
                 JsonNode networks = document.path("Network");
                 if (networks.isArray()) {
-                    for (JsonNode network : networks) writeNetwork(network, blockNumber);
-                } else if (networks.isObject()) writeNetwork(networks, blockNumber);
+                    for (JsonNode network : networks) writeNetwork(network, blockType, blockNumber);
+                } else if (networks.isObject()) writeNetwork(networks, blockType, blockNumber);
             }
             writer.flush();
         } catch (IOException e) {
             System.err.println("Cannot write raw program output " + path + ": " + e.getMessage());
             close();
         }
+    }
+
+    private static String blockType(List<JsonNode> documents, int blockNumber, long relationId) {
+        String knownType = S7CommPlusPacket.S7Object.programBlockType(relationId);
+        if (!knownType.isEmpty()) return knownType;
+        // Without a known relation family, consult only this block's metadata,
+        // never its name or references to other blocks inside its networks.
+        for (JsonNode document : documents) {
+            JsonNode metadata = document.path("IdentES");
+            Matcher history = HISTORY_BLOCK.matcher(metadata.path("DownloadHistory").asText());
+            if (history.find() && history.group(2).equals(Integer.toString(blockNumber))) return history.group(1);
+            if (metadata.has("OB_Constant")) return "OB";
+        }
+        return "BLOCK";
     }
 
     public void writeDeviceData(S7CommPlusPacket packet, byte[] response) {
@@ -88,8 +110,8 @@ public final class ProgramRawDump implements AutoCloseable {
         }
     }
 
-    private void writeNetwork(JsonNode network, int blockNumber) throws IOException {
-        String label = "FC=" + blockNumber + " network=" + network.path("@NetPos").asText()
+    private void writeNetwork(JsonNode network, String blockType, int blockNumber) throws IOException {
+        String label = blockType + "=" + blockNumber + " network=" + network.path("@NetPos").asText()
                 + " refId=" + network.path("@RefID").asText();
         write("------------ RAW NETWORK BEGIN: " + label + " ----------");
         write(network.toPrettyString());

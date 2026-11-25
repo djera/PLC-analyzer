@@ -51,6 +51,7 @@ public final class ProgramNodeParser {
         program.name = name;
         program.blockNumber = blockNumber;
         program.relationId = relationId;
+        program.blockType = djera.analyzer.models.S7CommPlusPacket.S7Object.programBlockType(relationId);
         Map<String, LinkedHashMap<String, String>> titles = new LinkedHashMap<>();
         for (JsonNode document : documents) {
             JsonNode block = document.path("BlockInterface").path("Part");

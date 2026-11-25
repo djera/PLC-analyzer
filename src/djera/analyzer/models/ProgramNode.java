@@ -9,6 +9,7 @@ public final class ProgramNode implements Serializable {
     public static final String POWER_RAIL_ID = "$power";
 
     public String name;
+    public String blockType;
     public int blockNumber;
     public long relationId;
     public Long blockRid;

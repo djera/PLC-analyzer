@@ -339,7 +339,7 @@ public class SessionManager extends RealtimeSerializable implements Serializable
 //										System.out.println("----");
 //									}
 //								}
-                                rawDump.writeProgram(jsonObjects, item.fetchName(), dbNumber);
+                                rawDump.writeProgram(jsonObjects, item.fetchName(), dbNumber, relationId);
 								programNodes.add(ProgramNodeParser.parse(jsonObjects, item.fetchName(), dbNumber, relationId));
 							}
 
