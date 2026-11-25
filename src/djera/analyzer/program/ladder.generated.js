@@ -1174,8 +1174,15 @@ const integerComparison = (first, second, operator, type) => {
 
     export function instructionGeometry(program, network, id) {
         let element = child(child(network, "elements"), id); let pins = object();
+        if (flag(child(child(program, "symbols"), text(element, "calleeSymbolRefId")), "failSafe") && powerPin(element, "EN", false))
+            addPin(pins, element, "EN", "INPUT", "");
         for (const name of keys(child(element, "pinDirections"))) addPin(pins, element, name, text(child(element, "pinDirections"), name), "");
-        for (const name of keys(child(element, "operandRefs"))) addPin(pins, element, name, text(child(element, "pinDirections"), canonicalPin(element, name)), symbolText(program, text(child(element, "operandRefs"), name)));
+        for (const name of keys(child(element, "operandRefs"))) {
+            let ref = text(child(element, "operandRefs"), name);
+            addPin(pins, element, name, text(child(element, "pinDirections"), canonicalPin(element, name)), symbolText(program, ref));
+            if (flag(child(child(program, "symbols"), ref), "failSafe"))
+                put(child(pins, pinName(canonicalPin(element, name))), "failSafe", true);
+        }
         for (const entry of list(element, "incoming")) {
             let edge = object(entry); let from = text(edge, "fromElementId"); let source = child(child(network, "elements"), from);
             addPin(pins, element, text(edge, "toPin"), "INPUT", eq(from, "$power") ? "Power rail" : (eq(text(source, "instruction"), "") ? text(source, "gate") : text(source, "instruction")) + " #" + from + "." + text(edge, "fromPin"));
@@ -1264,6 +1271,7 @@ const integerComparison = (first, second, operator, type) => {
                 if (length(lines) == 0) add(lines, "Not connected");
                 for (const line of lines) extent = Math.max(extent, measure(string(line), 10) / 2 + 6);
                 put(result, "operand" + numeric(index) + "Lines", lines);
+                put(result, "operand" + numeric(index) + "FailSafe", flag(pin, "failSafe"));
             }
             extent = Math.max(extent, half + 18); leftExtent = extent; rightExtent = extent;
             put(result, "comparison", cmp); put(result, "halfWidth", half); put(result, "top", -16);
@@ -1391,6 +1399,16 @@ const integerComparison = (first, second, operator, type) => {
         return "<text x=\"" + numeric(x) + "\" y=\"" + numeric(y) + "\" text-anchor=\"" + anchor + "\" fill=\"" + fill + "\" font-size=\"" + numeric(size) + "\">" + escape(value) + "</text>";
     }
 
+    export function svgLabel(x, y, anchor, fill, size, value, failSafe) {
+        let background = "";
+        if (failSafe && !eq(value, "")) {
+            let width = measure(value, size);
+            let left = x - (eq(anchor, "middle") ? width / 2 : eq(anchor, "end") ? width : 0) - 3;
+            background = "<rect class=\"fail-safe-label\" data-fail-safe=\"true\" x=\"" + numeric(left) + "\" y=\"" + numeric(y - size) + "\" width=\"" + numeric(width + 6) + "\" height=\"" + numeric(size + 3) + "\" fill=\"#ffff40\" pointer-events=\"none\"/>";
+        }
+        return background + svgText(x, y, anchor, fill, size, value);
+    }
+
     export function drawInstruction(program, element, block, stroke, inputStroke, calculation, node) {
         let half = number(block, "halfWidth"); let top = number(block, "top"); let bottom = number(block, "bottom");
         let svg = "<g font-family=\"Arial\">";
@@ -1401,12 +1419,15 @@ const integerComparison = (first, second, operator, type) => {
             svg += svgText(0, -3, "middle", "#15212b", 11, text(block, "comparison")) + svgText(0, 11, "middle", "#15212b", 10, join(list(block, "types"), " / "));
             for (let side = 1; side <= 2; side++) {
                 let lines = list(block, "operand" + numeric(side) + "Lines"); let index = 0;
-                for (const line of lines) { let value = string(line); svg += svgText(0, side == 1 ? -23 - (length(lines) - index - 1) * 12 : 28 + index * 12, "middle", value.startsWith("%") ? "#1599aa" : "#155b8c", 10, value); index++; }
+                for (const line of lines) { let value = string(line); svg += svgLabel(0, side == 1 ? -23 - (length(lines) - index - 1) * 12 : 28 + index * 12, "middle", value.startsWith("%") ? "#1599aa" : "#155b8c", 10, value, !value.startsWith("%") && flag(block, "operand" + numeric(side) + "FailSafe")); index++; }
             }
         } else {
             let instances = instanceLabelLines(element);
+            let instanceLines = length(instances);
+            let instanceSafe = flag(child(child(program, "symbols"), text(element, "instanceSymbolRefId")), "failSafe");
+            let operandSafe = flag(child(child(program, "symbols"), text(child(element, "operandRefs"), "operand")), "failSafe");
             for (const line of list(block, "operandLabelLines")) add(instances, line);
-            let index = 0; for (const line of instances) { svg += svgText(0, top - 8 - (length(instances) - index - 1) * 12, "middle", string(line).startsWith("%") ? "#1599aa" : eq(text(element, "kind"), "CALL") ? "#15212b" : "#155b8c", 10, string(line)); index++; }
+            let index = 0; for (const line of instances) { svg += svgLabel(0, top - 8 - (length(instances) - index - 1) * 12, "middle", string(line).startsWith("%") ? "#1599aa" : eq(text(element, "kind"), "CALL") ? "#15212b" : "#155b8c", 10, string(line), !string(line).startsWith("%") && (index < instanceLines ? instanceSafe : operandSafe)); index++; }
             svg += "<rect x=\"" + numeric(-half) + "\" y=\"" + numeric(top) + "\" width=\"" + numeric(half * 2) + "\" height=\"" + numeric(bottom - top) + "\" fill=\"#e1e1e9\" stroke=\"#b9bcc8\"/>";
             svg += "<rect x=\"" + numeric(-half) + "\" y=\"" + numeric(top) + "\" width=\"" + numeric(half * 2) + "\" height=\"" + numeric(-14 - top) + "\" fill=\"#c8cad7\"/>";
             let titleOffset = 0;
@@ -1414,6 +1435,8 @@ const integerComparison = (first, second, operator, type) => {
                 svg += svgText(0, top + 12, "middle", "#1599aa", 10, "%" + callBlockType(program, element) + numeric(number(element, "calleeBlockNumber")));
                 titleOffset = 14;
             }
+            let blockSafe = flag(child(child(program, "symbols"), text(element, "calleeSymbolRefId")), "failSafe");
+            if (blockSafe) svg += "<rect class=\"fail-safe-block-name\" data-fail-safe=\"true\" x=\"" + numeric(-half) + "\" y=\"" + numeric(top + titleOffset) + "\" width=\"" + numeric(half * 2) + "\" height=\"16\" fill=\"#ffff40\" pointer-events=\"none\"/>";
             svg += svgText(0, top + 12 + titleOffset, "middle", "#15212b", 11, instructionTitle(element));
             if (length(list(block, "types")) > 0) svg += svgText(0, top + 26 + titleOffset, "middle", "#205c70", 10, join(list(block, "types"), " / "));
             if (!eq(text(element, "equation"), "")) svg += svgText(0, -19, "middle", "#15212b", 10, text(element, "equation"));
@@ -1435,7 +1458,7 @@ const integerComparison = (first, second, operator, type) => {
                 if (!flag(pin, "power")) {
                     svg += "<rect x=\"" + numeric(side < 0 ? x - 20 - number(pin, "cardWidth") : x + 20) + "\" y=\"-10\" width=\"" + numeric(number(pin, "cardWidth")) + "\" height=\"" + numeric(number(pin, "cardHeight")) + "\" rx=\"2\" fill=\"#f8fafc\" stroke=\"#dce2e9\"/>";
                     let lineIndex = 0;
-                    for (const line of list(pin, "labelLines")) { svg += svgText(x + side * 24, 4 + lineIndex * 12, side < 0 ? "end" : "start", "#155b8c", 10, string(line)); lineIndex++; }
+                    for (const line of list(pin, "labelLines")) { svg += svgLabel(x + side * 24, 4 + lineIndex * 12, side < 0 ? "end" : "start", "#155b8c", 10, string(line), flag(pin, "failSafe")); lineIndex++; }
                 }
                 svg += "</g>";
             }
@@ -1453,6 +1476,53 @@ const integerComparison = (first, second, operator, type) => {
 
     export function halfWidth(element) { return eq(text(element, "kind"), "OR") ? 0 : eq(text(element, "kind"), "CONTACT") || eq(text(element, "kind"), "COIL") || eq(text(element, "kind"), "NOT") ? 70 : 18; }
 
+    export function addWireSegment(segments, axis, fixed, start, end, state) {
+        if (start == end) return;
+        let segment = object(); put(segment, "axis", axis); put(segment, "fixed", fixed);
+        put(segment, "start", Math.min(start, end)); put(segment, "end", Math.max(start, end)); put(segment, "state", state);
+        add(segments, segment);
+    }
+
+    export function mergeWireSegments(segments) {
+        let groups = object();
+        for (const entry of segments) {
+            let segment = object(entry); let key = text(segment, "axis") + ":" + numeric(number(segment, "fixed"));
+            if (!has(groups, key)) put(groups, key, array());
+            add(list(groups, key), segment);
+        }
+        let result = array();
+        for (const key of keys(groups)) {
+            let group = list(groups, key); let first = object(group[0]);
+            let cursor = number(first, "start"); let stop = number(first, "end");
+            for (const entry of group) { cursor = Math.min(cursor, number(object(entry), "start")); stop = Math.max(stop, number(object(entry), "end")); }
+            let run = object();
+            while (cursor < stop) {
+                let next = stop;
+                for (const entry of group) {
+                    let segment = object(entry);
+                    if (number(segment, "start") > cursor) next = Math.min(next, number(segment, "start"));
+                    if (number(segment, "end") > cursor) next = Math.min(next, number(segment, "end"));
+                }
+                let states = array();
+                for (const entry of group) {
+                    let segment = object(entry);
+                    if (number(segment, "start") <= cursor && number(segment, "end") >= next) add(states, text(segment, "state"));
+                }
+                if (length(states) == 0) run = object();
+                else {
+                    let state = any(states);
+                    if (has(run, "state") && eq(text(run, "state"), state) && number(run, "end") == cursor) put(run, "end", next);
+                    else {
+                        run = object(); put(run, "axis", text(first, "axis")); put(run, "fixed", number(first, "fixed"));
+                        put(run, "start", cursor); put(run, "end", next); put(run, "state", state); add(result, run);
+                    }
+                }
+                cursor = next;
+            }
+        }
+        return result;
+    }
+
     export function renderSvg(program, network, snapshot) {
         if (eq(text(network, "language"), "SCL")) {
             let lines = array(); for (const line of parts(text(network, "sclText"), "\n")) add(lines, line);
@@ -1469,6 +1539,7 @@ const integerComparison = (first, second, operator, type) => {
         let svg = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 " + numeric(width) + " " + numeric(height) + "\" role=\"img\" aria-label=\"Ladder network " + numeric(number(network, "position")) + ": " + escape(text(network, "title")) + "\" style=\"display:block;width:100%;min-width:" + numeric(width) + "px;font-family:Arial,sans-serif\">";
         svg += "<rect width=\"" + numeric(width) + "\" height=\"" + numeric(height) + "\" fill=\"white\"/><text x=\"18\" y=\"22\" fill=\"#15212b\" font-size=\"13\" font-weight=\"bold\">" + escape(text(program, "name")) + " · Network " + numeric(number(network, "position")) + ": " + escape(text(network, "title")) + "</text>";
         svg += "<line x1=\"44\" x2=\"44\" y1=\"65\" y2=\"" + numeric(height - 25) + "\" stroke=\"" + color("$power", snapshot) + "\" stroke-width=\"2\"/>";
+        let wireSegments = array();
         for (const id of keys(elements)) {
             for (const entry of list(child(elements, id), "outgoing")) {
                 let edge = object(entry);
@@ -1481,11 +1552,20 @@ const integerComparison = (first, second, operator, type) => {
                 let y1 = has(positions, from) ? number(source, "y") + number(sourcePin, "y") : y2;
                 let x2 = number(target, "x") + (has(blocks, to) ? number(targetPin, "x") : -halfWidth(child(elements, to)));
                 let bend = eq(text(child(elements, to), "kind"), "OR") ? x2 : x1 + Math.min(48, (x2 - x1) / 2);
-                let path = "M " + numeric(x1) + " " + numeric(y1) + " H " + numeric(x2);
-                if (y1 != y2) path = "M " + numeric(x1) + " " + numeric(y1) + " H " + numeric(bend) + " V " + numeric(y2) + " H " + numeric(x2);
-                let stroke = eq(from, "$power") ? color(from, snapshot) : wireColor(outputPower(child(child(snapshot, "nodes"), from), text(edge, "fromPin")));
-                svg += "<path d=\"" + path + "\" fill=\"none\"" + wireStyle(stroke) + " stroke-width=\"2\"/>";
+                let state = eq(from, "$power") ? "ON" : outputPower(child(child(snapshot, "nodes"), from), text(edge, "fromPin"));
+                if (y1 == y2) addWireSegment(wireSegments, "H", y1, x1, x2, state);
+                else {
+                    addWireSegment(wireSegments, "H", y1, x1, bend, state);
+                    addWireSegment(wireSegments, "V", bend, y1, y2, state);
+                    addWireSegment(wireSegments, "H", y2, bend, x2, state);
+                }
             }
+        }
+        for (const entry of mergeWireSegments(wireSegments)) {
+            let segment = object(entry); let horizontal = eq(text(segment, "axis"), "H");
+            let path = "M " + numeric(horizontal ? number(segment, "start") : number(segment, "fixed")) + " " + numeric(horizontal ? number(segment, "fixed") : number(segment, "start"))
+                + (horizontal ? " H " : " V ") + numeric(number(segment, "end"));
+            svg += "<path class=\"ladder-wire-segment\" d=\"" + path + "\" fill=\"none\"" + wireStyle(wireColor(text(segment, "state"))) + " stroke-width=\"2\"/>";
         }
         for (const id of keys(positions)) {
             let point = child(positions, id); let element = child(elements, id);
@@ -1539,8 +1619,8 @@ const integerComparison = (first, second, operator, type) => {
             if (!eq(kind, "OR") && !eq(kind, "NOT") && !has(blocks, id)) {
                 svg += "<g font-size=\"12\" text-anchor=\"middle\" fill=\"#007e9b\"><text y=\"-52\">" + escape(text(symbol, "address")) + "</text>";
                 let split = stringLength(label) < 28 ? stringLength(label) : lastDot(label) > 0 ? lastDot(label) + 1 : 27;
-                svg += "<text y=\"-36\">" + escape(slice(label, 0, split)) + "</text>";
-                if (split < stringLength(label)) svg += "<text y=\"-22\">" + escape(slice(label, split, stringLength(label))) + "</text>";
+                svg += svgLabel(0, -36, "middle", "#007e9b", 12, slice(label, 0, split), flag(symbol, "failSafe"));
+                if (split < stringLength(label)) svg += svgLabel(0, -22, "middle", "#007e9b", 12, slice(label, split, stringLength(label)), flag(symbol, "failSafe"));
                 svg += "</g>";
             }
             if (has(node, "operand") || coil) {

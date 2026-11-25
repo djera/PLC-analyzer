@@ -27,6 +27,7 @@ public final class ProgramNode implements Serializable {
         public String refId;
         public String name;
         public String scope;
+        public boolean failSafe;
         public String type;
         public String typeRid;
         public String accessKind;

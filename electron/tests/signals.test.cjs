@@ -65,7 +65,7 @@ test.before(async () => {
     'src/djera/analyzer/program/elements/instructions/PositiveEdgeContactElement.java',
     'src/djera/analyzer/program/elements/instructions/NormallyOpenContactElement.java',
     'src/djera/analyzer/program/elements/instructions/NormallyClosedContactElement.java',
-    'src/djera/analyzer/PLCS7PlusConn.java', 'src/djera/control/ws/WsServer.java', 'tools/SignalApiTest.java', 'tools/NetworkViewTest.java', 'tools/PackedValuesSmokeTest.java']);
+    'src/djera/analyzer/PLCS7PlusConn.java', 'src/djera/control/ws/WsServer.java', 'tools/SignalApiTest.java', 'tools/NetworkViewTest.java', 'tools/PackedValuesSmokeTest.java', 'tools/SafetySymbolsSmokeTest.java']);
 });
 
 function fixture() {
@@ -105,6 +105,73 @@ function compare(input) {
   if (installedRenderer) assert.ok(installedRenderer.renderSvg(input.program, input.network, snapshot) === svg, 'Installed IBA renderer differs from Java core output');
   return actual;
 }
+
+test('safety symbol flags survive parsing and export while requested safety diagnostics are suppressed', () => {
+  assert.match(run(java('java'),[...javaOptions,'-cp',classpath,'SafetySymbolsSmokeTest']),/Safety symbol flags, client export and scoped parser diagnostics passed/);
+});
+
+test('safety highlights apply to operand text and block names with EN above the other inputs', () => {
+  const section=(svg,id)=>{
+    const start=svg.indexOf(`<g data-element-id="${id}"`);assert.ok(start>=0);
+    const end=svg.indexOf('<g data-element-id=',start+1);return svg.slice(start,end<0?svg.lastIndexOf('</svg>'):end);
+  };
+  const input=fixture();const original=compare(input);
+  input.program.symbols.a.failSafe=true;input.program.symbols.out.failSafe=true;
+  const highlighted=compare(input);
+  assert.ok(section(highlighted.svg,'20').includes('class="fail-safe-label"'));
+  assert.ok(section(highlighted.svg,'10').includes('class="fail-safe-label"'));
+  assert.ok(!section(highlighted.svg,'3').includes('data-fail-safe'));
+  assert.deepEqual(highlighted.svg.match(/<path class="ladder-wire-segment"[^>]*>/g),original.svg.match(/<path class="ladder-wire-segment"[^>]*>/g),'Safety metadata does not change wire power colors');
+  const blockInput=enableInstructionFixture('FDBACK',{FEEDBACK:'true',QBAD_FIO:'false'},'Bool');
+  const block=blockInput.network.elements.block;
+  block.calleeSymbolRefId='instruction';block.instanceSymbolRefId='instance';block.instanceDbNumber=9;block.instanceName='Area-XC-FB';
+  blockInput.program.symbols.instruction={name:'FDBACK',scope:'Instruction',failSafe:true};
+  blockInput.program.symbols.instance={name:'Area-XC-FB',failSafe:true};
+  blockInput.program.symbols['value:QBAD_FIO'].failSafe=true;
+  block.pinDirections={ON:'INPUT',FEEDBACK:'INPUT',QBAD_FIO:'INPUT',EN:'INPUT',OUT:'OUTPUT',ENO:'OUTPUT'};
+  const result=compare(blockInput),geometry=result.scene.blocks.block;
+  assert.equal(geometry.left[0].name,'EN');
+  assert.deepEqual(geometry.left.slice(1).map(p=>p.name),['ON','FEEDBACK','QBAD_FIO']);
+  assert.ok(section(result.svg,'block').includes('class="fail-safe-block-name"'));
+  assert.match(section(result.svg,'block'),/class="fail-safe-block-name"[^>]*height="16"[^>]*fill="#ffff40"/);
+  assert.ok(section(result.svg,'block').includes('fill="#e1e1e9"'),'Block body retains its normal background');
+  assert.ok(section(result.svg,'block').includes('class="fail-safe-label"'),'Instance names and safety operands are highlighted');
+  assert.equal(geometry.left.find(p=>p.name==='QBAD_FIO').failSafe,true);
+  assert.ok(!geometry.left.find(p=>p.name==='FEEDBACK').failSafe);
+  for(const symbol of Object.values(blockInput.program.symbols))symbol.failSafe=false;
+  assert.ok(!compare(blockInput).svg.includes('data-fail-safe'));
+});
+
+test('overlapping branch wire segments are merged once and OFF remains dotted blue', () => {
+  const segments=[];
+  renderer.addWireSegment(segments,'V',500,100,300,'OFF');
+  renderer.addWireSegment(segments,'V',500,200,400,'OFF');
+  renderer.addWireSegment(segments,'V',500,400,200,'OFF');
+  assert.deepEqual(renderer.mergeWireSegments(segments),[{axis:'V',fixed:500,start:100,end:400,state:'OFF'}]);
+  renderer.addWireSegment(segments,'V',500,300,450,'UNKNOWN');
+  renderer.addWireSegment(segments,'V',500,250,350,'ON');
+  assert.deepEqual(renderer.mergeWireSegments(segments),[
+    {axis:'V',fixed:500,start:100,end:250,state:'OFF'},
+    {axis:'V',fixed:500,start:250,end:350,state:'ON'},
+    {axis:'V',fixed:500,start:350,end:450,state:'UNKNOWN'}
+  ]);
+  const input=fixture();input.readings.a.actualValue='false';input.readings.b.actualValue='false';
+  input.program.symbols.c={name:'Branch3',type:'Bool',memAddress:'c'};input.readings.c={actualValue:'false',lastUpdateTime:input.capturedAt};
+  input.network.elements['4']={id:'4',kind:'CONTACT',gate:'Contact',operandRefs:{operand:'c'},incoming:[],outgoing:[],negatedPins:[]};
+  for(const [from,to,toPin]of [['$power','4','in'],['4','merge','in3']]){
+    const edge={wireId:from+'-'+to,fromElementId:from,fromPin:'out',toElementId:to,toPin};
+    input.network.elements[from].outgoing.push(edge);input.network.elements[to].incoming.push(edge);
+  }
+  input.network.elements.merge.templateValues.Card='3';
+  input.network.executionOrder=['$power','20','3','4','merge','10'];input.network.rungs[0].elementIds=['20','3','4','merge','10'];
+  const result=compare(input);
+  const vertical=[...result.svg.matchAll(/<path class="ladder-wire-segment" d="M ([\d.-]+) ([\d.-]+) V ([\d.-]+)"[^>]*>/g)];
+  assert.ok(vertical.length>0);
+  for(const path of vertical)assert.match(path[0],/stroke="#2455ff"[^>]*stroke-dasharray="3 4"/);
+  for(let i=0;i<vertical.length;i++)for(let j=i+1;j<vertical.length;j++)if(vertical[i][1]===vertical[j][1])
+    assert.ok(Math.max(Number(vertical[i][2]),Number(vertical[j][2]))>=Math.min(Number(vertical[i][3]),Number(vertical[j][3])),'Shared vertical sections are emitted only once');
+  assert.equal(result.snapshot.nodes['10'].expectedValue,'OFF');
+});
 
 test('session devices deduplicate hardware constants and expose decoded names', () => {
   assert.match(run(java('java'), [...javaOptions, '-cp', classpath, 'SignalApiTest', 'devices']), /Device collection tests passed/);

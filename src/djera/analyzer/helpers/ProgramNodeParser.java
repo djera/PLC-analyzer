@@ -231,6 +231,7 @@ public final class ProgramNodeParser {
         symbol.refId = attribute(source, "RefId");
         symbol.name = decodeName(attribute(source, "Name"));
         symbol.scope = attribute(source, "Scope");
+        symbol.failSafe = Boolean.parseBoolean(attribute(source, "FailSafe"));
         JsonNode access = source.path("Access");
         if (access.has("Constant")) {
             JsonNode constant = access.path("Constant");
@@ -410,7 +411,7 @@ public final class ProgramNodeParser {
 //        System.out.printf("------------ RAW NETWORK END: FC=%d network=%d refId=%s ----------%n",
 //                blockNumber, network.position, network.refId);
         JsonNode diagram = source.path("FlgNet");
-        if (!"LAD_CLASSIC".equals(network.language))
+        if (!"LAD_CLASSIC".equals(network.language) && !"F_LAD".equals(network.language))
             network.issues.add("Unsupported diagram language: " + network.language);
 
         ProgramNode.Element rail = new ProgramNode.Element();
@@ -511,7 +512,8 @@ public final class ProgramNodeParser {
                 for (PinDefinition pin : instruction.pins()) element.pinDirections.put(pin.name, pin.direction.name());
             } else {
                 element.instruction = element.gate;
-                network.issues.add("Unrecognized library instruction " + element.id + ": " + element.gate);
+                if (symbol == null || !symbol.failSafe)
+                    network.issues.add("Unrecognized library instruction " + element.id + ": " + element.gate);
             }
             if (symbol != null) {
                 element.pinDirections.putAll(symbol.parameterDirections);
@@ -543,7 +545,7 @@ public final class ProgramNodeParser {
             operand.id = attribute(reference, "UId");
             operand.symbolRefId = attribute(reference, "RefId");
             network.operands.put(operand.id, operand);
-            if (!symbols.containsKey(operand.symbolRefId))
+            if (!symbols.containsKey(operand.symbolRefId) && !"F_LAD".equals(network.language))
                 network.issues.add("Unresolved symbol reference " + operand.symbolRefId);
         }
         for (JsonNode sourceWire : entries(diagram.path("Wires").path("Wire"))) {
