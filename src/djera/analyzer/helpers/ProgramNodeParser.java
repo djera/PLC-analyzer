@@ -489,6 +489,13 @@ public final class ProgramNodeParser {
             bindInstance(call, element, symbols, network);
             network.elements.put(element.id, element);
         }
+        Set<String> wiredEnablePins = new HashSet<>();
+        for (JsonNode wire : entries(diagram.path("Wires").path("Wire")))
+            for (JsonNode pin : entries(wire.path("PCon"))) {
+                String name = attribute(pin, "PinName").toUpperCase(Locale.ROOT);
+                if ("EN".equals(name) || "ENO".equals(name))
+                    wiredEnablePins.add(attribute(pin, "UId") + ":" + name);
+            }
         for (JsonNode reference : entries(diagram.path("Parts").path("LRef"))) {
             ProgramNode.Element element = new ProgramNode.Element();
             element.id = attribute(reference, "UId");
@@ -519,9 +526,11 @@ public final class ProgramNodeParser {
                 if (type != null) element.pinTypes.put(parameter.getKey(), type);
             }
             for (String pin : new String[] { "EN", "ENO" }) {
-                if (reference.path("@" + pin).asBoolean(false))
+                // Omitted attributes retain the instruction defaults. A wire
+                // is authoritative even when a visibility flag is false.
+                if (wiredEnablePins.contains(element.id + ":" + pin) || reference.path("@" + pin).asBoolean(false))
                     element.pinDirections.put(pin, "EN".equals(pin) ? "INPUT" : "OUTPUT");
-                else element.pinDirections.remove(pin);
+                else if (reference.has("@" + pin)) element.pinDirections.remove(pin);
             }
             configurePins(element);
             if (element.pinDirections.containsKey("EN") && !element.powerInputs.contains("EN")) element.powerInputs.add("EN");

@@ -146,7 +146,8 @@ public final class LadderRenderer {
     // @js-begin
     public static boolean assignmentInstruction(String instruction) {
         return eq(instruction, "MOVE") || eq(instruction, "ADD") || eq(instruction, "SUB") || eq(instruction, "MUL")
-            || eq(instruction, "DIV") || eq(instruction, "ABS") || eq(instruction, "FLOOR") || eq(instruction, "INC") || eq(instruction, "DEC");
+            || eq(instruction, "DIV") || eq(instruction, "ABS") || eq(instruction, "FLOOR") || eq(instruction, "INC") || eq(instruction, "DEC")
+            || eq(instruction, "LIMIT");
     }
 
     public static String valueState(String value) {
@@ -165,6 +166,11 @@ public final class LadderRenderer {
                 String pin = has(values, "inout") ? "inout" : "operand";
                 if (!has(values, pin) || eq(text(values, pin), "UNKNOWN")) fail("Previous operand is unavailable");
                 add(operands, text(values, pin));
+            } else if (eq(instruction, "LIMIT")) {
+                for (String pin : parts("mn|in|mx", "|")) {
+                    if (!has(values, pin) || eq(text(values, pin), "UNKNOWN")) fail("LIMIT input is unavailable");
+                    add(operands, text(values, pin));
+                }
             } else {
                 for (int index = 1; index <= 1024; index++) {
                     String pin = "in" + numeric(index);
@@ -185,6 +191,21 @@ public final class LadderRenderer {
                 double value = floating(string(operands.get(0)), false);
                 if (!finite(value) || Math.floor(value) < -2147483648.0 || Math.floor(value) > 2147483647.0) fail("FLOOR result is outside DINT range");
                 put(result, "value", numeric(Math.floor(value))); name = "dint";
+            } else if (eq(instruction, "LIMIT")) {
+                String lower = string(operands.get(0)); String value = string(operands.get(1)); String upper = string(operands.get(2));
+                if (eq(name, "real") || eq(name, "lreal")) {
+                    boolean real = eq(name, "real");
+                    double mn = floating(lower, real); double inputValue = floating(value, real); double mx = floating(upper, real);
+                    if (!finite(mn) || !finite(inputValue) || !finite(mx)) fail("Numeric input is unavailable");
+                    if (mn > mx) fail("MN exceeds MX");
+                    put(result, "value", numeric(roundValue(Math.max(mn, Math.min(inputValue, mx)), real)));
+                } else {
+                    if (eq(integerComparison(lower, upper, ">", name), "ON")) fail("MN exceeds MX");
+                    if (eq(integerComparison(value, lower, "<", name), "ON")) value = lower;
+                    else if (eq(integerComparison(value, upper, ">", name), "ON")) value = upper;
+                    JsonArray selected = array(); add(selected, value);
+                    put(result, "value", integerOperation("ADD", selected, name));
+                }
             } else if (eq(name, "real") || eq(name, "lreal")) {
                 boolean real = eq(name, "real");
                 double value = floating(string(operands.get(0)), real);
@@ -203,7 +224,7 @@ public final class LadderRenderer {
             put(result, "status", "OK"); put(result, "reason", ""); put(result, "outputType", name);
         } catch (RuntimeException error) {
             String reason = errorMessage(error);
-            put(result, "status", reason.contains("range") || reason.contains("zero") || reason.contains("not finite") ? "ERROR" : "UNKNOWN");
+            put(result, "status", reason.contains("range") || reason.contains("zero") || reason.contains("not finite") || reason.contains("MN exceeds MX") ? "ERROR" : "UNKNOWN");
             put(result, "value", "UNKNOWN"); put(result, "reason", reason);
         }
         return result;
@@ -975,7 +996,7 @@ public final class LadderRenderer {
         if (assignmentInstruction(text(element, "instruction")) || eq(text(element, "instruction"), "CALCULATE") || eq(text(element, "instruction"), "OR")) {
             put(node, "calculation", calculation); JsonObject dataOutputs = object();
             if (assignmentInstruction(text(element, "instruction"))) {
-                for (String pin : keys(child(element, "pinDirections"))) if (eq(operandDirection(element, pin), "OUTPUT") && !powerPin(element, pin, true)) put(dataOutputs, pin, calculation.get("value"));
+                for (String pin : keys(child(element, "pinDirections"))) if ((eq(operandDirection(element, pin), "OUTPUT") || eq(operandDirection(element, pin), "RETURN")) && !powerPin(element, pin, true)) put(dataOutputs, pin, calculation.get("value"));
                 for (String pin : keys(child(element, "operandRefs"))) if (writesOperand(element, pin) && !powerPin(element, pin, true)) put(dataOutputs, pin, calculation.get("value"));
             } else put(dataOutputs, "OUT", calculation.get("value"));
             put(node, "dataOutputs", dataOutputs);

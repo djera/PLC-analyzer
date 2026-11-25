@@ -103,7 +103,8 @@ const integerComparison = (first, second, operator, type) => {
 
     export function assignmentInstruction(instruction) {
         return eq(instruction, "MOVE") || eq(instruction, "ADD") || eq(instruction, "SUB") || eq(instruction, "MUL")
-            || eq(instruction, "DIV") || eq(instruction, "ABS") || eq(instruction, "FLOOR") || eq(instruction, "INC") || eq(instruction, "DEC");
+            || eq(instruction, "DIV") || eq(instruction, "ABS") || eq(instruction, "FLOOR") || eq(instruction, "INC") || eq(instruction, "DEC")
+            || eq(instruction, "LIMIT");
     }
 
     export function valueState(value) {
@@ -122,6 +123,11 @@ const integerComparison = (first, second, operator, type) => {
                 let pin = has(values, "inout") ? "inout" : "operand";
                 if (!has(values, pin) || eq(text(values, pin), "UNKNOWN")) fail("Previous operand is unavailable");
                 add(operands, text(values, pin));
+            } else if (eq(instruction, "LIMIT")) {
+                for (const pin of parts("mn|in|mx", "|")) {
+                    if (!has(values, pin) || eq(text(values, pin), "UNKNOWN")) fail("LIMIT input is unavailable");
+                    add(operands, text(values, pin));
+                }
             } else {
                 for (let index = 1; index <= 1024; index++) {
                     let pin = "in" + numeric(index);
@@ -142,6 +148,21 @@ const integerComparison = (first, second, operator, type) => {
                 let value = floating(string(operands[0]), false);
                 if (!finite(value) || Math.floor(value) < -2147483648.0 || Math.floor(value) > 2147483647.0) fail("FLOOR result is outside DINT range");
                 put(result, "value", numeric(Math.floor(value))); name = "dint";
+            } else if (eq(instruction, "LIMIT")) {
+                let lower = string(operands[0]); let value = string(operands[1]); let upper = string(operands[2]);
+                if (eq(name, "real") || eq(name, "lreal")) {
+                    let real = eq(name, "real");
+                    let mn = floating(lower, real); let inputValue = floating(value, real); let mx = floating(upper, real);
+                    if (!finite(mn) || !finite(inputValue) || !finite(mx)) fail("Numeric input is unavailable");
+                    if (mn > mx) fail("MN exceeds MX");
+                    put(result, "value", numeric(roundValue(Math.max(mn, Math.min(inputValue, mx)), real)));
+                } else {
+                    if (eq(integerComparison(lower, upper, ">", name), "ON")) fail("MN exceeds MX");
+                    if (eq(integerComparison(value, lower, "<", name), "ON")) value = lower;
+                    else if (eq(integerComparison(value, upper, ">", name), "ON")) value = upper;
+                    let selected = array(); add(selected, value);
+                    put(result, "value", integerOperation("ADD", selected, name));
+                }
             } else if (eq(name, "real") || eq(name, "lreal")) {
                 let real = eq(name, "real");
                 let value = floating(string(operands[0]), real);
@@ -160,7 +181,7 @@ const integerComparison = (first, second, operator, type) => {
             put(result, "status", "OK"); put(result, "reason", ""); put(result, "outputType", name);
         } catch (error) {
             let reason = errorMessage(error);
-            put(result, "status", reason.includes("range") || reason.includes("zero") || reason.includes("not finite") ? "ERROR" : "UNKNOWN");
+            put(result, "status", reason.includes("range") || reason.includes("zero") || reason.includes("not finite") || reason.includes("MN exceeds MX") ? "ERROR" : "UNKNOWN");
             put(result, "value", "UNKNOWN"); put(result, "reason", reason);
         }
         return result;
@@ -932,7 +953,7 @@ const integerComparison = (first, second, operator, type) => {
         if (assignmentInstruction(text(element, "instruction")) || eq(text(element, "instruction"), "CALCULATE") || eq(text(element, "instruction"), "OR")) {
             put(node, "calculation", calculation); let dataOutputs = object();
             if (assignmentInstruction(text(element, "instruction"))) {
-                for (const pin of keys(child(element, "pinDirections"))) if (eq(operandDirection(element, pin), "OUTPUT") && !powerPin(element, pin, true)) put(dataOutputs, pin, calculation["value"]);
+                for (const pin of keys(child(element, "pinDirections"))) if ((eq(operandDirection(element, pin), "OUTPUT") || eq(operandDirection(element, pin), "RETURN")) && !powerPin(element, pin, true)) put(dataOutputs, pin, calculation["value"]);
                 for (const pin of keys(child(element, "operandRefs"))) if (writesOperand(element, pin) && !powerPin(element, pin, true)) put(dataOutputs, pin, calculation["value"]);
             } else put(dataOutputs, "OUT", calculation["value"]);
             put(node, "dataOutputs", dataOutputs);

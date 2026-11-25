@@ -490,6 +490,58 @@ test('integer assignments preserve 64-bit precision and report overflow or divid
     if(expected===null)assert.equal(actual.status,'ERROR');else {assert.equal(actual.status,'OK');assert.equal(actual.value,expected);}
   }
 });
+
+test('LIMIT clamps typed values and reports invalid bounds or unavailable inputs in Java and JavaScript', () => {
+  for (const [values,type,expected,status='OK'] of [
+    [{mn:'0',in:'-1',mx:'30'},'Int','0'],
+    [{mn:'0',in:'20',mx:'30'},'Int','20'],
+    [{mn:'0',in:'40',mx:'30'},'Int','30'],
+    [{mn:'1.5',in:'2.25',mx:'3.5'},'Real','2.25'],
+    [{mn:'1.5',in:'5.25',mx:'3.5'},'LReal','3.5'],
+    [{mn:'9007199254740993',in:'9007199254740997',mx:'9007199254740995'},'LInt','9007199254740995'],
+    [{mn:'30',in:'5',mx:'0'},'Int','UNKNOWN','ERROR'],
+    [{mn:'0',in:'UNKNOWN',mx:'30'},'Int','UNKNOWN','UNKNOWN'],
+    [{mn:'0',in:'40000',mx:'30'},'Int','UNKNOWN','ERROR']
+  ]) {
+    const actual=JSON.parse(run(java('java'),[...javaOptions,'-cp',classpath,'SignalApiTest','assignment'],
+      {input:JSON.stringify({instruction:'LIMIT',values,type})}));
+    assert.deepEqual(actual,renderer.calculateAssignment('LIMIT',values,type));
+    assert.equal(actual.status,status);assert.equal(actual.value,expected);
+  }
+});
+
+test('SUB then LIMIT records smi history and indexed MOVE uses the clamped value before later writes', () => {
+  for(const [boardCount,expected] of [[0,0],[21,20],[41,30]]) {
+    const {input,net,constant}=localProgram();
+    input.program.symbols.counter.name='#smi';input.program.symbols.alias.name='#smi';
+    input.program.symbols.quality={name:'"0_Data".infeed_boards_arr[#smi].quality',scope:'Global',type:'DInt'};
+    input.program.symbols.copy={name:'#quality',scope:'Local',type:'DInt'};
+    const n=net(1);
+    n.assign('sub','SUB',{IN1:constant(boardCount),IN2:constant(1),OUT:'counter'});
+    const limit=n.assign('limit','LIMIT',{MN:constant(0),IN:'alias',MX:constant(30),OUT:'counter'});
+    limit.pinDirections.OUT='RETURN';
+    n.assign('read-index','MOVE',{IN:'quality',OUT1:'copy'});n.check('final',expected);
+    for(const [previous,id] of [['sub','limit'],['limit','read-index'],['read-index','cmp-final']]) {
+      const edge=n.network.elements[id].incoming[0];
+      n.network.elements.$power.outgoing=n.network.elements.$power.outgoing.filter(c=>c!==edge);
+      edge.fromElementId=previous;edge.fromPin='ENO';n.network.elements[previous].outgoing.push(edge);
+    }
+    n.assign('later','MOVE',{IN:constant(99),OUT1:'counter'});
+    input.network=n.network;input.writerIds=['final'];
+    input.readings[`"0_Data".infeed_boards_arr[${expected}].quality`]={actualValue:'7',lastUpdateTime:input.capturedAt};
+    const result=compare(input).snapshot;
+    assert.equal(result.nodes.sub.calculation.value,String(boardCount-1));
+    assert.equal(result.nodes.limit.dataInputs.in,String(boardCount-1));
+    assert.equal(result.nodes.limit.dataOutputs.OUT,String(expected));
+    assert.equal(result.samples.quality.resolvedName,`"0_Data".infeed_boards_arr[${expected}].quality`);
+    assert.equal(result.nodes['read-index'].dataInputs.in,'7');
+    assert.equal(result.nodes['read-index'].indexInputs.counter.sourceElementId,'limit');
+    assert.equal(result.localValues['#smi'].value,String(expected));
+    assert.equal(result.nodes.final.expectedValue,'ON');assert.ok(!result.nodes.later);
+    assert.deepEqual(result.localWrites.filter(w=>w.name==='#smi').map(w=>[w.elementId,w.after]),
+      [['sub',String(boardCount-1)],['limit',String(expected)]]);
+  }
+});
 test('Gt, Lt, Ge and Le evaluate REAL comparisons including equality and incoming rung power', () => {
   const input = fixture();
   input.program.symbols.a = { name: 'ActualPosition', type: 'REAL', memAddress: 'a', address: '%DB1.DBD0' };
