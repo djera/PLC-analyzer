@@ -541,6 +541,13 @@ test('multiSignalTrace returns raw bytes for packed roots and UDT structures alo
   assert.match(run(java('java'),[...javaOptions,'-cp',classpath,'SignalApiTest','packed-batch']),/Packed batch tests passed/);
 });
 
+test('machine data export releases the session monitor during local trace evaluation', () => {
+  const {input,net,constant}=localProgram();
+  const n=net(1);n.assign('set','MOVE',{IN:constant(2),OUT1:'counter'});n.check('final',2);
+  assert.match(run(java('java'),[...javaOptions,'-cp',classpath,'SignalApiTest','machine-export-concurrency'],
+    {input:JSON.stringify(input)}),/Machine export concurrency tests passed/);
+});
+
 test('machine data embeds ordered local traces in each block definition', () => {
   const {input,net,constant}=localProgram();
   net(1).assign('set','MOVE',{IN:constant(2),OUT1:'counter'});

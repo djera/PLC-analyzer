@@ -1,5 +1,8 @@
 import java.io.*;
 import java.lang.reflect.*;
+import java.lang.management.ManagementFactory;
+import java.lang.management.ThreadInfo;
+import java.lang.management.MonitorInfo;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
 import java.util.concurrent.*;
@@ -27,6 +30,47 @@ public final class SignalApiTest {
     public static void main(String[] args) throws Exception {
         if (args.length > 0 && args[0].equals("packed-batch")) {
             packedBatch(); System.out.println("Packed batch tests passed"); return;
+        }
+        if (args.length > 0 && args[0].equals("machine-export-concurrency")) {
+            JsonObject input = JsonParser.parseReader(new InputStreamReader(System.in, StandardCharsets.UTF_8)).getAsJsonObject();
+            Session session = new Session(); session.connected = true;
+            ProgramNode program = GSON.fromJson(input.get("program"), ProgramNode.class);
+            for (int i = 0; i < 500; i++) session.programNodes.add(program);
+            CompletableFuture<Map<String, Object>> export = new CompletableFuture<>();
+            Thread thread = new Thread(() -> {
+                try { export.complete(session.getMachineData()); }
+                catch (Throwable failure) { export.completeExceptionally(failure); }
+            }, "machine-export-test");
+            thread.start();
+            boolean observed = false;
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+            while (!export.isDone() && System.nanoTime() < deadline) {
+                ThreadInfo info = ManagementFactory.getThreadMXBean().getThreadInfo(new long[]{thread.getId()}, true, false)[0];
+                if (info != null && Arrays.stream(info.getStackTrace()).anyMatch(frame -> frame.getClassName().equals(SignalExplorer.class.getName()))) {
+                    for (MonitorInfo monitor : info.getLockedMonitors())
+                        check(monitor.getIdentityHashCode() != System.identityHashCode(session), "block export must not hold session monitor");
+                    observed = true; break;
+                }
+                Thread.yield();
+            }
+            check(observed, "observed ladder export in progress");
+            DBValue signal = new DBValue(); signal.memAddress = "test"; signal.readable = true;
+            signal.type = DBValue.DBValueType.BOOL; signal.lid = new long[]{1};
+            CompletableFuture.runAsync(() -> {
+                CompletableFuture<Object> read = session.readSignals(new ArrayList<>(Arrays.asList(signal)));
+                check(session.beginSignalRead().get(0) == signal, "queued read starts during export");
+                session.finishSignalRead(response(true), null);
+                check(read.isDone() && !read.isCompletedExceptionally(), "read response completes during export");
+            }).get(2, TimeUnit.SECONDS);
+            check(export.get(30, TimeUnit.SECONDS).containsKey("programNodes"), "export completes normally");
+            Session ready = new Session() {
+                @Override public Map<String, Object> getMachineData() { throw new AssertionError("readiness must not build an export"); }
+            };
+            ready.rootObject = response(); ready.rootObject.addressBookCompiled = true;
+            Method wait = ApiServlet.class.getDeclaredMethod("waitForAddressBook", Session.class, long.class);
+            wait.setAccessible(true);
+            check((Boolean) wait.invoke(new ApiServlet(() -> null), ready, 100L), "readiness polling bypasses full export");
+            System.out.println("Machine export concurrency tests passed"); return;
         }
         if (args.length > 0 && args[0].equals("machine-locals")) {
             JsonObject input = JsonParser.parseReader(new InputStreamReader(System.in, StandardCharsets.UTF_8)).getAsJsonObject();

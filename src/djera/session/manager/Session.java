@@ -101,17 +101,39 @@ public class Session extends RealtimeSerializable implements Serializable, WebSt
 
     public DBValue findSignal(String address) { return flatList.get(address); }
 
-    public synchronized Map<String, Object> getMachineData() {
+    public boolean isAddressBookReady() {
+        S7CommPlusPacket current = rootObject;
+        return current != null && current.addressBookCompiled;
+    }
+
+    public Map<String, Object> getMachineData() {
+        ArrayList<ProgramNode> programs;
+        Map<String, DBValue> values;
+        ArrayList<Device> deviceSnapshot;
+        Map<String, List<SignalExplorer.Reference>> writerSnapshot;
+        String machineIp;
+        boolean ready;
+        boolean online;
+        // Capture collections briefly; exporting and ladder evaluation must not block PLC reads.
+        synchronized (this) {
+            machineIp = ip;
+            ready = isAddressBookReady();
+            online = connected;
+            programs = new ArrayList<>(programNodes);
+            values = new LinkedHashMap<>(flatList);
+            deviceSnapshot = devices == null ? new ArrayList<>() : new ArrayList<>(devices);
+            writerSnapshot = new LinkedHashMap<>(signalWriters);
+        }
         Map<String, Object> result = new LinkedHashMap<>();
-        result.put("ip", ip);
-        result.put("addressBookReady", rootObject != null && rootObject.addressBookCompiled);
-        result.put("flatList", new LinkedHashMap<>(flatList));
-        result.put("programNodes", SignalExplorer.blockDefinitions(programNodes, flatList, connected));
+        result.put("ip", machineIp);
+        result.put("addressBookReady", ready);
+        result.put("flatList", values);
+        result.put("programNodes", SignalExplorer.blockDefinitions(programs, values, online));
         ArrayList<Map<String, Object>> deviceAddresses = new ArrayList<>();
-        if (devices != null) for (Device device : devices) deviceAddresses.add(device.addressData());
+        for (Device device : deviceSnapshot) deviceAddresses.add(device.addressData());
         result.put("devices", deviceAddresses);
         Map<String, List<Map<String, Object>>> writers = new LinkedHashMap<>();
-        for (Map.Entry<String, List<SignalExplorer.Reference>> entry : signalWriters.entrySet()) {
+        for (Map.Entry<String, List<SignalExplorer.Reference>> entry : writerSnapshot.entrySet()) {
             List<Map<String, Object>> references = new ArrayList<>();
             for (SignalExplorer.Reference reference : entry.getValue()) {
                 Map<String, Object> writer = new LinkedHashMap<>();

@@ -219,7 +219,7 @@ public final class ApiServlet extends HttpServlet {
 
     private boolean waitForAddressBook(Session session, long timeoutMillis) {
         long deadline = System.currentTimeMillis() + timeoutMillis;
-        while (!Boolean.TRUE.equals(session.getMachineData().get("addressBookReady"))) {
+        while (!session.isAddressBookReady()) {
             if (System.currentTimeMillis() >= deadline) return false;
             try {
                 Thread.sleep(500);
