@@ -134,7 +134,10 @@ public final class ProgramCallContext {
     private static void bind(Frame target, Frame caller, Element call, Session session) {
         for (Symbol symbol : target.program.symbols.values()) {
             if ("Constant".equals(symbol.scope)) continue;
-            if (!"Local".equals(symbol.scope) && symbol.interfacePath.isEmpty()) continue;
+            // GlobalAccess also carries an AccessObject path, but it belongs to
+            // its named DB and must retain the address-book binding.
+            if (!"Local".equals(symbol.scope) && !"InterfaceAccess".equals(symbol.accessKind)
+                    && !"MultiInstanceAccess".equals(symbol.accessKind)) continue;
             List<String> path = symbol.interfacePath;
             if (path.isEmpty() && symbol.name != null && symbol.name.matches("#[A-Za-z_][A-Za-z0-9_-]*"))
                 path = Collections.singletonList(symbol.name.substring(1));
@@ -143,18 +146,24 @@ public final class ProgramCallContext {
             if ("Temp".equals(section) || "Return".equals(section)) continue;
             symbol.declaredName = symbol.name;
             DBValue value = target.root == null ? null : member(target.root.children, path);
+            String direction = target.program.parameterDirections.get(path.get(0));
+            Symbol argument = caller.program.symbols.get(call.operandRefs.get(path.get(0)));
+            // Hardware identifier types may have no readable DBValue encoding.
+            // An explicitly wired input constant still has an exact value.
+            if (value != null && !value.readable && path.size() == 1 && "INPUT".equals(direction)
+                    && argument != null && "Constant".equals(argument.scope)) {
+                bindConstant(symbol, argument);
+                continue;
+            }
             if (value != null) {
                 apply(symbol, value, target.block.dbNumber, qualify(target.name, path));
                 continue;
             }
             // FC parameters have no instance storage: follow an exact direct
             // binding, including constants, instead of using their FB-relative offset.
-            String direction = target.program.parameterDirections.get(path.get(0));
-            Symbol argument = caller.program.symbols.get(call.operandRefs.get(path.get(0)));
             if (direction != null && argument != null) {
                 if (path.size() == 1 && "Constant".equals(argument.scope)) {
-                    symbol.scope = "Constant"; symbol.constantValue = argument.constantValue != null ? argument.constantValue : argument.name;
-                    symbol.memAddress = null; symbol.address = ""; symbol.bindingStatus = "Constant";
+                    bindConstant(symbol, argument);
                     continue;
                 }
                 DBValue root = session.findSignal(argument.memAddress);
@@ -196,6 +205,11 @@ public final class ProgramCallContext {
                 if (symbol.address != null) network.signalNames.add(symbol.address);
             }
         }
+    }
+
+    private static void bindConstant(Symbol symbol, Symbol argument) {
+        symbol.scope = "Constant"; symbol.constantValue = argument.constantValue != null ? argument.constantValue : argument.name;
+        symbol.memAddress = null; symbol.address = ""; symbol.bindingStatus = "Constant";
     }
 
     private static void apply(Symbol symbol, DBValue value, Integer db, String name) {

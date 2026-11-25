@@ -57,7 +57,6 @@ public final class ProgramNodeParser {
         for (JsonNode document : documents) {
             JsonNode block = document.path("BlockInterface").path("Part");
             if (block.has("@BlockRID")) program.blockRid = rid(attribute(block, "BlockRID"));
-            readSections(block, program);
             readInterfaceSections(block, program);
             for (JsonNode ident : entries(document.path("IdentContainer").path("Ident"))) {
                 Symbol symbol = parseSymbol(ident);
@@ -103,6 +102,8 @@ public final class ProgramNodeParser {
     }
 
     private static void readSections(JsonNode node, ProgramNode program) {
+        // Imported FB/UDT definitions describe their own interfaces, not ours.
+        if ("BlockSource".equals(attribute(node, "Kind")) || "DataTypeSource".equals(attribute(node, "Kind"))) return;
         String direction = sectionDirection(attribute(node, "Kind"));
         if (direction != null) {
             for (JsonNode member : entries(node.path("Payload").path("Member").path("Member"))) {
@@ -116,14 +117,27 @@ public final class ProgramNodeParser {
     }
 
     private static void readInterfaceSections(JsonNode block, ProgramNode program) {
+        if (block.path("Payload").path("Root").path("Member").isMissingNode()) {
+            readSections(block, program);
+            return;
+        }
         List<JsonNode> parts = entries(block.path("SubParts").path("Part"));
         for (JsonNode section : entries(block.path("Payload").path("Root").path("Member"))) {
             String name = attribute(section, "Name");
             if (!Arrays.asList("Input", "Output", "InOut", "Static", "Temp", "Return", "Constant").contains(name)) continue;
             JsonNode members = section.path("Member");
             int index = section.path("@SubPartIndex").asInt(-1);
-            if (index >= 0 && index < parts.size()) members = parts.get(index).path("Payload").path("Member").path("Member");
-            for (JsonNode member : entries(members)) program.interfaceSections.put(decodeName(attribute(member, "Name")), name);
+            if (members.isMissingNode() && index >= 0 && index < parts.size())
+                members = parts.get(index).path("Payload").path("Member").path("Member");
+            for (JsonNode member : entries(members)) {
+                String memberName = decodeName(attribute(member, "Name"));
+                program.interfaceSections.put(memberName, name);
+                String direction = sectionDirection(name);
+                if (direction != null && !"0x02000000".equals(attribute(member, "RID"))) {
+                    program.parameterDirections.put(memberName, direction);
+                    program.parameterTypes.put(memberName, attribute(member, "RID"));
+                }
+            }
         }
     }
 
