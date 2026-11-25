@@ -143,6 +143,9 @@ public final class ProgramCallContextSmokeTest {
         Network caller=ob.networks.stream().filter(n->n.position==2).findFirst().get();
         JsonArray path=new JsonArray();path.add(step(ob,caller.refId,"23"));
         JsonObject opened=ProgramCallContext.open(s,path); int bound=0,constants=0;
+        JsonObject lut=symbols(opened).getAsJsonObject("578");
+        check(lut!=null&&"8A0E00BF-0020-0045".equals(lut.get("memAddress").getAsString())
+                &&"Instance".equals(lut.get("bindingStatus").getAsString()),"CALC CUTLIST OP.LUT_Mode binds the selected DB191 instance");
         for(Map.Entry<String,JsonElement> e:symbols(opened).entrySet()) {
             JsonObject symbol=e.getValue().getAsJsonObject();
             if(symbol.has("bindingStatus")&&symbol.get("bindingStatus").getAsString().equals("Instance"))bound++;

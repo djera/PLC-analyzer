@@ -736,7 +736,7 @@ public final class LadderRenderer {
 
     public static JsonObject timerReading(JsonObject element, JsonObject readings) {
         JsonObject result = object(); String address = text(element, "timerMemAddress");
-        JsonObject reading = child(readings, address); JsonObject values = child(reading, "timerValues");
+        JsonObject reading = child(readings, address); JsonObject values = copy(child(reading, "timerValues"));
         put(result, "memAddress", address); put(result, "values", values);
         put(result, "provisional", true); put(result, "lastUpdateTime", reading.get("lastUpdateTime"));
         String q = normalized(text(values, "Q"));
@@ -781,6 +781,12 @@ public final class LadderRenderer {
         return value;
     }
 
+    public static String outputPower(JsonObject node, String pin) {
+        for (String name : keys(child(node, "powerOutputs")))
+            if (eq(pinName(name), pinName(pin))) return text(child(node, "powerOutputs"), name);
+        return has(node, "output") ? text(node, "output") : "UNKNOWN";
+    }
+
     public static String evaluate(String id, JsonObject program, JsonObject network, JsonObject readings, boolean connected, double capturedAt, JsonObject nodes, JsonObject samples, JsonObject visiting, JsonArray issues, JsonObject memory, boolean ordered) {
         if (has(nodes, id)) return text(child(nodes, id), "output");
         if (flag(visiting, id)) { add(issues, "Connection cycle at element " + id + "; its state is unknown."); return "UNKNOWN"; }
@@ -800,8 +806,11 @@ public final class LadderRenderer {
             boolean dataWire = (eq(text(source, "kind"), "FUNCTION") || eq(text(source, "kind"), "CALL")) && !powerPin(source, text(edge, "fromPin"), true);
             if (ordered) {
                 if (!has(nodes, parent)) add(issues, "Upstream element " + parent + " was not evaluated before " + id);
-                add(list(pinStates, pin), !dataWire && has(nodes, parent) ? text(child(nodes, parent), "output") : "UNKNOWN");
-            } else add(list(pinStates, pin), dataWire ? "UNKNOWN" : evaluate(parent, program, network, readings, connected, capturedAt, nodes, samples, visiting, issues, memory, false));
+                add(list(pinStates, pin), !dataWire && has(nodes, parent) ? outputPower(child(nodes, parent), text(edge, "fromPin")) : "UNKNOWN");
+            } else {
+                if (!dataWire) evaluate(parent, program, network, readings, connected, capturedAt, nodes, samples, visiting, issues, memory, false);
+                add(list(pinStates, pin), dataWire ? "UNKNOWN" : outputPower(child(nodes, parent), text(edge, "fromPin")));
+            }
         }
         JsonArray inputs = array();
         for (String pin : keys(pinStates)) {
@@ -868,7 +877,7 @@ public final class LadderRenderer {
             JsonObject timerValues = child(calculation, "values");
             if (eq(timerInput, "UNKNOWN")) put(timerValues, "IN", "UNKNOWN"); else put(timerValues, "IN", eq(timerInput, "ON"));
             if (eq(output, "UNKNOWN")) put(timerValues, "Q", "UNKNOWN"); else put(timerValues, "Q", eq(output, "ON"));
-            put(calculation, "values", timerValues); put(calculation, "output", output);
+            put(calculation, "values", timerValues); put(calculation, "output", output); put(calculation, "state", output);
             put(calculation, "assumed", true); put(calculation, "status", "PROVISIONAL");
             put(calculation, "reason", "Temporary assumption: TON Q follows IN; TOF Q inverts IN. Timing is not evaluated.");
             put(samples, "$timer:" + id, copy(calculation));
@@ -922,6 +931,22 @@ public final class LadderRenderer {
         }
         else if ((eq(kind, "FUNCTION") || eq(kind, "CALL")) && powerPin(element, "EN", false) && powerPin(element, "ENO", true)) output = any(inputs);
         else add(issues, "Unsupported element " + id + ": " + text(element, "gate"));
+        JsonObject powerOutputs = object(); String enableInput = "";
+        if ((eq(kind, "FUNCTION") || eq(kind, "CALL")) && powerPin(element, "EN", false) && powerPin(element, "ENO", true)) {
+            JsonArray enableStates = array();
+            for (String pin : keys(pinStates)) if (eq(pinName(canonicalPin(element, pin)), "en")) {
+                String state = any(list(pinStates, pin));
+                add(enableStates, contains(list(element, "negatedPins"), pin) ? invert(state) : state);
+            }
+            if (has(dataValues, "en")) add(enableStates, valueState(text(dataValues, "en")));
+            enableInput = any(enableStates);
+            put(powerOutputs, "ENO", enableInput);
+            // Enable power is independent of calculations. Explicit outputs
+            // such as timer/latch Q retain their own instruction behavior.
+            boolean otherOutput = packedTimer(element) || eq(text(element, "instruction"), "SR") || eq(text(element, "instruction"), "RS");
+            for (JsonElement pin : list(element, "powerOutputs")) if (!eq(pinName(string(pin)), "eno")) otherOutput = true;
+            if (!otherOutput) output = enableInput;
+        }
         if (contains(list(element, "negatedPins"), "out")) output = invert(output);
         JsonArray writeHistory = array();
         for (String pin : keys(child(element, "operandRefs"))) {
@@ -975,6 +1000,7 @@ public final class LadderRenderer {
         JsonObject node = object();
         put(node, "id", id); put(node, "kind", kind); put(node, "gate", text(element, "gate"));
         put(node, "input", input); put(node, "condition", condition); put(node, "output", output);
+        if (!eq(enableInput, "")) { put(node, "enableInput", enableInput); put(node, "powerOutputs", powerOutputs); }
         put(node, "inputStates", pinStates);
         put(node, "localInputs", localInputs); put(node, "indexInputs", indexInputs); put(node, "localWrites", writeHistory);
         if (eq(text(element, "instruction"), "SR") || eq(text(element, "instruction"), "RS")) {
@@ -1437,6 +1463,8 @@ public final class LadderRenderer {
             for (int side = -1; side <= 1; side += 2) for (JsonElement entry : list(block, side < 0 ? "left" : "right")) {
                 JsonObject pin = object(entry); double x = side * half; double y = number(pin, "y");
                 String pinStroke = flag(pin, "power") ? side < 0 ? inputStroke : stroke : "#e49a16";
+                if (flag(pin, "power") && side > 0) pinStroke = wireColor(outputPower(node, text(pin, "name")));
+                if (flag(pin, "power") && side < 0 && eq(pinName(text(pin, "name")), "en") && has(node, "enableInput")) pinStroke = wireColor(text(node, "enableInput"));
                 if (side < 0 && flag(pin, "power") && (eq(text(element, "instruction"), "SR") || eq(text(element, "instruction"), "RS"))) {
                     pinStroke = wireColor("UNKNOWN");
                     for (String inputPin : keys(child(node, "inputStates"))) if (eq(pinName(inputPin), pinName(text(pin, "name")))) pinStroke = wireColor(any(list(child(node, "inputStates"), inputPin)));
@@ -1498,7 +1526,7 @@ public final class LadderRenderer {
                 double bend = eq(text(child(elements, to), "kind"), "OR") ? x2 : x1 + Math.min(48, (x2 - x1) / 2);
                 String path = "M " + numeric(x1) + " " + numeric(y1) + " H " + numeric(x2);
                 if (y1 != y2) path = "M " + numeric(x1) + " " + numeric(y1) + " H " + numeric(bend) + " V " + numeric(y2) + " H " + numeric(x2);
-                String stroke = color(from, snapshot);
+                String stroke = eq(from, "$power") ? color(from, snapshot) : wireColor(outputPower(child(child(snapshot, "nodes"), from), text(edge, "fromPin")));
                 svg += "<path d=\"" + path + "\" fill=\"none\"" + wireStyle(stroke) + " stroke-width=\"2\"/>";
             }
         }

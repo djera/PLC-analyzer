@@ -1,5 +1,8 @@
-import { captureSnapshot } from './ladder.generated';
-export { layoutNetwork } from './ladder.generated';
+import { captureSnapshot, layoutSized } from './ladder.generated';
+
+export function layoutNetwork(network, sizes = {}) {
+  return layoutSized(network, sizes);
+}
 
 export function captureCoilSnapshot(program, network, coilId, readSymbol, connected, capturedAt = Date.now()) {
   const readings = {};

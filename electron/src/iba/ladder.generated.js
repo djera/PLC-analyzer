@@ -693,7 +693,7 @@ const integerComparison = (first, second, operator, type) => {
 
     export function timerReading(element, readings) {
         let result = object(); let address = text(element, "timerMemAddress");
-        let reading = child(readings, address); let values = child(reading, "timerValues");
+        let reading = child(readings, address); let values = copy(child(reading, "timerValues"));
         put(result, "memAddress", address); put(result, "values", values);
         put(result, "provisional", true); put(result, "lastUpdateTime", reading["lastUpdateTime"]);
         let q = normalized(text(values, "Q"));
@@ -738,6 +738,12 @@ const integerComparison = (first, second, operator, type) => {
         return value;
     }
 
+    export function outputPower(node, pin) {
+        for (const name of keys(child(node, "powerOutputs")))
+            if (eq(pinName(name), pinName(pin))) return text(child(node, "powerOutputs"), name);
+        return has(node, "output") ? text(node, "output") : "UNKNOWN";
+    }
+
     export function evaluate(id, program, network, readings, connected, capturedAt, nodes, samples, visiting, issues, memory, ordered) {
         if (has(nodes, id)) return text(child(nodes, id), "output");
         if (flag(visiting, id)) { add(issues, "Connection cycle at element " + id + "; its state is unknown."); return "UNKNOWN"; }
@@ -757,8 +763,11 @@ const integerComparison = (first, second, operator, type) => {
             let dataWire = (eq(text(source, "kind"), "FUNCTION") || eq(text(source, "kind"), "CALL")) && !powerPin(source, text(edge, "fromPin"), true);
             if (ordered) {
                 if (!has(nodes, parent)) add(issues, "Upstream element " + parent + " was not evaluated before " + id);
-                add(list(pinStates, pin), !dataWire && has(nodes, parent) ? text(child(nodes, parent), "output") : "UNKNOWN");
-            } else add(list(pinStates, pin), dataWire ? "UNKNOWN" : evaluate(parent, program, network, readings, connected, capturedAt, nodes, samples, visiting, issues, memory, false));
+                add(list(pinStates, pin), !dataWire && has(nodes, parent) ? outputPower(child(nodes, parent), text(edge, "fromPin")) : "UNKNOWN");
+            } else {
+                if (!dataWire) evaluate(parent, program, network, readings, connected, capturedAt, nodes, samples, visiting, issues, memory, false);
+                add(list(pinStates, pin), dataWire ? "UNKNOWN" : outputPower(child(nodes, parent), text(edge, "fromPin")));
+            }
         }
         let inputs = array();
         for (const pin of keys(pinStates)) {
@@ -825,7 +834,7 @@ const integerComparison = (first, second, operator, type) => {
             let timerValues = child(calculation, "values");
             if (eq(timerInput, "UNKNOWN")) put(timerValues, "IN", "UNKNOWN"); else put(timerValues, "IN", eq(timerInput, "ON"));
             if (eq(output, "UNKNOWN")) put(timerValues, "Q", "UNKNOWN"); else put(timerValues, "Q", eq(output, "ON"));
-            put(calculation, "values", timerValues); put(calculation, "output", output);
+            put(calculation, "values", timerValues); put(calculation, "output", output); put(calculation, "state", output);
             put(calculation, "assumed", true); put(calculation, "status", "PROVISIONAL");
             put(calculation, "reason", "Temporary assumption: TON Q follows IN; TOF Q inverts IN. Timing is not evaluated.");
             put(samples, "$timer:" + id, copy(calculation));
@@ -879,6 +888,22 @@ const integerComparison = (first, second, operator, type) => {
         }
         else if ((eq(kind, "FUNCTION") || eq(kind, "CALL")) && powerPin(element, "EN", false) && powerPin(element, "ENO", true)) output = any(inputs);
         else add(issues, "Unsupported element " + id + ": " + text(element, "gate"));
+        let powerOutputs = object(); let enableInput = "";
+        if ((eq(kind, "FUNCTION") || eq(kind, "CALL")) && powerPin(element, "EN", false) && powerPin(element, "ENO", true)) {
+            let enableStates = array();
+            for (const pin of keys(pinStates)) if (eq(pinName(canonicalPin(element, pin)), "en")) {
+                let state = any(list(pinStates, pin));
+                add(enableStates, contains(list(element, "negatedPins"), pin) ? invert(state) : state);
+            }
+            if (has(dataValues, "en")) add(enableStates, valueState(text(dataValues, "en")));
+            enableInput = any(enableStates);
+            put(powerOutputs, "ENO", enableInput);
+            // Enable power is independent of calculations. Explicit outputs
+            // such as timer/latch Q retain their own instruction behavior.
+            let otherOutput = packedTimer(element) || eq(text(element, "instruction"), "SR") || eq(text(element, "instruction"), "RS");
+            for (const pin of list(element, "powerOutputs")) if (!eq(pinName(string(pin)), "eno")) otherOutput = true;
+            if (!otherOutput) output = enableInput;
+        }
         if (contains(list(element, "negatedPins"), "out")) output = invert(output);
         let writeHistory = array();
         for (const pin of keys(child(element, "operandRefs"))) {
@@ -932,6 +957,7 @@ const integerComparison = (first, second, operator, type) => {
         let node = object();
         put(node, "id", id); put(node, "kind", kind); put(node, "gate", text(element, "gate"));
         put(node, "input", input); put(node, "condition", condition); put(node, "output", output);
+        if (!eq(enableInput, "")) { put(node, "enableInput", enableInput); put(node, "powerOutputs", powerOutputs); }
         put(node, "inputStates", pinStates);
         put(node, "localInputs", localInputs); put(node, "indexInputs", indexInputs); put(node, "localWrites", writeHistory);
         if (eq(text(element, "instruction"), "SR") || eq(text(element, "instruction"), "RS")) {
@@ -1394,6 +1420,8 @@ const integerComparison = (first, second, operator, type) => {
             for (let side = -1; side <= 1; side += 2) for (const entry of list(block, side < 0 ? "left" : "right")) {
                 let pin = object(entry); let x = side * half; let y = number(pin, "y");
                 let pinStroke = flag(pin, "power") ? side < 0 ? inputStroke : stroke : "#e49a16";
+                if (flag(pin, "power") && side > 0) pinStroke = wireColor(outputPower(node, text(pin, "name")));
+                if (flag(pin, "power") && side < 0 && eq(pinName(text(pin, "name")), "en") && has(node, "enableInput")) pinStroke = wireColor(text(node, "enableInput"));
                 if (side < 0 && flag(pin, "power") && (eq(text(element, "instruction"), "SR") || eq(text(element, "instruction"), "RS"))) {
                     pinStroke = wireColor("UNKNOWN");
                     for (const inputPin of keys(child(node, "inputStates"))) if (eq(pinName(inputPin), pinName(text(pin, "name")))) pinStroke = wireColor(any(list(child(node, "inputStates"), inputPin)));
@@ -1455,7 +1483,7 @@ const integerComparison = (first, second, operator, type) => {
                 let bend = eq(text(child(elements, to), "kind"), "OR") ? x2 : x1 + Math.min(48, (x2 - x1) / 2);
                 let path = "M " + numeric(x1) + " " + numeric(y1) + " H " + numeric(x2);
                 if (y1 != y2) path = "M " + numeric(x1) + " " + numeric(y1) + " H " + numeric(bend) + " V " + numeric(y2) + " H " + numeric(x2);
-                let stroke = color(from, snapshot);
+                let stroke = eq(from, "$power") ? color(from, snapshot) : wireColor(outputPower(child(child(snapshot, "nodes"), from), text(edge, "fromPin")));
                 svg += "<path d=\"" + path + "\" fill=\"none\"" + wireStyle(stroke) + " stroke-width=\"2\"/>";
             }
         }

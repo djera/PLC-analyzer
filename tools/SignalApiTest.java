@@ -57,6 +57,7 @@ public final class SignalApiTest {
         if (args.length > 0 && args[0].equals("render")) {
             JsonObject input = JsonParser.parseReader(new InputStreamReader(System.in, StandardCharsets.UTF_8)).getAsJsonObject();
             JsonObject program = input.getAsJsonObject("program"), network = input.getAsJsonObject("network");
+            JsonObject originalReadings = input.getAsJsonObject("readings").deepCopy();
             JsonObject snapshot = LadderRenderer.captureSnapshot(program, network, input.getAsJsonArray("writerIds"),
                 input.getAsJsonObject("readings"), input.get("connected").getAsBoolean(), input.get("capturedAt").getAsDouble());
             String svg = LadderRenderer.renderSvg(program, network, snapshot);
@@ -64,6 +65,7 @@ public final class SignalApiTest {
             JsonObject result = new JsonObject(); result.add("layout", LadderRenderer.layoutNetwork(network));
             result.add("snapshot", snapshot); result.addProperty("svg", svg);
             result.add("scene", LadderRenderer.scene(program, network));
+            check(originalReadings.equals(input.getAsJsonObject("readings")), "Snapshot rendering must not mutate captured readings");
             System.out.print(GSON.toJson(result));
             return;
         }

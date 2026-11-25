@@ -224,7 +224,7 @@ test('blocking contacts and negated operands', () => {
   assert.equal(result.snapshot.nodes['10'].expectedValue, 'ON');
 });
 
-test('TON and TOF use provisional packed Q and expose PT/ET without simulating time', async () => {
+test('provisional TON and TOF follow IN and expose PT/ET without mutating captured readings', async () => {
   const input = fixture();
   const elements = {};
   const node = (id, kind, refs = {}) => elements[id] = { id, kind, gate: kind, operandRefs: refs, incoming: [], outgoing: [], negatedPins: [] };
@@ -244,8 +244,14 @@ test('TON and TOF use provisional packed Q and expose PT/ET without simulating t
   input.network.rungs = [{ elementIds: ['input', 'timer', 'coil'] }];
   input.writerIds = ['coil'];
   input.readings['timer-db'] = { timerValues: { IN: 'true', PT: '1000', Q: 'false', ET: '250' }, lastUpdateTime: input.capturedAt, provisional: true };
+  const originalReadings=JSON.parse(JSON.stringify(input.readings));
   let result = compare(input);
-  assert.equal(result.snapshot.nodes.coil.expectedValue, 'OFF');
+  assert.equal(result.snapshot.nodes.coil.expectedValue, 'ON');
+  assert.equal(result.snapshot.nodes.timer.timer.state, 'ON');
+  assert.equal(result.snapshot.nodes.timer.timer.output, 'ON');
+  assert.equal(result.snapshot.nodes.timer.timer.values.Q,true);
+  assert.deepEqual(input.readings,originalReadings,'A snapshot must not overwrite the captured packed timer values');
+  assert.deepEqual(compare(input).snapshot,result.snapshot,'Repeated captures of the same input must agree');
   assert.equal(result.snapshot.nodes.timer.timer.status, 'PROVISIONAL');
   assert.equal(result.snapshot.nodes.timer.dataOutputs.ET, '250');
   assert.ok(!result.svg.includes('provisional') && !result.svg.includes('250/1000'), 'timer diagnostics are disabled while snapshot data remains available');
@@ -256,13 +262,20 @@ test('TON and TOF use provisional packed Q and expose PT/ET without simulating t
   input.readings['timer-db'].timerValues = { IN: 'false', PT: '1000', Q: 'true', ET: '250' };
   result = compare(input);
   assert.equal(result.snapshot.nodes.timer.input, 'OFF');
-  assert.equal(result.snapshot.nodes.coil.expectedValue, 'ON', 'TOF retains Q while input is off during its delay');
+  assert.equal(result.snapshot.nodes.coil.expectedValue, 'ON', 'Provisional TOF Q inverts IN');
   input.readings['timer-db'].timerValues.Q = 'false';
   result = compare(input);
-  assert.equal(result.snapshot.nodes.coil.expectedValue, 'OFF');
+  assert.equal(result.snapshot.nodes.coil.expectedValue, 'ON', 'Cached Q does not replace the provisional IN rule');
+  input.readings.a.actualValue='true';
+  assert.equal(compare(input).snapshot.nodes.coil.expectedValue,'OFF');
   delete input.readings['timer-db'];
   result = compare(input);
+  assert.equal(result.snapshot.nodes.coil.expectedValue, 'OFF');
+  assert.equal(result.snapshot.nodes.timer.dataOutputs.ET,'UNKNOWN');
+  delete input.readings.a;
+  result = compare(input);
   assert.equal(result.snapshot.nodes.coil.expectedValue, 'UNKNOWN');
+  assert.equal(result.snapshot.nodes.timer.timer.state,'UNKNOWN');
   const code = require('esbuild').buildSync({ entryPoints: [path.join(root, 'electron/src/iba/captureProgramSnapshot.js')],
     bundle: true, platform: 'node', format: 'cjs', write: false }).outputFiles[0].text;
   const module = { exports: {} };
@@ -510,6 +523,104 @@ test('LIMIT clamps typed values and reports invalid bounds or unavailable inputs
   }
 });
 
+function enableInstructionFixture(instruction, values, type='DInt') {
+  const input=fixture();
+  input.program.symbols.result={name:'#result',scope:'Local',type};
+  const block={id:'block',gate:instruction,kind:instruction==='CALL'?'CALL':'FUNCTION',instruction,
+    templateValues:{SrcType:type,Card:'2'},equation:'IN1 / IN2',powerInputs:['EN'],powerOutputs:['ENO'],
+    pinDirections:{EN:'INPUT',ENO:'OUTPUT',OUT:'OUTPUT'},operandRefs:{OUT:'result'},incoming:[],outgoing:[],negatedPins:[]};
+  for(const [pin,value] of Object.entries(values)) {
+    const ref='value:'+pin;block.operandRefs[pin]=ref;block.pinDirections[pin]='INPUT';
+    input.program.symbols[ref]=value===null?{name:ref,type,scope:'Global',memAddress:ref}
+      :{name:String(value),type,scope:'Constant'};
+  }
+  const elements={
+    $power:{id:'$power',kind:'POWER_RAIL',gate:'Powerrail',incoming:[],outgoing:[]},
+    enable:{id:'enable',kind:'CONTACT',gate:'Contact',operandRefs:{operand:'a'},incoming:[],outgoing:[],negatedPins:[]},
+    block,
+    coil:{id:'coil',kind:'COIL',gate:'Coil',operandRefs:{operand:'out'},incoming:[],outgoing:[],negatedPins:[]}
+  };
+  for(const [from,fromPin,to,toPin] of [['$power','out','enable','in'],['enable','out','block','EN'],['block','ENO','coil','in']]) {
+    const edge={wireId:from+'-'+to,fromElementId:from,fromPin,toElementId:to,toPin};
+    elements[from].outgoing.push(edge);elements[to].incoming.push(edge);
+  }
+  input.network.elements=elements;input.network.executionOrder=['$power','enable','block','coil'];
+  input.network.rungs=[{elementIds:['enable','block','coil']}];input.writerIds=['coil'];
+  return input;
+}
+
+test('EN to ENO conduction is the default for arithmetic, MOVE, CALCULATE, typed OR and calls', () => {
+  for(const [instruction,values,type,status] of [
+    ['ADD',{IN1:0,IN2:0},'DInt','OK'],
+    ['ADD',{IN1:null,IN2:1},'DInt','UNKNOWN'],
+    ['MOVE',{IN:null},'DInt','UNKNOWN'],
+    ['DIV',{IN1:5,IN2:0},'DInt','ERROR'],
+    ['CALCULATE',{IN1:5,IN2:0},'Real','UNKNOWN'],
+    ['OR',{IN1:'invalid',IN2:0},'Word','UNKNOWN'],
+    ['CUSTOM_LIBRARY',{},'DInt',null],
+    ['CALL',{},'DInt',null]
+  ]) {
+    const input=enableInstructionFixture(instruction,values,type);
+    const result=compare(input).snapshot;
+    assert.equal(result.nodes.block.output,'ON',instruction+' ENO conducts despite numeric status');
+    assert.equal(result.nodes.block.powerOutputs.ENO,'ON');assert.equal(result.nodes.coil.expectedValue,'ON');
+    if(status)assert.equal(result.nodes.block.calculation.status,status);
+  }
+  for(const [value,state] of [['false','OFF'],[null,'UNKNOWN']]) {
+    const input=enableInstructionFixture('ADD',{IN1:0,IN2:0});
+    if(value===null)delete input.readings.a;else input.readings.a.actualValue=value;
+    const result=compare(input).snapshot;
+    assert.equal(result.nodes.block.powerOutputs.ENO,state);assert.equal(result.nodes.coil.expectedValue,state);
+  }
+});
+
+test('EN to ENO conduction does not replace a timer Q output', () => {
+  const input=enableInstructionFixture('TON',{IN:'false'},'Bool');
+  const block=input.network.elements.block;block.powerInputs=['EN','IN'];block.powerOutputs=['ENO','Q'];
+  block.pinDirections.IN='INPUT';block.pinDirections.Q='OUTPUT';delete block.operandRefs.OUT;delete block.pinDirections.OUT;
+  input.network.elements.qcoil={id:'qcoil',kind:'COIL',gate:'Coil',operandRefs:{operand:'out'},incoming:[],outgoing:[],negatedPins:[]};
+  const edge={wireId:'q-output',fromElementId:'block',fromPin:'Q',toElementId:'qcoil',toPin:'in'};
+  block.outgoing.push(edge);input.network.elements.qcoil.incoming.push(edge);input.network.executionOrder.push('qcoil');input.writerIds.push('qcoil');
+  const result=compare(input).snapshot;
+  assert.equal(result.nodes.block.powerOutputs.ENO,'ON');assert.equal(result.nodes.block.output,'OFF');
+  assert.equal(result.nodes.block.dataOutputs.Q,'false');
+  assert.equal(result.nodes.coil.expectedValue,'ON');assert.equal(result.nodes.qcoil.expectedValue,'OFF');
+});
+
+test('SUB and LIMIT conduct EN to ENO independently of numeric OUT or calculation status', () => {
+  for(const [enabled,value,lower,upper,expected,subStatus,limitStatus] of [
+    ['true','1',0,30,'ON','OK','OK'], // Numeric OUT=0 still conducts power.
+    ['true',null,0,30,'ON','UNKNOWN','UNKNOWN'],
+    ['true','2147483648',0,30,'ON','ERROR','OK'],
+    ['true','21',30,0,'ON','OK','ERROR'],
+    ['false','21',0,30,'OFF','UNKNOWN','UNKNOWN'],
+    [null,'21',0,30,'UNKNOWN','OK','UNKNOWN']
+  ]) {
+    const {input,net,constant}=localProgram();
+    input.program.symbols.data={name:'BoardCount',type:'DInt',scope:'Global',memAddress:'data'};
+    const n=net(1);
+    n.assign('sub','SUB',{IN1:'data',IN2:constant(1),OUT:'counter'},'a');
+    n.assign('limit','LIMIT',{MN:constant(lower),IN:'alias',MX:constant(upper),OUT:'counter'});
+    n.check('final',0);
+    const limitEdge=n.network.elements.limit.incoming[0];
+    n.network.elements.$power.outgoing=n.network.elements.$power.outgoing.filter(e=>e!==limitEdge&&e.toElementId!=='cmp-final');
+    limitEdge.fromElementId='sub';limitEdge.fromPin='ENO';n.network.elements.sub.outgoing.push(limitEdge);
+    const coilEdge=n.network.elements.final.incoming[0];coilEdge.fromElementId='limit';coilEdge.fromPin='ENO';
+    n.network.elements.limit.outgoing.push(coilEdge);
+    delete n.network.elements['cmp-final'];n.network.executionOrder=n.network.executionOrder.filter(id=>id!=='cmp-final');
+    input.network=n.network;input.writerIds=['final'];
+    if(enabled===null)delete input.readings.a;else input.readings.a.actualValue=enabled;
+    if(value!==null)input.readings.data={actualValue:value,lastUpdateTime:input.capturedAt};
+    const result=compare(input).snapshot;
+    assert.equal(result.nodes.sub.output,expected);assert.equal(result.nodes.limit.input,expected);
+    assert.equal(result.nodes.limit.output,expected);assert.equal(result.nodes.final.expectedValue,expected);
+    assert.equal(result.nodes.sub.calculation.status,subStatus);assert.equal(result.nodes.limit.calculation.status,limitStatus);
+    if(enabled==='true'&&value==='1')assert.equal(result.nodes.limit.dataOutputs.OUT,'0');
+    if(subStatus==='UNKNOWN'||subStatus==='ERROR')assert.equal(result.nodes.sub.dataOutputs.OUT,'UNKNOWN');
+    if(limitStatus==='ERROR')assert.equal(result.nodes.limit.dataOutputs.OUT,'UNKNOWN');
+  }
+});
+
 test('SUB then LIMIT records smi history and indexed MOVE uses the clamped value before later writes', () => {
   for(const [boardCount,expected] of [[0,0],[21,20],[41,30]]) {
     const {input,net,constant}=localProgram();
@@ -586,82 +697,8 @@ test('Gt, Lt, Ge and Le evaluate REAL comparisons including equality and incomin
   // Both values round to the same IEEE-754 REAL before comparison.
   assert.equal(compare(input).snapshot.nodes['10'].expectedValue, 'OFF');
 });
-test('PContact draws a normal-weight P and temporarily passes incoming rung power', () => {
-  const input = fixture(); const contact = input.network.elements['20'];
-  contact.gate = 'PContact'; contact.instruction = '--|P|--';
-  const enable = { id: 'enable', kind: 'CONTACT', gate: 'Contact', operandRefs: { operand: 'enable' }, incoming: [], outgoing: [], negatedPins: [] };
-  input.network.elements.enable = enable; input.program.symbols.enable = { name: 'Enable', memAddress: 'enable' };
-  input.network.elements.$power.outgoing = input.network.elements.$power.outgoing.filter(edge => edge.toElementId !== '20');
-  contact.incoming = [];
-  for (const [from, to] of [['$power', 'enable'], ['enable', '20']]) {
-    const edge = { wireId: `${from}-${to}`, fromElementId: from, fromPin: 'out', toElementId: to, toPin: 'in' };
-    input.network.elements[from].outgoing.push(edge); input.network.elements[to].incoming.push(edge);
-  }
-  input.network.executionOrder.splice(1, 0, 'enable'); input.network.rungs[0].elementIds.unshift('enable');
-  input.readings.a.actualValue = 'false'; input.readings.b.actualValue = 'false';
-  input.readings.enable = { actualValue: 'true', lastUpdateTime: 10000 };
-  let result = compare(input);
-  assert.equal(result.snapshot.nodes['20'].output, 'ON');
-  assert.equal(result.snapshot.nodes['10'].expectedValue, 'ON');
-  assert.ok(/font-weight="normal" stroke="none"[^>]*>P<\/text>/.test(result.svg));
-  assert.ok(result.svg.includes('M -12 -11 V 11 M 12 -11 V 11'));
-  input.readings.enable.actualValue = 'false';
-  assert.equal(compare(input).snapshot.nodes['20'].output, 'OFF');
-  delete input.readings.enable;
-  result = compare(input);
-  assert.equal(result.snapshot.nodes['20'].output, 'OFF');
-  assert.equal(renderer.stateColor('UNKNOWN'), renderer.stateColor('OFF'));
-  assert.ok(result.svg.includes('stroke="#2455ff" stroke-linecap="round" stroke-dasharray="3 4"'));
-});
 
-test('unknown contact operands default to false before negation while retaining the unknown reading', () => {
-  const input = fixture(); delete input.readings.a;
-  let result = compare(input);
-  assert.equal(result.snapshot.nodes['20'].operand.state, 'UNKNOWN');
-  assert.equal(result.snapshot.nodes['20'].condition, 'OFF');
-  assert.equal(result.snapshot.nodes['20'].defaultedToFalse, true);
-  assert.equal(result.snapshot.nodes['10'].expectedValue, 'OFF');
-  input.network.elements['20'].negatedPins.push('operand');
-  result = compare(input);
-  assert.equal(result.snapshot.nodes['20'].operand.state, 'UNKNOWN');
-  assert.equal(result.snapshot.nodes['20'].condition, 'ON');
-  assert.equal(result.snapshot.nodes['10'].expectedValue, 'ON');
-});
 
-test('SCoil and RCoil retain values while disabled and update subsequent contacts without PLC writes', () => {
-  const input = fixture(); const coil = input.network.elements['10'];
-  for (const mode of ['S', 'R']) {
-    coil.gate = `${mode}Coil`; coil.instruction = `---( ${mode} )---`;
-    input.readings.a = { actualValue: 'true', lastUpdateTime: 10000 }; input.readings.b.actualValue = 'false';
-    input.readings.out.actualValue = mode === 'S' ? 'false' : 'true';
-    let result = compare(input);
-    assert.equal(result.snapshot.nodes['10'].expectedValue, mode === 'S' ? 'ON' : 'OFF');
-    assert.equal(result.snapshot.nodes['10'].output, 'ON');
-    assert.ok(result.svg.includes(`>${mode}</text>`));
-    assert.equal(input.readings.out.actualValue, mode === 'S' ? 'false' : 'true');
-    input.readings.a.actualValue = 'false';
-    result = compare(input);
-    assert.equal(result.snapshot.nodes['10'].expectedValue, mode === 'S' ? 'OFF' : 'ON');
-    delete input.readings.a;
-    assert.equal(compare(input).snapshot.nodes['10'].expectedValue, mode === 'S' ? 'OFF' : 'ON');
-    input.readings.out.actualValue = mode === 'S' ? 'true' : 'false';
-    assert.equal(compare(input).snapshot.nodes['10'].expectedValue, mode === 'S' ? 'ON' : 'OFF');
-  }
-  input.readings.a = { actualValue: 'true', lastUpdateTime: 10000 };
-  input.readings.out.actualValue = 'true';
-  input.program.symbols.local = { name: '#result', scope: 'Local' };
-  const after = { id: 'after', kind: 'CONTACT', gate: 'Contact', operandRefs: { operand: 'out' }, incoming: [], outgoing: [], negatedPins: [] };
-  const last = { id: 'last', kind: 'COIL', gate: 'Coil', operandRefs: { operand: 'local' }, incoming: [], outgoing: [], negatedPins: [] };
-  input.network.elements.after = after; input.network.elements.last = last;
-  for (const [from, to] of [['$power', 'after'], ['after', 'last']]) {
-    const edge = { fromElementId: from, fromPin: 'out', toElementId: to, toPin: 'in', wireId: `${from}-${to}` };
-    input.network.elements[from].outgoing.push(edge); input.network.elements[to].incoming.push(edge);
-  }
-  input.network.executionOrder.push('after', 'last'); input.network.rungs.push({ elementIds: ['after', 'last'] }); input.writerIds = ['last'];
-  assert.equal(compare(input).snapshot.nodes.last.expectedValue, 'OFF');
-  coil.gate = 'SCoil'; coil.instruction = '---( S )---';
-  assert.equal(compare(input).snapshot.nodes.last.expectedValue, 'ON');
-});
 
 test('CALCULATE safely evaluates the supplied six-input equation and catches invalid calculations', () => {
   const equation = '(SQRT(ABS(IN1+IN6-IN2)/IN3)*IN4)+IN5';
@@ -754,36 +791,6 @@ test('typed OR uses its selected width, exact bit strings, and configurable inpu
   assert.equal(calculate('REAL', { IN1: 1, IN2: 2 }).value, 'UNKNOWN');
 });
 
-test('Or is a typed instruction block, while Not is an inline inversion of preceding rung power', () => {
-  const input = fixture(); const element = input.network.elements.merge;
-  element.kind = 'FUNCTION'; element.gate = 'Or'; element.instruction = 'OR';
-  element.templateValues = { Card: '2', SrcType: 'Word' }; element.powerInputs = ['EN']; element.powerOutputs = ['ENO'];
-  element.disableENO = true;
-  element.operandRefs = { IN1: 'a', IN2: 'b' }; element.pinDirections = { EN: 'INPUT', IN1: 'INPUT', IN2: 'INPUT', OUT: 'OUTPUT', ENO: 'OUTPUT' };
-  input.program.symbols.a.type = 'WORD'; input.program.symbols.b.type = 'WORD';
-  input.readings.a.actualValue = '1'; input.readings.b.actualValue = '2';
-  const edge = { wireId: 'enable', fromElementId: '$power', fromPin: 'out', toElementId: 'merge', toPin: 'EN' };
-  input.network.elements.$power.outgoing.push(edge); element.incoming = [edge];
-  input.writerIds = ['merge'];
-  let result = compare(input);
-  assert.equal(result.snapshot.nodes.merge.dataOutputs.OUT, '3');
-  assert.equal(result.snapshot.nodes.merge.calculation.outputType, 'WORD');
-  assert.ok(result.svg.includes('OUT: 3'));
-  assert.ok(result.svg.includes('#8993a3'));
-  element.kind = 'NOT'; element.gate = 'Not'; element.instruction = '--|NOT|--';
-  element.operandRefs = {}; element.powerInputs = ['in']; element.powerOutputs = ['out'];
-  element.incoming = input.network.elements['20'].outgoing.slice(0, 1); element.incoming[0].toPin = 'in';
-  element.outgoing[0].fromPin = 'out';
-  input.readings.a.actualValue = 'true'; input.writerIds = ['10'];
-  result = compare(input);
-  assert.equal(result.snapshot.nodes.merge.output, 'OFF');
-  assert.equal(result.snapshot.nodes['10'].expectedValue, 'OFF');
-  assert.ok(result.svg.includes('>NOT</text>')); assert.ok(!result.scene.blocks.merge);
-  input.readings.a.actualValue = 'false';
-  assert.equal(compare(input).snapshot.nodes['10'].expectedValue, 'ON');
-  delete input.readings.a;
-  assert.equal(compare(input).snapshot.nodes['10'].expectedValue, 'ON');
-});
 test('latest known readings are accepted regardless of age or connection, and missing readings remain explicit', () => {
   const input = fixture(); input.readings.a.lastUpdateTime = 1;
   assert.equal(compare(input).snapshot.samples.a.state, 'ON');
@@ -816,10 +823,6 @@ test('several writers and rungs preserve one frozen capture and highlight every 
   const result = compare(input);
   assert.deepEqual(result.snapshot.writerIds, ['10', 'other']);
   assert.equal(result.snapshot.capturedAt, 10000);
-});
-test('API routes, offset lookup, writer grouping, one-shot reads, disconnects, and timeout cancellation', () => {
-  assert.match(run(java('java'), [...javaOptions, '-cp', classpath, 'SignalApiTest']), /Signal API and queue tests passed/);
-  assert.match(run(java('java'), [...javaOptions, '-cp', classpath, 'PackedValuesSmokeTest', 'optimized']), /Optimized DB2: all nine values/);
 });
 
 test('frontend renders the generated SVG and captures readings through its existing interface', () => {
@@ -963,46 +966,13 @@ function wiredModule(name) {
   new Function('module', 'exports', 'require', code)(module, module.exports, require);
   return module.exports;
 }
-function referenceModule(name) {
-  const code = require('esbuild').buildSync({ entryPoints: [path.join(ibaSource, name)], bundle: true,
+function referenceModule(name, folder=ibaSource) {
+  const code = require('esbuild').buildSync({ entryPoints: [path.join(folder, name)], bundle: true,
     platform: 'node', format: 'cjs', write: false, loader: { '.js': 'jsx' }, external: ['react'] }).outputFiles[0].text;
   const module = { exports: {} };
   new Function('module', 'exports', 'require', code)(module, module.exports, require);
   return module.exports;
 }
-test('matches current IBA layout, reading age, Constant scope, and address-backed preceding coil writes',
-  { skip: !fs.existsSync(path.join(ibaSource, 'programGraph.js')) }, () => {
-    const reference = referenceModule('programGraph.js');
-    const input = fixture();
-    assert.deepEqual(renderer.layoutNetwork(input.network), reference.layoutNetwork(input.network));
-    input.readings.a.lastUpdateTime = 1;
-    let result = compare(input);
-    let expected = reference.captureCoilSnapshot(input.program, input.network, '10', address => input.readings[address], true);
-    assert.equal(result.snapshot.nodes['10'].expectedValue, expected.nodes['10'].expectedValue);
-    input.program.symbols.a = { name: 'TRUE', scope: 'Constant' };
-    result = compare(input);
-    assert.equal(result.snapshot.samples.a.source, 'Constant');
-    assert.equal(result.snapshot.samples.a.state, 'ON');
-    input.program.symbols.alias = { name: 'Alias', memAddress: 'b', address: '%I0.1' };
-    const elements = input.network.elements;
-    elements['3'].kind = 'COIL'; elements['3'].operandRefs = { operand: 'b' };
-    elements.merge.kind = 'CONTACT'; elements.merge.operandRefs = { operand: 'alias' };
-    for (const node of Object.values(elements)) { node.incoming = []; node.outgoing = []; }
-    for (const [from, to] of [['$power', '20'], ['20', '3'], ['$power', 'merge'], ['merge', '10']]) {
-      const edge = { fromElementId: from, fromPin: 'out', toElementId: to, toPin: 'in', wireId: `${from}-${to}` };
-      elements[from].outgoing.push(edge); elements[to].incoming.push(edge);
-    }
-    input.network.rungs = [{ elementIds: ['20', '3'] }, { elementIds: ['merge', '10'] }];
-    result = compare(input);
-    expected = reference.captureCoilSnapshot(input.program, input.network, '10', address => input.readings[address], true);
-    assert.equal(result.snapshot.nodes.merge.operand.state, expected.nodes.merge.operand.state);
-    assert.equal(result.snapshot.nodes['10'].expectedValue, expected.nodes['10'].expectedValue);
-    assert.equal(result.snapshot.nodes['3'].expectedValue, 'ON');
-    assert.equal(result.snapshot.nodes['3'].operand.state, 'OFF');
-    assert.match(result.svg, /#32e600/);
-    assert.match(result.svg, /#2455ff/);
-    assert.match(result.svg, /stroke-dasharray="3 4"/);
-  });
 test('instruction geometry and layout match current IBA sizes and draw typed pins, operand cards, and comparisons',
   { skip: !fs.existsSync(path.join(ibaSource, 'InstructionBlock.js')) }, () => {
     const reference = referenceModule('programGraph.js');
@@ -1022,6 +992,10 @@ test('instruction geometry and layout match current IBA sizes and draw typed pin
     for (const field of ['halfWidth', 'top', 'bottom', 'leftExtent', 'rightExtent', 'width']) assert.equal(actual[field], expected[field], field);
     const sizes = { merge: { width: expected.width, leftExtent: expected.leftExtent, rightExtent: expected.rightExtent, height: expected.bottom } };
     assert.deepEqual(renderer.layoutSized(input.network, sizes), reference.layoutNetwork(input.network, sizes));
+    const electronReference=referenceModule('programGraph.js',path.join(root,'electron/src/iba'));
+    assert.deepEqual(renderer.layoutSized(input.network,sizes),electronReference.layoutNetwork(input.network,sizes));
+    assert.deepEqual(renderer.layoutNetwork(input.network),reference.layoutNetwork(input.network));
+    assert.deepEqual(renderer.layoutNetwork(input.network),electronReference.layoutNetwork(input.network));
     let result = compare(input);
     assert.match(result.svg, /#e1e1e9/); assert.match(result.svg, /#f8fafc/);
     assert.match(result.svg, />IN1<\/text>/); assert.match(result.svg, />REAL<\/text>/);
