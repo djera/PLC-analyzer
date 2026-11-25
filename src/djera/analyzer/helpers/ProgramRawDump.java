@@ -22,6 +22,8 @@ public final class ProgramRawDump implements AutoCloseable {
     private Path path;
 
     public ProgramRawDump(String ip) {
+        if (PropUtils.properties == null || !Boolean.parseBoolean(
+                PropUtils.properties.getProperty("dump-raw-program", "false").trim())) return;
         try {
             Path directory = Paths.get("logs", "program-raw").toAbsolutePath();
             Files.createDirectories(directory);
