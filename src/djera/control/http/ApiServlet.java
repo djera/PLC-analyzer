@@ -374,6 +374,13 @@ public final class ApiServlet extends HttpServlet {
                 namedReadings.add(entry.getKey(), readings.get(entry.getValue()));
             readings = namedReadings;
         }
+        for (Map.Entry<String, JsonElement> entry : readings.entrySet()) {
+            if (entry.getValue() != null && entry.getValue().isJsonObject()) {
+                JsonElement problem = entry.getValue().getAsJsonObject().get("error");
+                if (problem != null && !problem.isJsonNull())
+                    signalError(errors, new com.google.gson.JsonPrimitive(entry.getKey()), problem.getAsString());
+            }
+        }
         body.add("readings", readings); body.add("errors", errors); gson.toJson(body, response.getWriter());
     }
 

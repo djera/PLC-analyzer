@@ -349,6 +349,8 @@ IEC_TIMER inspection: library-only timer DBs and timer members show packed-only 
 
 `POST /api/multiSignalTrace` accepts a non-empty array of signal addresses from one PLC session. Send JSON `{ "ip": "10.9.250.88", "memAddresses": ["00000050-0BC9", "00000052-000E"] }`. `Session.MAX_SIGNAL_REQUESTS = 80` limits each internal PLC read; larger requests are split into sequential batches and return one combined HTTP response after every batch finishes. Duplicate addresses are read once. The response is `{ "ip": "...", "readings": { "address": { "actualValue": "true", "lastUpdateTime": 1794050000000 } }, "errors": [] }`; values are strings decoded according to the PLC address book, including BOOL and REAL. `readings` can be passed directly into `captureSnapshot`.
 
+Native Siemens DTL members (type RID `0x02000043`) are indexed as `DTL` and return `actualValue` as `YYYY-MM-DDTHH:mm:ss.nnnnnnnnn`, for example `2026-11-26T14:30:45.123456789`. The value preserves all nine nanosecond digits and has no timezone suffix because DTL contains calendar fields without a timezone. Single-signal reads and scalar peeks use the same format; standard and optimized packed DB reads also decode DTL members. Invalid dates or unsupported DTL payloads return `UNKNOWN`; multi-trace additionally lists the signal in `errors` while retaining other readings. A custom structure named `display_DTL` is resolved from its declared members; the name alone does not make it a native DTL. Rebuild the Java core and refresh the PLC address book to index previously omitted native DTL members.
+
 Add `?names=true` to resolve qualified DB/member names instead of memory addresses:
 
 ```json
