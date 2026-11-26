@@ -169,6 +169,12 @@
   color: #332211;
   font-weight: 700;
 }
+.iba-db-reading.is-dtl {
+  width: 180px;
+  padding: 0 4px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
 .iba-db-reading.has-actual-value.is-stale {
   background: #8ed6ef;
   color: #153544;

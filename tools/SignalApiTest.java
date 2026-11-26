@@ -685,6 +685,10 @@ public final class SignalApiTest {
         check(time!=null&&system!=null&&time.type==DBValue.DBValueType.DTL,"Native DTL library references become readable values through RID 0x02000043");
         check(time.children.isEmpty()&&Arrays.equals(time.lid,new long[]{27}),"DTL reads use the declared value LID without invented member identities");
         check(time.storageSizeInBytes()==12&&fields.get(2).offset.equals("DB26.DBX24.0"),"Native DTL reserves its full twelve bytes before following fields");
+        check(time.offset.equals("DB26.DBU0")&&system.offset.equals("DB26.DBU12"),"DTL offsets retain the standard CPU byte positions");
+        DBValue paddedDate=new DBValue();paddedDate.type=DBValue.DBValueType.DTL;paddedDate.stdO="0";
+        DBValue afterPadding=new DBValue();afterPadding.type=DBValue.DBValueType.DINT;afterPadding.stdO="128";
+        check(DBValue.assignOffsets(Arrays.asList(paddedDate,afterPadding),26)==20&&afterPadding.offset.equals("DB26.DBD16"),"CPU-declared padding to byte 16 takes precedence over the DTL payload size");
         check(SignalNameResolver.resolve(session,"XC_STATISTICS.dates[1]").type==DBValue.DBValueType.DTL,"An explicitly declared native DTL array retains its element type");
         byte[] bytes={7,(byte)234,11,26,5,14,30,45,7,91,(byte)205,21};
         String date="2026-11-26T14:30:45.123456789";

@@ -17,11 +17,14 @@ export function useReading(ip, address, hidden = false) {
 
 export default function ReadingField({ ip, value, label, hidden }) {
   const reading = useReading(ip, value.memAddress, hidden);
-  const text = reading?.actualValue ?? value.actualValue ?? '';
+  const dtl = String(value.type ?? '').trim().toUpperCase() === 'DTL';
+  const rawText = reading?.actualValue ?? value.actualValue ?? '';
+  const text = dtl ? String(rawText).replace(/(\d{2}:\d{2}:\d{2})\.\d{1,9}$/, '$1') : rawText;
+  const title = [dtl && String(text), reading?.stale && 'Stale: sample timestamp has not advanced for 5 seconds'].filter(Boolean).join('\n') || undefined;
   return (
     <span
-      className={`iba-db-reading${String(text).length ? ' has-actual-value' : ''}${reading?.stale ? ' is-stale' : ''}`}
-      title={hidden ? undefined : reading?.stale ? 'Stale: sample timestamp has not advanced for 5 seconds' : undefined}
+      className={`iba-db-reading${dtl ? ' is-dtl' : ''}${String(text).length ? ' has-actual-value' : ''}${reading?.stale ? ' is-stale' : ''}`}
+      title={hidden ? undefined : title}
       aria-label={hidden ? undefined : `Reading for ${label}`}
       aria-hidden={hidden || undefined}
       style={hidden ? { visibility: 'hidden' } : undefined}>

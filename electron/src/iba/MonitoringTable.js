@@ -61,13 +61,15 @@ function MonitoringNode({
     if (focused) rowRef.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }, [focusRequest, isFocusAncestor, focused]);
   const expandTarget = expandRequest?.keyPath;
-  const shouldExpand = !!expandTarget && expandTarget.length <= keyPath.length && expandTarget.every((key, index) => key === keyPath[index]);
+  // Peek expands this row only; descendants remain lazy until opened explicitly.
+  const shouldExpand = !!expandTarget && expandTarget.length === keyPath.length && expandTarget.every((key, index) => key === keyPath[index]);
   useEffect(() => {
     if (shouldExpand) setOpen(true);
   }, [expandRequest, shouldExpand]);
   const object = value !== null && typeof value === 'object';
   const valueEntry = object && !Array.isArray(value) && (MEMBER_FIELDS.includes(keyPath[keyPath.length - 2]) || (typeof value.type === 'string' && 'name' in value));
   const boolEntry = valueEntry && String(value.type).trim().toUpperCase() === 'BOOL';
+  const dtlEntry = valueEntry && String(value.type).trim().toUpperCase() === 'DTL';
   const arrayEntry = valueEntry && String(value.type).trim().toUpperCase() === 'ARRAY';
   const structEntry = valueEntry && (String(value.type).trim().toUpperCase() === 'STRUCT' || arrayEntry);
   const displayType = arrayEntry
@@ -77,6 +79,7 @@ function MonitoringNode({
     : String(value?.type ?? '');
   const interfaceSection = structEntry && !value.rid && (!value.lid || value.lid.length === 0) && ['Input', 'Output', 'InOut', 'Static', 'Temp', 'Constant', 'Return'].includes(String(value.name ?? '').replace(/\[\]$/, ''));
   const databaseEntry = object && !Array.isArray(value) && keyPath[keyPath.length - 2] === 'dbList';
+  const inspectableEntry = databaseEntry || (structEntry && !interfaceSection) || dtlEntry;
   const layoutLetter = value?.optimized === true ? 'O' : '';
   const layoutTitle = value?.optimized === true ? 'Optimized DB' : value?.optimized === false ? 'Non-optimized DB' : 'DB layout unknown — inspect the DB to identify it';
   if (databaseEntry && value.systemDb && !showSystemStructs) return null;
@@ -192,7 +195,7 @@ function MonitoringNode({
         ) : (
           <span className="iba-db-value">{branch ? (entries.length ? '' : Array.isArray(value) ? '[]' : '{}') : String(value)}</span>
         )}
-        {showWriteInputs && valueEntry && !structEntry && !value.packedOnly && String(value.type).trim().toUpperCase() !== 'UNKNOWN' && (
+        {showWriteInputs && valueEntry && !structEntry && !dtlEntry && !value.packedOnly && String(value.type).trim().toUpperCase() !== 'UNKNOWN' && (
           <>
             <input
               className={`iba-db-reading iba-db-write-input${writeValue !== '' ? ' has-actual-value' : ''}`}
@@ -226,14 +229,15 @@ function MonitoringNode({
             </svg>
           </button>
         )}
-        {(databaseEntry || (structEntry && !interfaceSection)) && onPeekItem ? (
-          <button className="iba-db-peek" type="button" aria-label={`Peek ${displayLabel}`} title={`Expand and peek ${displayLabel}`} onClick={() => onPeekItem(item)}>
+        {inspectableEntry && onPeekItem && (
+          <button className="iba-db-peek" type="button" aria-label={`Peek ${displayLabel}`} title={dtlEntry ? `Read date and time for ${displayLabel}` : `Expand and peek ${displayLabel}`} onClick={() => onPeekItem(item)}>
             <svg width="11" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
               <circle cx="6.5" cy="6.5" r="4.5" />
               <path d="m10 10 4 4" strokeLinecap="round" />
             </svg>
           </button>
-        ) : object && onSelectObject ? (
+        )}
+        {!(inspectableEntry && onPeekItem && !dtlEntry) && object && onSelectObject ? (
           !valueEntry || structEntry ? (
             <span className="iba-db-select" aria-hidden="true" style={{ visibility: 'hidden', flexShrink: 0 }} />
           ) : (
