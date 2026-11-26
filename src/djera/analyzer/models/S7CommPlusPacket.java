@@ -906,6 +906,7 @@ public final class S7CommPlusPacket extends RealtimeSerializable {
             super(flags, 0x12, idNumber);
             this.value = value;
         }
+        public long getValue() { return value; }
         protected void encodePayload(ByteArrayOutputStream out) {
             writeU32(out, value);
         }

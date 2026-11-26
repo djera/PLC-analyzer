@@ -28,6 +28,9 @@ public final class SignalApiTest {
     private static void check(boolean condition, String message) { if (!condition) throw new AssertionError(message); }
 
     public static void main(String[] args) throws Exception {
+        if (args.length > 0 && args[0].equals("optimized-instance-prefix")) {
+            optimizedInstancePrefix(); System.out.println("Generic optimized instance headers, captured whole-DB Peek and unchanged raw payload passed"); return;
+        }
         if (args.length > 0 && args[0].equals("native-arrays")) {
             nativeArrays(); System.out.println("Captured REAL array Peek, native numeric arrays, signed values, STRING compatibility and count validation passed"); return;
         }
@@ -708,7 +711,84 @@ public final class SignalApiTest {
         check(Session.optimizedDataOffset(new byte[16], Arrays.asList(existing)) == 0, "existing offset tables already including a prefix are preserved");
     }
 
+    private static S7CommPlusPacket.MultiVarStructValue instanceEnvelope(long typeRid, byte[] payload) throws Exception {
+        S7CommPlusPacket.BlobValue blob=new S7CommPlusPacket.BlobValue(0,payload);blob.idNumber=5;
+        Constructor<S7CommPlusPacket.MultiVarStructValue> constructor=S7CommPlusPacket.MultiVarStructValue.class.getDeclaredConstructor(int.class,int.class,long.class,List.class,byte[].class);
+        constructor.setAccessible(true);
+        return constructor.newInstance(0,1,1533L,Arrays.asList(new S7CommPlusPacket.RidValue(0,typeRid,1),blob),new byte[0]);
+    }
+
+    private static void optimizedInstancePrefix() throws Exception {
+        byte[] captured=readHexFixture("xc-statistics-root-response.hex"),unchanged=captured.clone();
+        S7CommPlusPacket packet=parseCapturedArray(captured);
+        S7CommPlusPacket.MultiVarStructValue response=(S7CommPlusPacket.MultiVarStructValue)packet.rootObject.attributes.get(0).value;
+        check(Boolean.TRUE.equals(DataBlock.detectOptimizedLayout(response)),"Captured whole DB is already classified optimized");
+        S7CommPlusPacket.BlobValue blob=DataBlock.packedData(response);
+        check(blob.idNumber==5&&blob.getValue().length==108332,"Whole-DB envelope selects its optimized section");
+        ArrayList<JsonNode> documents=new ArrayList<>();
+        new ObjectMapper().readTree(new File("electron/tests/fixtures/xc-statistics-interface.json")).forEach(documents::add);
+        HashMap<String,DBValue> index=new HashMap<>();
+        ArrayList<DBValue> fields=SessionManager.parseFromJson(documents,26,0x8a0e001aL,index);
+        DBValue root=new DBValue();root.type=DBValue.DBValueType.STRUCT;root.children=fields;root.lid=new long[0];root.memAddress="8A0E001A";root.relationId=0x8a0e001aL;root.readable=true;index.put(root.memAddress,root);
+        ArrayList<DBValue> flat=DBValue.flattenChildren(root);
+        check(flat.stream().anyMatch(v->v.packedOnly),"Real layout retains timer placeholders without byte offsets");
+        check(Session.optimizedDataOffset(response,flat)==4,"Instance type RID verifies the four-byte prefix even with incomplete timer ranges and trailing state");
+        Session session=new Session();session.ip="test-plc";session.connected=true;session.updateHashMap(index);
+        DataBlock block=new DataBlock(26,"XC_STATISTICS",fields,root.relationId);block.optimized=true;session.dbList.add(block);
+        session.capturePackedInspection(root,packet,false);
+        check(root.packedInspection.get("packedDataOffset").equals(4),"Inspection reports the same origin used by the decoder");
+        session.updatePackedVariables(null,packet,flat);
+        check(session.lastException.isEmpty(),"Whole-DB Peek completes without a packed decoding error");
+        String epoch="1970-01-01T00:00:00.000000000";
+        check(index.get("8A0E001A-000B-0000-0001-000A").actualValue.equals(epoch),"First board DTL starts after the four-byte header");
+        check(index.get("8A0E001A-000B-0064-0001-000A").actualValue.equals(epoch),"Last board DTL uses the same origin and the declared array stride");
+        check(index.get("8A0E001A-001B").actualValue.equals(epoch),"Standalone time uses the corrected origin");
+        check(index.get("8A0E001A-001C").actualValue.equals("2012-09-12T02:14:14.116409186"),"Captured system_time decodes its calendar fields and nanoseconds correctly");
+        byte[] changed=blob.getValue().clone();
+        Map<String,String> sentinels=new LinkedHashMap<>();
+        sentinels.put("8A0E001A-000B-0000-0001-000C-000A-0000-0001-000F","12.5");
+        sentinels.put("8A0E001A-000B-0064-0001-000C-000A-005A-0001-000F","-7.25");
+        sentinels.put("8A0E001A-0043-00FA","99.75");
+        for(Map.Entry<String,String> entry:sentinels.entrySet()) {
+            DBValue field=flat.stream().filter(v->v.memAddress.equals(entry.getKey())).findFirst().get();
+            java.nio.ByteBuffer.wrap(changed).order(java.nio.ByteOrder.LITTLE_ENDIAN).putFloat(4+Integer.parseInt(field.reportedOffset)/8,Float.parseFloat(entry.getValue()));
+        }
+        S7CommPlusPacket modified=response();modified.rootObject.add(new S7CommPlusPacket.Attribute(1,instanceEnvelope(0x93000008L,changed)));
+        session.updatePackedVariables(null,modified,flat);
+        for(Map.Entry<String,String> entry:sentinels.entrySet())check(index.get(entry.getKey()).actualValue.equals(entry.getValue()),"Numeric fields across the whole DB share the corrected origin: "+entry.getKey());
+        CompletableFuture<Object> read=session.readSignals(new ArrayList<>(Arrays.asList(root)));session.beginSignalRead();session.finishSignalRead(packet,null);
+        JsonObject reading=GSON.toJsonTree(read.get()).getAsJsonObject().getAsJsonObject(root.memAddress);
+        check(!reading.has("decodingError"),"Multi-trace uses the same four-byte origin despite skipped timer internals");
+        JsonObject date=null;for(JsonElement member:reading.getAsJsonArray("members"))if(member.getAsJsonObject().get("memAddress").getAsString().equals("8A0E001A-001C"))date=member.getAsJsonObject();
+        check(date!=null&&date.get("actualValue").getAsString().equals("2012-09-12T02:14:14.116409186"),"Multi-trace system_time agrees with Peek");
+        check(Arrays.equals(unchanged,captured),"Original whole-DB capture is unchanged");
+
+        DBValue real=new DBValue();real.type=DBValue.DBValueType.REAL;real.reportedOffset="0";
+        DBValue integer=new DBValue();integer.type=DBValue.DBValueType.INT;integer.reportedOffset="32";
+        DBValue timer=new DBValue();timer.type=DBValue.DBValueType.BOOL;timer.packedOnly=true;
+        ArrayList<DBValue> unrelated=new ArrayList<>(Arrays.asList(real,integer,timer));
+        for(long typeRid:new long[]{0x93000001L,0x93012345L,0x9300abcdL}) {
+            byte[] bytes=new byte[64];java.nio.ByteBuffer data=java.nio.ByteBuffer.wrap(bytes).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+            data.putInt(0,(int)(typeRid&0x0fffffffL));data.putFloat(4,12.5f);data.putShort(8,(short)-7);
+            check(Session.optimizedDataOffset(instanceEnvelope(typeRid,bytes),unrelated)==4,"Unrelated FB type identifiers get the same generic header handling");
+            check(Session.optimizedDataOffset(instanceEnvelope(typeRid+1,bytes),unrelated)==0,"Mismatched type RID does not shift the data");
+            real.reportedOffset="32";check(Session.optimizedDataOffset(instanceEnvelope(typeRid,bytes),unrelated)==0,"Offsets already including a header are preserved");real.reportedOffset="0";
+            check(Session.optimizedDataOffset(new S7CommPlusPacket.BlobValue(0,bytes),unrelated)==0,"Direct structure blobs never acquire a whole-DB prefix");
+            S7CommPlusPacket.Struct standard=new S7CommPlusPacket.Struct(0,1533,0);S7CommPlusPacket.BlobValue standardData=new S7CommPlusPacket.BlobValue(0,bytes);standardData.idNumber=3;standard.add(1,new S7CommPlusPacket.RidValue(typeRid));standard.add(3,standardData);
+            check(Session.optimizedDataOffset(standard,unrelated)==0,"Standard data never receives optimized prefix handling");
+        }
+        byte[] directBytes=java.nio.ByteBuffer.allocate(6).putFloat(12.5f).putShort((short)-7).array();
+        S7CommPlusPacket direct=response();direct.rootObject.add(new S7CommPlusPacket.Attribute(1,typedPacked(0,2,6,directBytes)));
+        Method decode=Session.class.getDeclaredMethod("decodePackedResponse",S7CommPlusPacket.S7Value.class,ArrayList.class);decode.setAccessible(true);
+        check(decode.invoke(null,direct.rootObject.attributes.get(0).value,new ArrayList<>(Arrays.asList(real,integer))).equals(Arrays.asList("12.5","-7")),"Direct big-endian typed structures retain their zero prefix and numeric values");
+        optimizedDB123();optimizedDB63(false);
+    }
+
     private static void optimizedDB63() throws Exception {
+        optimizedDB63(true);
+    }
+
+    private static void optimizedDB63(boolean includeFullResponseCaptures) throws Exception {
         DBValue root = new DBValue();
         try (java.io.Reader file = new java.io.InputStreamReader(new java.io.FileInputStream("electron/tests/fixtures/db63-optimized-fields.json"), StandardCharsets.UTF_8)) {
             root.children = new ArrayList<>(Arrays.asList(GSON.fromJson(file, DBValue[].class)));
@@ -735,6 +815,9 @@ public final class SignalApiTest {
             if (field.name.equals("Set_speed") && field.lid.length == 3) { check(field.actualValue.equals("10.0"), "nested mirror Set_speed includes parent offsets and prefix"); verified++; }
         }
         check(verified == 3, "all reference fields were found");
+        // The committed schema/payload pair independently verifies the eight-byte
+        // whole-DB format; older full-response replay also needs its extra captures.
+        if (!includeFullResponseCaptures) return;
         S7CommPlusPacket fullRoot = S7CommPlusPacket.parseS7CommPlus(readHexFixture("db63-root-response.hex"));
         check(fullRoot.rootObject != null && fullRoot.rootObject.attributes.size() == 1, "full root response parses");
         S7CommPlusPacket.MultiVarStructValue rootValue = (S7CommPlusPacket.MultiVarStructValue)fullRoot.rootObject.attributes.get(0).value;

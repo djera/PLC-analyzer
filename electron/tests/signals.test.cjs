@@ -550,6 +550,10 @@ test('native REAL and integer arrays decode captured Peek responses and map ever
   assert.match(run(java('java'),[...javaOptions,'-cp',classpath,'SignalApiTest','native-arrays']),/Captured REAL array Peek, native numeric arrays, signed values, STRING compatibility and count validation passed/);
 });
 
+test('optimized instance DB prefix uses the envelope type and preserves eight-byte and direct formats', () => {
+  assert.match(run(java('java'),[...javaOptions,'-cp',classpath,'SignalApiTest','optimized-instance-prefix']),/Generic optimized instance headers, captured whole-DB Peek and unchanged raw payload passed/);
+});
+
 test('multiSignalTrace returns raw bytes for packed roots and UDT structures alongside scalars', () => {
   assert.match(run(java('java'),[...javaOptions,'-cp',classpath,'SignalApiTest','packed-batch']),/Packed batch tests passed/);
 });

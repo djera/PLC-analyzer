@@ -369,8 +369,7 @@ public class Session extends RealtimeSerializable implements Serializable, WebSt
         result.put("capturedAt", System.currentTimeMillis());
         result.put("optimized", packedLayout(timer, response.rootObject.attributes.get(0).value));
         if (!timerDecode && Boolean.TRUE.equals(result.get("optimized"))) {
-            BlobValue blob = DataBlock.packedData(response.rootObject.attributes.get(0).value);
-            result.put("packedDataOffset", optimizedDataOffset(blob.getValue(), DBValue.flattenChildren(timer)));
+            result.put("packedDataOffset", optimizedDataOffset(response.rootObject.attributes.get(0).value, DBValue.flattenChildren(timer)));
         }
         result.put("status", timerDecode ? "Provisional IEC_TIMER decoding; offsets are unverified; raw CPU response retained" : "Raw packed DB response retained");
         if (timerDecode) result.put("decoding", IecTimerInspection.decode(response.rootObject.attributes.get(0).value));
@@ -711,7 +710,7 @@ public class Session extends RealtimeSerializable implements Serializable, WebSt
 
             byte[] packed = b.getValue();
             int dataOffset = dbType == DBType.OPTIMIZED && response instanceof MultiVarStructValue
-                ? optimizedDataOffset(packed, flat) : 0;
+                ? optimizedDataOffset(response, flat) : 0;
             return decodePackedValues(new Cursor(Arrays.copyOfRange(packed, dataOffset, packed.length)), flat, dbType);
     }
 
@@ -750,6 +749,40 @@ public class Session extends RealtimeSerializable implements Serializable, WebSt
 	}
 
     public enum DBType { STANDARD, OPTIMIZED, REPORTED_BIG_ENDIAN }
+
+    /** Optimized instance DBs carry a four-byte little-endian type word.
+     * Verify it against the envelope's FB type RID before adjusting a zero-origin
+     * offset table. Packed-only timer placeholders do not describe byte ranges.
+     * Other whole-DB formats retain the existing extent-based prefix detection.
+     */
+    public static int optimizedDataOffset(S7CommPlusPacket.S7Value response, List<DBValue> fields) {
+        List<S7CommPlusPacket.S7Value> parts = response instanceof MultiVarStructValue value ? value.getChildren()
+            : response instanceof S7CommPlusPacket.Struct value ? value.getValues() : Collections.emptyList();
+        BlobValue blob = DataBlock.packedData(response);
+        if (blob == null || !Boolean.TRUE.equals(DataBlock.detectOptimizedLayout(response))) return 0;
+        byte[] payload = blob.getValue();
+        long typeRid = -1;
+        for (S7CommPlusPacket.S7Value part : parts)
+            if (part.idNumber == 1 && part instanceof S7CommPlusPacket.RidValue rid) typeRid = rid.getValue();
+        if ((typeRid & 0xff000000L) == 0x93000000L && payload.length >= 4) {
+            long typeWord = (payload[0] & 255L) | (payload[1] & 255L) << 8
+                | (payload[2] & 255L) << 16 | (payload[3] & 255L) << 24;
+            if (typeWord == (typeRid & 0x0fffffffL)) {
+                long first = Long.MAX_VALUE;
+                boolean valid = true;
+                for (DBValue field : fields) {
+                    if (field.packedOnly) continue;
+                    if (field.type == null || field.reportedOffset == null || field.reportedOffset.isEmpty()) { valid = false; break; }
+                    long bits = Long.parseLong(field.reportedOffset);
+                    int size = field.type == DBValue.DBValueType.BOOL ? 1 : field.storageSizeInBytes();
+                    if (bits < 0 || size <= 0 || bits / 8 > (long)payload.length - 4 - size) { valid = false; break; }
+                    first = Math.min(first, bits);
+                }
+                if (valid && first == 0) return 4;
+            }
+        }
+        return optimizedDataOffset(payload, fields);
+    }
 
     /** Some CPU offset tables are relative to the data following an 8-byte prefix.
      * Older tables already account for the prefix. Only adjust a zero-origin,
