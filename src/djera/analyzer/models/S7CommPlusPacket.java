@@ -1509,8 +1509,9 @@ public final class S7CommPlusPacket extends RealtimeSerializable {
         S7Object rootObject = null;
         try {
         	if (function == Function.GET_MULTIVARIABLES) {
-        		// parse variables
-        		rootObject = parseGetMultiVariables(in, version);
+                // A rejected request contains diagnostics, not variable values.
+                if (multiVariableError(function, varRequestData) == null)
+                    rootObject = parseGetMultiVariables(in, version);
         	} else if (function == Function.SET_MULTIVARIABLES || function == Function.INIT_SSL || (tls && function == Function.GET_VAR_SUBSTREAMED)) {
         		// DO NOTHING - MAYBE ERROR CHECK LATER
         	} else {
@@ -1574,12 +1575,24 @@ public final class S7CommPlusPacket extends RealtimeSerializable {
         return Arrays.copyOfRange(in.data, start, in.position());
     }
 
+    public String getMultiVariableError() { return multiVariableError(function, requestData); }
+
+    private static String multiVariableError(Function function, Map<String, Object> requestData) {
+        if (function != Function.GET_MULTIVARIABLES || requestData == null
+                || !(requestData.get("retCode") instanceof byte[] bytes) || bytes.length == 0) return null;
+        BigInteger code = readVarUInt64(new Cursor(bytes));
+        if (code.signum() == 0) return null;
+        String reason = (code.longValue() & 0xffffffffL) == 0x009a0013L
+            ? "Invalid meta type" : "PLC rejected variable read";
+        return String.format(Locale.ROOT, "%s (0x%016X)", reason, code);
+    }
+
     private static HashMap<String, Object> getTlsResponseData(Function function, Cursor in) {
         HashMap<String, Object> result = new HashMap<String, Object>();
         int start = in.position();
         BigInteger returnCode = readVarUInt64(in);
         result.put("retCode", Arrays.copyOfRange(in.data, start, in.position()));
-        if ((returnCode.longValue() & 0xffff0000L) == 0xfff50000L) {
+        if (function != Function.GET_MULTIVARIABLES && (returnCode.longValue() & 0xffff0000L) == 0xfff50000L) {
             throw new IllegalArgumentException(String.format("PLC error 0x%08X", returnCode.longValue() & 0xffffffffL));
         }
         if (function == Function.CREATE_OBJECT) {
@@ -1607,7 +1620,9 @@ public final class S7CommPlusPacket extends RealtimeSerializable {
 				for (int i=0; i<numberOfIds; i++) ret.put("object_id_" + (i+1),in.readBytes(5));
 				break;
 			case GET_MULTIVARIABLES:
-				ret.put("retCode", in.readBytes(in.peekU8() == 0 ? 1 : 9));
+                int start = in.position();
+                readVarUInt64(in);
+                ret.put("retCode", Arrays.copyOfRange(in.data, start, in.position()));
 				break;
 			case SET_MULTIVARIABLES:
 				// check response code if ok

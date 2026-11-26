@@ -914,7 +914,10 @@ public class PLCS7PlusConn implements Runnable {
         }
         if (tlsTransport != null) {
             long code = S7CommPlusPacket.responseReturnCode(telegram.data);
-            if (code != 0) throw new IOException(String.format("PLC secure request rejected: 0x%08X", code & 0xffffffffL));
+            boolean variableRead = connectionState == ConnectionState.V3_GET_MULTIVARIABLE_PEEK_SENT
+                || connectionState == ConnectionState.V3_GET_MULTIVARIABLE_SIGNAL_SENT
+                || connectionState == ConnectionState.V3_GET_MULTIVARIABLE_SENT && currentVarSetObject == null;
+            if (code != 0 && !variableRead) throw new IOException(String.format("PLC secure request rejected: 0x%08X", code & 0xffffffffL));
             processV3(S7CommPlusPacket.parseTcpPayload(telegram.data, e -> owner.lastException = e.toString(), true));
             if (u16(telegram.data, 18) == (sequenceNumber & 0xffff)) sequenceNumber = (sequenceNumber + 1) & 0xffff;
             return;
@@ -1057,6 +1060,20 @@ public class PLCS7PlusConn implements Runnable {
 				}
 				break;
 			case GET_MULTIVARIABLES:
+                String readError = v3p.getMultiVariableError();
+                if (readError != null) {
+                    owner.lastException = readError;
+                    logger.warn("PLC {} variable read failed: {}", PLCIp, readError);
+                    if (connectionState == ConnectionState.V3_GET_MULTIVARIABLE_SIGNAL_SENT)
+                        owner.finishSignalRead(null, new IllegalStateException(readError));
+                    else if (connectionState == ConnectionState.V3_GET_MULTIVARIABLE_PEEK_SENT) {
+                        owner.capturePeekError(owner.activePeekItem, readError);
+                        if (owner.peekItem == owner.activePeekItem) owner.peekItem = null;
+                        owner.activePeekItem = null;
+                    }
+                    connectionState = ConnectionState.V3_GET_MULTIVARIABLE_RECEIVED;
+                    break;
+                }
 				switch (this.connectionState) {
                     case V3_GET_MULTIVARIABLE_SIGNAL_SENT:
                         this.owner.finishSignalRead(v3p, null);

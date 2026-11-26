@@ -278,6 +278,11 @@ function MonitoringNode({
           </button>
         )}
       </div>
+      {value?.packedInspection?.error && (
+        <Box role="alert" sx={{ ml: '30px', color: 'error.main', fontSize: 12, overflowWrap: 'anywhere' }}>
+          Peek failed: {value.packedInspection.error}
+        </Box>
+      )}
       {SHOW_PACKED_INSPECTION_DEBUG && open && value?.packedInspection && (
         <pre style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', padding: '8px 16px', userSelect: 'text' }}>
           {JSON.stringify(value.packedInspection, null, 2)}

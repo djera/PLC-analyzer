@@ -82,6 +82,13 @@ for (const [name,folder] of [['Electron',electron],['Universal',universal]]) {
       assert.equal(byLabel('Reading for time').textContent,'2026-11-26T14:30:45');
       assert.equal(byLabel('Reading for system_time').textContent,'2026-11-26T14:31:00');
       assert.equal(data.dbList[0].values[1].actualValue,'2026-11-26T14:30:45.123456789','Display formatting preserves the acquired value');
+      const failed = {...data,dbList:data.dbList.map(db=>({...db,values:db.values.map(value=>value.memAddress==='boards'
+        ? {...value,packedInspection:{error:'Invalid meta type (0x20278000009A0013)'}} : value)}))};
+      await act(async()=>root.render(React.createElement(MonitoringTable,{...props,data:failed})));
+      assert.match(dom.window.document.querySelector('[role="alert"]').textContent,/Peek failed: Invalid meta type \(0x20278000009A0013\)/,'PLC refusal is visible without enabling raw inspection debugging');
+      assert.equal(commands.length,4,'Displaying a PLC error does not retry or batch the array');
+      await act(async()=>root.render(React.createElement(MonitoringTable,props)));
+      assert.equal(dom.window.document.querySelector('[role="alert"]'),null,'Replacing a failed inspection clears its inline error');
     } finally {
       await act(async()=>root.unmount());dom.window.close();
       for(const key of Object.keys(prior))global[key]=prior[key];

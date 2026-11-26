@@ -28,6 +28,9 @@ public final class SignalApiTest {
     private static void check(boolean condition, String message) { if (!condition) throw new AssertionError(message); }
 
     public static void main(String[] args) throws Exception {
+        if (args.length > 0 && args[0].equals("plc-read-error")) {
+            plcReadError(); System.out.println("Captured Invalid meta type surfaces on Peek and API reads without value decoding, batching or reconnecting passed"); return;
+        }
         if (args.length > 0 && args[0].equals("optimized-instance-prefix")) {
             optimizedInstancePrefix(); System.out.println("Generic optimized instance headers, captured whole-DB Peek and unchanged raw payload passed"); return;
         }
@@ -175,6 +178,51 @@ public final class SignalApiTest {
         packet.write(new byte[]{0x72,3,(byte)(length>>>8),(byte)length,0});
         packet.write(body);
         return S7CommPlusPacket.parseS7CommPlus(packet.toByteArray());
+    }
+
+    private static void plcReadError() throws Exception {
+        byte[] capture=readHexFixture("stats-array-invalid-meta-response.hex"),original=capture.clone();
+        int ipBytes=(capture[0]&15)*4,tcpBytes=((capture[ipBytes+12]&255)>>>4)*4;
+        byte[] tcpPayload=Arrays.copyOfRange(capture,ipBytes+tcpBytes,capture.length);
+        String expected="Invalid meta type (0x20278000009A0013)";
+        Method process=PLCS7PlusConn.class.getDeclaredMethod("processV3",S7CommPlusPacket.class);process.setAccessible(true);
+        for(boolean tls:new boolean[]{false,true}) {
+            ArrayList<IllegalArgumentException> parseErrors=new ArrayList<>();
+            S7CommPlusPacket packet=S7CommPlusPacket.parseTcpPayload(tcpPayload,parseErrors::add,tls);
+            check(packet.rootObject==null&&parseErrors.isEmpty(),"PLC rejection diagnostics must not be parsed as variable values");
+            check(expected.equals(packet.getMultiVariableError()),"Captured PLC return code is exposed with its human-readable name: "+packet.getMultiVariableError());
+            Session session=new Session();session.ip="test-plc";session.connected=true;
+            DBValue array=new DBValue();array.name="stats";array.type=DBValue.DBValueType.ARRAY;array.readable=true;
+            array.memAddress="8A0E001A-0029";array.relationId=0x8a0e001aL;array.lid=new long[]{41};
+            DBValue member=new DBValue();member.name="value";member.type=DBValue.DBValueType.REAL;member.readable=true;
+            member.memAddress="8A0E001A-0029-0000-0001-0024";member.relationId=array.relationId;member.lid=new long[]{41,0,1,36};member.actualValue="42.5";member.lastUpdateTime=123;
+            array.children.add(member);HashMap<String,DBValue> index=new HashMap<>();index.put(array.memAddress,array);index.put(member.memAddress,member);session.updateHashMap(index);
+            session.peekItem=array;session.activePeekItem=array;
+            PLCS7PlusConn connection=new PLCS7PlusConn(session,"error-test","127.0.0.1",(short)5);
+            S7CommPlusPacket.ItemAddress[] request=connection.getItemAddressArr(new ArrayList<>(Arrays.asList(array)),true);
+            check(request.length==1&&Arrays.equals(request[0].lids,new long[]{41}),"UDT array request remains unchanged");
+            connection.connectionState=PLCS7PlusConn.ConnectionState.V3_GET_MULTIVARIABLE_PEEK_SENT;
+            process.invoke(connection,packet);
+            check(session.lastException.equals(expected)&&session.lastPackedInspection.get("error").equals(expected)&&array.packedInspection==session.lastPackedInspection,"Peek rejection reaches the selected object's UI inspection and session error");
+            check(session.peekItem==null&&session.activePeekItem==null&&session.beginSignalRead()==null,"Rejected Peek is cleared without retrying or queueing element batches");
+            check(session.connected&&connection.connectionState==PLCS7PlusConn.ConnectionState.V3_GET_MULTIVARIABLE_RECEIVED,"A refused Peek leaves the connection usable");
+            check(member.actualValue.equals("42.5")&&member.lastUpdateTime==123,"A refusal does not publish diagnostic bytes as fresh values");
+
+            session.peekItem=member;session.activePeekItem=array;connection.connectionState=PLCS7PlusConn.ConnectionState.V3_GET_MULTIVARIABLE_PEEK_SENT;
+            process.invoke(connection,packet);
+            check(session.peekItem==member&&session.activePeekItem==null,"A newer queued Peek survives the previous Peek's failure");session.peekItem=null;
+            CompletableFuture<Object> read=session.readSignals(new ArrayList<>(Arrays.asList(member)));session.beginSignalRead();
+            connection.connectionState=PLCS7PlusConn.ConnectionState.V3_GET_MULTIVARIABLE_SIGNAL_SENT;process.invoke(connection,packet);
+            try {read.get();throw new AssertionError("PLC refusal accepted as a successful snapshot");}
+            catch(ExecutionException failure) {check(failure.getCause().getMessage().equals(expected),"API snapshot receives the real PLC error");}
+            check(session.beginSignalRead()==null,"Failed API read leaves no extra requests queued");
+            CompletableFuture<Object> next=session.readSignals(new ArrayList<>(Arrays.asList(member)));session.beginSignalRead();
+            S7CommPlusPacket success=response();success.rootObject.add(new S7CommPlusPacket.Attribute(1,new S7CommPlusPacket.RealValue(125.5f)));session.finishSignalRead(success,null);
+            check(next.isDone()&&!next.isCompletedExceptionally()&&member.actualValue.equals("125.5"),"Following reads still complete normally");
+        }
+        S7CommPlusPacket unknown=parseCapturedArray(java.util.HexFormat.of().parseHex("320000054c0000000434010072030000"));
+        check(unknown.getMultiVariableError().equals("PLC rejected variable read (0x0000000000000001)"),"Unknown rejection codes are surfaced without inventing a description");
+        check(Arrays.equals(capture,original),"Raw error response remains unchanged");
     }
 
     private static S7CommPlusPacket.NativeArrayValue nativeArray(int type, int count, byte[] payload) throws Exception {

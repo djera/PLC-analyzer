@@ -550,6 +550,10 @@ test('native REAL and integer arrays decode captured Peek responses and map ever
   assert.match(run(java('java'),[...javaOptions,'-cp',classpath,'SignalApiTest','native-arrays']),/Captured REAL array Peek, native numeric arrays, signed values, STRING compatibility and count validation passed/);
 });
 
+test('PLC Invalid meta type is surfaced without decoding diagnostics or batching the array', () => {
+  assert.match(run(java('java'),[...javaOptions,'-cp',classpath,'SignalApiTest','plc-read-error']),/Captured Invalid meta type surfaces on Peek and API reads without value decoding, batching or reconnecting passed/);
+});
+
 test('optimized instance DB prefix uses the envelope type and preserves eight-byte and direct formats', () => {
   assert.match(run(java('java'),[...javaOptions,'-cp',classpath,'SignalApiTest','optimized-instance-prefix']),/Generic optimized instance headers, captured whole-DB Peek and unchanged raw payload passed/);
 });

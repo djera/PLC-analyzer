@@ -355,6 +355,20 @@ public class Session extends RealtimeSerializable implements Serializable, WebSt
         capturePackedInspection(timer, response, true);
     }
 
+    public void capturePeekError(DBValue value, String message) {
+        lastException = message;
+        if (value == null) return;
+        Map<String, Object> inspection = new LinkedHashMap<>();
+        inspection.put("ip", ip); inspection.put("memAddress", value.memAddress);
+        inspection.put("capturedAt", System.currentTimeMillis());
+        inspection.put("status", "Peek failed"); inspection.put("error", message);
+        Map<String, Object> captured = Collections.unmodifiableMap(inspection);
+        packedInspections().put(value.memAddress, captured);
+        value.packedInspection = captured;
+        for (DataBlock block : dbList) if (Objects.equals(block.memAddress, value.memAddress)) block.packedInspection = captured;
+        lastPackedInspection = captured;
+    }
+
     public static Boolean packedLayout(DBValue value, S7CommPlusPacket.S7Value response) {
         if (value.lid == null || value.lid.length != 0) return null;
         return DataBlock.detectOptimizedLayout(response);
