@@ -349,6 +349,17 @@ IEC_TIMER inspection: library-only timer DBs and timer members show packed-only 
 
 `POST /api/multiSignalTrace` reads 1–100 signal addresses from one PLC session in a single queued batch. Send JSON `{ "ip": "10.9.250.88", "memAddresses": ["00000050-0BC9", "00000052-000E"] }`. Duplicate addresses are read once. The response is `{ "ip": "...", "readings": { "address": { "actualValue": "true", "lastUpdateTime": 1794050000000 } } }`; values are strings decoded according to the PLC address book, including BOOL and REAL. `readings` can be passed directly into `captureSnapshot`.
 
+Add `?names=true` to resolve qualified DB/member names instead of memory addresses:
+
+```json
+{
+  "ip": "10.12.22.10",
+  "memAddresses": ["\"OP_XC\".LUT_Mode", "\"OP_XC\".PC_data_on"]
+}
+```
+
+In this mode, `readings` is keyed by the requested names. Unquoted identifiers (`OP_XC.LUT_Mode`), nested members and literal array indices (`"OP_XC".Rows[0].Ready`) are supported. Lookup is case-sensitive, uses existing flat-list entries from the address book, and skips interface organization sections such as `Static`. Unknown names return 404, malformed or ambiguous names return 400, and aliases of the same member share one physical read. Omitting `names`, or using `names=false`, retains the memory-address request and response format.
+
 Each request waits for fresh PLC readings, with a 10-second timeout. Invalid/empty/oversized requests return 400, unknown sessions or signals return 404, disconnected or failed reads return 503, and timeouts return 504. Poll again after the previous request finishes to avoid accumulating requests. The batch does not guarantee all values belong to the same PLC scan.
 
 `GET /api/ladder-renderer` serves a standalone ES module with the same gate execution and SVG rendering logic as the Java core. It does not require a PLC session. Cross-origin module imports are supported.

@@ -28,6 +28,9 @@ public final class SignalApiTest {
     private static void check(boolean condition, String message) { if (!condition) throw new AssertionError(message); }
 
     public static void main(String[] args) throws Exception {
+        if (args.length > 0 && args[0].equals("named-batch")) {
+            namedBatch(); System.out.println("Named multi-trace lookup, readings, aliases, validation and cancellation passed"); return;
+        }
         if (args.length > 0 && args[0].equals("packed-batch")) {
             packedBatch(); System.out.println("Packed batch tests passed"); return;
         }
@@ -571,6 +574,69 @@ public final class SignalApiTest {
         }
     }
 
+    private static DBValue container(String name, DBValue... children) {
+        DBValue value=new DBValue();value.name=name;value.type=DBValue.DBValueType.STRUCT;
+        value.children=new ArrayList<>(Arrays.asList(children));return value;
+    }
+
+    private static String namedBody(String... names) {
+        JsonObject body=new JsonObject();body.addProperty("ip","test-plc");JsonArray entries=new JsonArray();
+        for(String name:names)entries.add(name);body.add("memAddresses",entries);return GSON.toJson(body);
+    }
+
+    private static void namedBatch() throws Exception {
+        Session session=new Session();session.ip="test-plc";session.connected=true;
+        DBValue mode=value("mode-address",1,"DB19.DBX0.0"),online=value("online-address",2,"DB19.DBX0.1");
+        mode.name="LUT_Mode";online.name="PC_data_on";
+        DBValue ready=value("ready-address",3,"DB19.DBX1.0");ready.name="Ready";
+        DBValue array=container("Rows",container("[0]",ready));array.type=DBValue.DBValueType.ARRAY;
+        DBValue dot=value("dot-address",4,"DB20.DBX0.0");dot.name="alpha.beta";
+        DBValue temp=value("temp-address",5,"DB19.DBX2.0");temp.name="Scratch";
+        DataBlock block=new DataBlock(19,"OP_XC",new ArrayList<>(Arrays.asList(container("Static",mode,online,array),container("Temp",temp))),19);
+        session.dbList.add(block);session.dbList.add(new DataBlock(20,"Odd.DB",new ArrayList<>(Arrays.asList(dot)),20));
+        HashMap<String,DBValue> index=new HashMap<>();for(DBValue v:Arrays.asList(mode,online,ready,dot,temp))index.put(v.memAddress,v);session.updateHashMap(index);
+        check(SignalNameResolver.resolve(session,"\"OP_XC\".LUT_Mode")==mode,"Quoted DB name resolves its actual flat-list member");
+        check(SignalNameResolver.resolve(session,"OP_XC.\"PC_data_on\"")==online,"Quoted member resolves");
+        check(SignalNameResolver.resolve(session,"OP_XC.lut_mode")==null,"Name lookup preserves PLC identifier case");
+        check(SignalNameResolver.resolve(session,"OP_XC.Rows[0].Ready")==ready,"Nested array member resolves");
+        check(SignalNameResolver.resolve(session,"\"Odd.DB\".\"alpha.beta\"")==dot,"Quoted dots are part of identifiers");
+        check(SignalNameResolver.resolve(session,"Odd.DB.alpha.beta")==null,"Unquoted dots must not alias quoted identifiers");
+        check(SignalNameResolver.resolve(session,"OP_XC.Scratch")==null,"Temp members cannot alias instance storage");
+        for(String invalid:new String[]{"OP_XC.","\"OP_XC.LUT_Mode","OP_XC.Rows[#i].Ready","OP_XC..LUT_Mode"}) {
+            try{SignalNameResolver.resolve(session,invalid);throw new AssertionError("Invalid name accepted: "+invalid);}catch(IllegalArgumentException expected){}
+        }
+        SessionManager manager=new SessionManager(null);manager.sessions.put(session.ip,session);ApiServlet servlet=new ApiServlet(()->manager);
+        Map<String,String> names=Collections.singletonMap("names","true");
+        String first="\"OP_XC\".LUT_Mode",second="\"OP_XC\".PC_data_on",alias="OP_XC.\"LUT_Mode\"";
+        Exchange exchange=call(servlet,"/multiSignalTrace",namedBody(first,second,alias,first),names);
+        check(exchange.status==200&&!exchange.completed,"Named batch waits for fresh acquisition");
+        check(session.beginSignalRead().equals(Arrays.asList(mode,online)),"Aliases and duplicates share one physical read");
+        session.finishSignalRead(response(true,false),null);
+        JsonObject readings=exchange.json().getAsJsonObject("readings");
+        check(exchange.completed&&readings.size()==3,"Each unique requested name gets a result");
+        check(readings.getAsJsonObject(first).get("actualValue").getAsString().equals("true"),"Named BOOL value returned");
+        check(readings.getAsJsonObject(second).get("actualValue").getAsString().equals("false"),"Second name is tied to the correct value");
+        check(readings.get(first).equals(readings.get(alias)),"Aliases share identical value and capture time");
+        check(!readings.has(mode.memAddress),"Named-mode result keys do not require internal addresses");
+        Exchange addresses=call(servlet,"/multiSignalTrace",namedBody(mode.memAddress,online.memAddress),Collections.singletonMap("names","false"));
+        check(session.beginSignalRead().equals(Arrays.asList(mode,online)),"Default address batch remains unchanged");
+        session.finishSignalRead(response(false,true),null);
+        check(addresses.json().getAsJsonObject("readings").has(mode.memAddress),"Default result is keyed by memory addresses");
+        check(call(servlet,"/multiSignalTrace",namedBody(first)).status==404,"Names require the query flag");
+        check(call(servlet,"/multiSignalTrace",namedBody(first,"OP_XC.missing"),names).status==404&&session.beginSignalRead()==null,"Unknown names fail before any read is queued");
+        check(call(servlet,"/multiSignalTrace",namedBody(first),Collections.singletonMap("names","invalid")).status==400,"Invalid query option rejected");
+        DBValue duplicate=value("other-mode",6,"DB21.DBX0.0");duplicate.name="LUT_Mode";index.put(duplicate.memAddress,duplicate);session.updateHashMap(index);
+        DataBlock duplicateDb=new DataBlock(21,"OP_XC",new ArrayList<>(Arrays.asList(duplicate)),21);session.dbList.add(duplicateDb);
+        Exchange ambiguous=call(servlet,"/multiSignalTrace",namedBody(first),names);
+        check(ambiguous.status==400&&ambiguous.body.toString().contains("Ambiguous signal name"),"Ambiguous DB names are rejected, never guessed");
+        session.dbList.remove(duplicateDb);
+        Exchange timeout=call(servlet,"/multiSignalTrace",namedBody(first),names);
+        timeout.listener.onTimeout(new AsyncEvent(timeout.async));
+        check(timeout.status==504&&timeout.completed&&session.beginSignalRead()==null,"Named HTTP timeout cancels the original queued read");
+        session.connected=false;
+        check(call(servlet,"/multiSignalTrace",namedBody(first),names).status==503,"Named batches respect PLC connection state");
+    }
+
     private static DBValue value(String address, long lid, String offset) {
         DBValue result = new DBValue(); result.name = address; result.memAddress = address;
         result.lid = new long[] { lid }; result.relationId = 17; result.type = DBValue.DBValueType.BOOL;
@@ -711,7 +777,11 @@ public final class SignalApiTest {
     }
 
     private static Exchange call(ApiServlet servlet, String path, String body) throws Exception {
-        Exchange exchange = new Exchange(path, body);
+        return call(servlet,path,body,Collections.emptyMap());
+    }
+
+    private static Exchange call(ApiServlet servlet, String path, String body, Map<String,String> query) throws Exception {
+        Exchange exchange = new Exchange(path, body, query);
         Method method = ApiServlet.class.getDeclaredMethod("doPost", HttpServletRequest.class, HttpServletResponse.class);
         method.setAccessible(true); method.invoke(servlet, exchange.request, exchange.response); return exchange;
     }
@@ -723,6 +793,9 @@ public final class SignalApiTest {
         final HttpServletRequest request;
         final HttpServletResponse response;
         Exchange(String path, String input) {
+            this(path,input,Collections.emptyMap());
+        }
+        Exchange(String path, String input, Map<String,String> query) {
             async = proxy(AsyncContext.class, (p, method, args) -> {
                 switch (method.getName()) {
                     case "start": ((Runnable) args[0]).run(); break;
@@ -734,6 +807,7 @@ public final class SignalApiTest {
             request = proxy(HttpServletRequest.class, (p, method, args) -> {
                 switch (method.getName()) {
                     case "getPathInfo": return path;
+                    case "getParameter": return query.get((String)args[0]);
                     case "getReader": return new BufferedReader(new StringReader(input));
                     case "startAsync": return async;
                 }

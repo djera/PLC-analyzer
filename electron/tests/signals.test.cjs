@@ -49,6 +49,7 @@ test.before(async () => {
   if (fs.existsSync(path.join(wiredIba, 'ladder.generated.js'))) installedRenderer = wiredModule('ladder.generated.js');
   run(java('javac'), ['-encoding', 'UTF-8', '-cp', classpath, '-d', output, '-sourcepath', output,
     'src/djera/analyzer/program/LadderRenderer.java', 'src/djera/session/manager/SignalExplorer.java',
+    'src/djera/session/manager/SignalNameResolver.java',
     'src/djera/session/manager/Session.java', 'src/djera/session/manager/ProgramCallContext.java', 'src/djera/control/http/ApiServlet.java',
     'src/djera/session/manager/SessionManager.java', 'src/djera/analyzer/models/DBValue.java',
     'src/djera/analyzer/models/Device.java',
@@ -539,6 +540,10 @@ test('indexed operands include earlier local index assignments without prefix co
 
 test('multiSignalTrace returns raw bytes for packed roots and UDT structures alongside scalars', () => {
   assert.match(run(java('java'),[...javaOptions,'-cp',classpath,'SignalApiTest','packed-batch']),/Packed batch tests passed/);
+});
+
+test('multiSignalTrace names mode resolves qualified paths and returns fresh readings under requested names', () => {
+  assert.match(run(java('java'),[...javaOptions,'-cp',classpath,'SignalApiTest','named-batch']),/Named multi-trace lookup, readings, aliases, validation and cancellation passed/);
 });
 
 test('machine data export releases the session monitor during local trace evaluation', () => {

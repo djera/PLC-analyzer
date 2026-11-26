@@ -5,6 +5,7 @@ import java.io.InputStreamReader;
 import java.io.Reader;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
+import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
@@ -314,6 +315,12 @@ public final class ApiServlet extends HttpServlet {
         if (manager == null) { error(response, 503, "Session manager is not ready"); return; }
         Session session;
         ArrayList<DBValue> values = new ArrayList<>();
+        String namesOption = request.getParameter("names");
+        boolean byName = "true".equalsIgnoreCase(namesOption);
+        if (namesOption != null && !byName && !"false".equalsIgnoreCase(namesOption)) {
+            error(response, 400, "names must be true or false"); return;
+        }
+        Map<String, String> requestedNames = byName ? new LinkedHashMap<>() : null;
         try {
             JsonObject payload = gson.fromJson(request.getReader(), JsonObject.class);
             String ip = payload.get("ip").getAsString().trim();
@@ -325,9 +332,13 @@ public final class ApiServlet extends HttpServlet {
             for (JsonElement entry : addresses) {
                 if (!entry.isJsonPrimitive() || !entry.getAsJsonPrimitive().isString() || entry.getAsString().trim().isEmpty()) throw new IllegalArgumentException();
                 String address = entry.getAsString().trim();
-                if (!seen.add(address)) continue;
-                DBValue value = session.findSignal(address);
+                if (byName && requestedNames.containsKey(address)) continue;
+                DBValue value;
+                try { value = byName ? djera.session.manager.SignalNameResolver.resolve(session, address) : session.findSignal(address); }
+                catch (IllegalArgumentException error) { error(response, 400, error.getMessage()); return; }
                 if (value == null) { error(response, 404, "Unknown signal: " + address); return; }
+                if (byName) requestedNames.put(address, value.memAddress);
+                if (!seen.add(value.memAddress)) continue;
                 values.add(value);
             }
         } catch (RuntimeException e) {
@@ -337,11 +348,16 @@ public final class ApiServlet extends HttpServlet {
         try { read = session.readSignals(values); }
         catch (IllegalArgumentException e) { error(response, 400, e.getMessage()); return; }
         catch (IllegalStateException e) { error(response, 503, e.getMessage()); return; }
-        completeSignalRead(request, response, read, false, session.ip);
+        completeSignalRead(request, response, read, false, session.ip, requestedNames);
     }
 
     private void completeSignalRead(HttpServletRequest request, HttpServletResponse response,
             CompletableFuture<Object> read, boolean explore, String batchIp) {
+        completeSignalRead(request, response, read, explore, batchIp, null);
+    }
+
+    private void completeSignalRead(HttpServletRequest request, HttpServletResponse response,
+            CompletableFuture<Object> read, boolean explore, String batchIp, Map<String, String> requestedNames) {
         AsyncContext async = request.startAsync();
         AtomicBoolean finished = new AtomicBoolean();
         async.setTimeout(explore ? 20000 : 10000);
@@ -368,7 +384,14 @@ public final class ApiServlet extends HttpServlet {
                 } else if (batchIp != null) {
                     JsonObject body = new JsonObject();
                     body.addProperty("ip", batchIp);
-                    body.add("readings", gson.toJsonTree(result));
+                    JsonObject readings = gson.toJsonTree(result).getAsJsonObject();
+                    if (requestedNames != null) {
+                        JsonObject namedReadings = new JsonObject();
+                        for (Map.Entry<String, String> entry : requestedNames.entrySet())
+                            namedReadings.add(entry.getKey(), readings.get(entry.getValue()));
+                        readings = namedReadings;
+                    }
+                    body.add("readings", readings);
                     gson.toJson(body, response.getWriter());
                 } else {
                     JsonObject body = new JsonObject();
