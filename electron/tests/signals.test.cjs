@@ -550,7 +550,7 @@ test('multiSignalTrace resolves and reads USINT members in display_DTL structure
   assert.match(run(java('java'),[...javaOptions,'-cp',classpath,'SignalApiTest','usint-array']),/USINT structure array discovery, named lookup and fresh acquisition passed/);
 });
 
-test('multiSignalTrace names mode resolves qualified paths and returns fresh readings under requested names', () => {
+test('multiSignalTrace names mode resolves qualified paths, escaped quotes and global tags with fresh readings', () => {
   assert.match(run(java('java'),[...javaOptions,'-cp',classpath,'SignalApiTest','named-batch']),/Named multi-trace lookup, readings, aliases, validation and cancellation passed/);
 });
 

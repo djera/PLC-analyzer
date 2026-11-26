@@ -767,7 +767,51 @@ public final class SignalApiTest {
         check(day.lastUpdateTime>0&&month.lastUpdateTime==day.lastUpdateTime,"USINT readings receive fresh acquisition timestamps");
     }
 
+    private static void escapedAndGlobalNames() throws Exception {
+        Session session=new Session();session.ip="test-plc";session.connected=true;
+        HashMap<String,DBValue> index=new HashMap<>();
+        String ident="""
+            {"IdentContainer":{"Ident":{"@Name":"h-Waste-ON","@LID":"635","SimpleType":"Bool",
+              "Access":{"SimpleAccess":{"@Range":"Output","@ByteNumber":"601","@BitNumber":"5","@Width":"Bit"}}
+            }}}
+            """;
+        ArrayList<DBValue> globals=SessionManager.parseFromJson(new ArrayList<>(Arrays.asList(new ObjectMapper().readTree(ident))),0,81,index);
+        session.dbList.add(new DataBlock(0,"Output",globals,81));DBValue global=globals.get(0);
+        DBValue infeed=value("infeed",11,"DB47.DBW0");infeed.name="infeed_board_nr";infeed.type=DBValue.DBValueType.INT;
+        DBValue counter=value("counter",24,"DB79.DBW0");counter.name="Counter";counter.type=DBValue.DBValueType.INT;
+        session.dbList.add(new DataBlock(47,"0_Data",new ArrayList<>(Arrays.asList(infeed)),47));
+        session.dbList.add(new DataBlock(79,"Com XC -> PC",new ArrayList<>(Arrays.asList(container("HmiEvent",counter))),79));
+        DBValue slash=value("slash",1,"DB80.DBX0.0");slash.name="Flag";
+        session.dbList.add(new DataBlock(80,"Trailing\\",new ArrayList<>(Arrays.asList(slash)),80));
+        for(DBValue value:Arrays.asList(infeed,counter,slash))index.put(value.memAddress,value);session.updateHashMap(index);
+        String first="\"0_Data\".infeed_board_nr",second="\"Com XC -> PC\".HmiEvent.Counter";
+        String escaped=first.replace("\"","\\\""),doubleEscaped=first.replace("\"","\\\\\"");
+        String escapedSecond=second.replace("\"","\\\""),quotedGlobal="\"h-Waste-ON\"",escapedGlobal=quotedGlobal.replace("\"","\\\"");
+        check(SignalNameResolver.resolve(session,escaped)==infeed&&SignalNameResolver.resolve(session,doubleEscaped)==infeed,"Extra escaping around identifier quotes is accepted");
+        check(SignalNameResolver.resolve(session,escapedSecond)==counter,"Escaped DB names with spaces and arrows retain nested member lookup");
+        check(SignalNameResolver.resolve(session,"h-Waste-ON")==global&&SignalNameResolver.resolve(session,escapedGlobal)==global,"Quoted, unquoted and escaped global names use the real controller-area value");
+        check(global.controllerArea&&global.memAddress.equals("00000051-027B"),"Global output identity is preserved without inventing a DB address");
+        check(SignalNameResolver.resolve(session,"\"Trailing\\\".Flag")==slash,"Already-valid PLC names retain literal backslashes");
+        check(SignalNameResolver.resolve(session,"Counter")==null,"Unqualified names do not accidentally match DB members");
+        check(SignalNameResolver.resolve(session,"h-waste-on")==null,"Global names preserve identifier case");
+        SessionManager manager=new SessionManager(null);manager.sessions.put(session.ip,session);
+        Exchange exchange=call(new ApiServlet(()->manager),"/multiSignalTrace",namedBody(first,escaped,doubleEscaped,escapedSecond,"h-Waste-ON",quotedGlobal,escapedGlobal),Collections.singletonMap("names","true"));
+        check(session.beginSignalRead().equals(Arrays.asList(infeed,counter,global)),"Escaped aliases and global aliases share one physical read");
+        S7CommPlusPacket packet=response();packet.rootObject.add(new S7CommPlusPacket.Attribute(1,new S7CommPlusPacket.UIntValue(9)));
+        packet.rootObject.add(new S7CommPlusPacket.Attribute(2,new S7CommPlusPacket.UIntValue(7)));
+        packet.rootObject.add(new S7CommPlusPacket.Attribute(3,new S7CommPlusPacket.BoolValue(true)));
+        session.finishSignalRead(packet,null);JsonObject result=exchange.json(),readings=result.getAsJsonObject("readings");
+        check(exchange.completed&&readings.size()==7&&result.getAsJsonArray("errors").isEmpty(),"Every submitted spelling receives a named reading without lookup errors");
+        check(readings.get(first).equals(readings.get(escaped))&&readings.get(first).equals(readings.get(doubleEscaped)),"Response keys retain submitted escaped spellings with identical readings");
+        check(readings.getAsJsonObject(escapedSecond).get("actualValue").getAsString().equals("7")&&readings.getAsJsonObject(escapedGlobal).get("actualValue").getAsString().equals("true"),"Nested and global values stay tied to their correct input names");
+        DBValue duplicate=value("other-global",2,"601.5");duplicate.name=global.name;duplicate.controllerArea=true;index.put(duplicate.memAddress,duplicate);
+        session.updateHashMap(index);session.dbList.add(new DataBlock(0,"Other area",new ArrayList<>(Arrays.asList(duplicate)),82));
+        try { SignalNameResolver.resolve(session,quotedGlobal);throw new AssertionError("Ambiguous globals must not be guessed"); }
+        catch(IllegalArgumentException expected) { check(expected.getMessage().contains("Ambiguous"),"Ambiguous globals are reported"); }
+    }
+
     private static void namedBatch() throws Exception {
+        escapedAndGlobalNames();
         Session session=new Session();session.ip="test-plc";session.connected=true;
         DBValue mode=value("mode-address",1,"DB19.DBX0.0"),online=value("online-address",2,"DB19.DBX0.1");
         mode.name="LUT_Mode";online.name="PC_data_on";

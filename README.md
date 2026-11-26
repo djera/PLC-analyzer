@@ -351,7 +351,7 @@ IEC_TIMER inspection: library-only timer DBs and timer members show packed-only 
 
 Native Siemens DTL members (type RID `0x02000043`) are indexed as `DTL` and return `actualValue` as `YYYY-MM-DDTHH:mm:ss.nnnnnnnnn`, for example `2026-11-26T14:30:45.123456789`. The value preserves all nine nanosecond digits and has no timezone suffix because DTL contains calendar fields without a timezone. Single-signal reads and scalar peeks use the same format; standard and optimized packed DB reads also decode DTL members. Invalid dates or unsupported DTL payloads return `UNKNOWN`; multi-trace additionally lists the signal in `errors` while retaining other readings. A custom structure named `display_DTL` is resolved from its declared members; the name alone does not make it a native DTL. Rebuild the Java core and refresh the PLC address book to index previously omitted native DTL members.
 
-Add `?names=true` to resolve qualified DB/member names instead of memory addresses:
+Add `?names=true` to resolve qualified DB/member names or global PLC tag names instead of memory addresses:
 
 ```json
 {
@@ -361,6 +361,8 @@ Add `?names=true` to resolve qualified DB/member names instead of memory address
 ```
 
 In this mode, `readings` is keyed by the requested names. Unquoted identifiers (`OP_XC.LUT_Mode`), nested members and literal array indices (`"OP_XC".Rows[0].Ready`) are supported. Lookup is case-sensitive, uses existing flat-list entries from the address book, and skips interface organization sections such as `Static`. Aliases of the same member share one physical read. Omitting `names`, or using `names=false`, retains memory-address result keys.
+
+Global tags such as `"h-Waste-ON"` (or unquoted `h-Waste-ON`) resolve directly from the existing input/output/marker-area entries. Unqualified names do not search arbitrary DB members, and ambiguous matches are reported as errors. Names containing extra backslashes before identifier quotes are also accepted; the response retains the exact submitted spelling as its key. Already-valid PLC identifier syntax, including literal backslashes, is preserved.
 
 Unknown, ambiguous, malformed or unreadable entries are omitted from `readings` and listed in `errors`, for example `{ "signal": "missing-address", "error": "Unknown signal: missing-address" }`. Known signals are still acquired and returned with HTTP 200. If every entry fails lookup/validation, the response contains empty `readings` and all errors without starting a PLC read. Structural request errors (such as an empty array) return 400; an unknown PLC session returns 404. Disconnected or failed PLC reads return 503, and timeouts return 504. The HTTP timeout allows 10 seconds per internal batch, and cancellation discards the remaining batches. Each reading retains its own acquisition timestamp; different batches need not belong to the same PLC scan. Poll again after the previous request finishes to avoid accumulating requests.
 
