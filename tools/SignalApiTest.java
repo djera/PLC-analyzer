@@ -28,6 +28,9 @@ public final class SignalApiTest {
     private static void check(boolean condition, String message) { if (!condition) throw new AssertionError(message); }
 
     public static void main(String[] args) throws Exception {
+        if (args.length > 0 && args[0].equals("retained-db")) {
+            retainedDb(); System.out.println("DB97 HW_IO discovery, retained and volatile member routing, inheritance and standard/direct regressions passed"); return;
+        }
         if (args.length > 0 && args[0].equals("plc-read-error")) {
             plcReadError(); System.out.println("Captured Invalid meta type surfaces on Peek and API reads without value decoding, batching or reconnecting passed"); return;
         }
@@ -801,7 +804,7 @@ public final class SignalApiTest {
             DBValue field=flat.stream().filter(v->v.memAddress.equals(entry.getKey())).findFirst().get();
             java.nio.ByteBuffer.wrap(changed).order(java.nio.ByteOrder.LITTLE_ENDIAN).putFloat(4+Integer.parseInt(field.reportedOffset)/8,Float.parseFloat(entry.getValue()));
         }
-        S7CommPlusPacket modified=response();modified.rootObject.add(new S7CommPlusPacket.Attribute(1,instanceEnvelope(0x93000008L,changed)));
+        S7CommPlusPacket modified=response();modified.rootObject.add(new S7CommPlusPacket.Attribute(1,replaceDataSections(response,Collections.singletonMap(5L,changed))));
         session.updatePackedVariables(null,modified,flat);
         for(Map.Entry<String,String> entry:sentinels.entrySet())check(index.get(entry.getKey()).actualValue.equals(entry.getValue()),"Numeric fields across the whole DB share the corrected origin: "+entry.getKey());
         CompletableFuture<Object> read=session.readSignals(new ArrayList<>(Arrays.asList(root)));session.beginSignalRead();session.finishSignalRead(packet,null);
@@ -834,6 +837,95 @@ public final class SignalApiTest {
 
     private static void optimizedDB63() throws Exception {
         optimizedDB63(true);
+    }
+
+    private static S7CommPlusPacket.MultiVarStructValue replaceDataSections(S7CommPlusPacket.MultiVarStructValue original, Map<Long,byte[]> replacements) throws Exception {
+        List<S7CommPlusPacket.S7Value> parts=new ArrayList<>();
+        for(S7CommPlusPacket.S7Value value:original.getChildren()) {
+            if(replacements.containsKey(value.idNumber)) {
+                byte[] bytes=replacements.get(value.idNumber);if(bytes==null)continue;
+                S7CommPlusPacket.BlobValue blob=new S7CommPlusPacket.BlobValue(0,bytes);blob.idNumber=value.idNumber;parts.add(blob);
+            } else parts.add(value);
+        }
+        Constructor<S7CommPlusPacket.MultiVarStructValue> constructor=S7CommPlusPacket.MultiVarStructValue.class.getDeclaredConstructor(int.class,int.class,long.class,List.class,byte[].class);
+        constructor.setAccessible(true);return constructor.newInstance(0,1,1533L,parts,new byte[0]);
+    }
+
+    private static void retainedDb() throws Exception {
+        byte[] capture=readHexFixture("db97-master-response.hex"),unchanged=capture.clone();
+        S7CommPlusPacket packet=S7CommPlusPacket.parseTcpPayload(Arrays.copyOfRange(capture,40,capture.length));
+        S7CommPlusPacket.MultiVarStructValue envelope=(S7CommPlusPacket.MultiVarStructValue)packet.rootObject.attributes.get(0).value;
+        ArrayList<JsonNode> documents=new ArrayList<>();new ObjectMapper().readTree(new File("electron/tests/fixtures/db97-master-interface.json")).forEach(documents::add);
+        HashMap<String,DBValue> index=new HashMap<>();ArrayList<DBValue> fields=SessionManager.parseFromJson(documents,97,0x8a0e0061L,index);
+        DBValue hw=index.get("8A0E0061-0009"),allow=index.get("8A0E0061-0034");
+        check(DBValue.DBValueType.fromRid("0x02000095")==DBValue.DBValueType.WORD&&hw!=null&&hw.type==DBValue.DBValueType.WORD&&hw.readable,"HW_IO is discovered as an independently readable unsigned sixteen-bit hardware identifier");
+        check(Boolean.TRUE.equals(hw.retained)&&Boolean.FALSE.equals(allow.retained),"Captured Remanence selects retained HW_IO and volatile Excenter-FeedAllw");
+        DBValue root=new DBValue();root.type=DBValue.DBValueType.STRUCT;root.children=fields;root.memAddress="8A0E0061";root.lid=new long[0];root.relationId=0x8a0e0061L;root.readable=true;index.put(root.memAddress,root);
+        ArrayList<DBValue> flat=DBValue.flattenChildren(root);
+        check(flat.size()==48&&flat.stream().filter(v->Boolean.TRUE.equals(v.retained)).count()==47,"Flattened layout preserves the 47 retained fields and one volatile field");
+        Session session=new Session();session.ip="test-plc";session.connected=true;session.updateHashMap(index);
+        DataBlock block=new DataBlock(97,"M-Master",fields,root.relationId);block.optimized=true;session.updateDbList(new ArrayList<>(Arrays.asList(block)));
+        session.peekItem=root;session.activePeekItem=root;
+        PLCS7PlusConn connection=new PLCS7PlusConn(session,"db97-test","127.0.0.1",(short)5);connection.connectionState=PLCS7PlusConn.ConnectionState.V3_GET_MULTIVARIABLE_PEEK_SENT;
+        Method process=PLCS7PlusConn.class.getDeclaredMethod("processV3",S7CommPlusPacket.class);process.setAccessible(true);process.invoke(connection,packet);
+        check(session.lastException.isEmpty()&&session.peekItem==null&&hw.actualValue.equals("0")&&allow.actualValue.equals("false"),"Real DB97 Peek decodes both data sections without a payload bounds failure");
+        check(flat.stream().allMatch(v->index.get(v.memAddress).lastUpdateTime>0),"All 48 DB97 fields receive fresh values");
+        check(root.packedInspection.get("packedDataOffset").equals(0),"DB97 volatile offsets already account for their type header");
+
+        Map<Long,byte[]> sections=new HashMap<>();
+        for(S7CommPlusPacket.S7Value value:envelope.getChildren())if(value instanceof S7CommPlusPacket.BlobValue blob)sections.put(value.idNumber,blob.getValue().clone());
+        check(sections.get(4L).length==108&&sections.get(5L).length==6,"Captured DB97 has distinct 108-byte retained and six-byte volatile images");
+        java.nio.ByteBuffer retained=java.nio.ByteBuffer.wrap(sections.get(4L)).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+        retained.putShort(Integer.parseInt(hw.reportedOffset)/8,(short)0xabcd);
+        DBValue real=flat.stream().filter(v->v.type==DBValue.DBValueType.REAL&&v.reportedOffset.equals("0")).findFirst().get();
+        retained.putFloat(0,12.5f);
+        DBValue switchOn=index.get("8A0E0061-000A");sections.get(4L)[Integer.parseInt(switchOn.reportedOffset)/8]=1;
+        sections.get(5L)[Integer.parseInt(allow.reportedOffset)/8]=1;
+        S7CommPlusPacket modified=response();modified.rootObject.add(new S7CommPlusPacket.Attribute(1,replaceDataSections(envelope,sections)));
+        session.updatePackedVariables(null,modified,flat);
+        check(session.lastException.isEmpty()&&hw.actualValue.equals("43981")&&index.get(real.memAddress).actualValue.equals("12.5")&&switchOn.actualValue.equals("true")&&allow.actualValue.equals("true"),"Nonzero retained WORD/REAL/BOOL and volatile BOOL verify section selection, unsigned values and little-endian decoding");
+        CompletableFuture<Object> read=session.readSignals(new ArrayList<>(Arrays.asList(root)));session.beginSignalRead();session.finishSignalRead(modified,null);
+        JsonObject sample=GSON.toJsonTree(read.get()).getAsJsonObject().getAsJsonObject(root.memAddress);
+        check(!sample.has("decodingError")&&sample.getAsJsonArray("members").size()==48,"Multi-trace uses the same mixed-section decoder");
+        JsonObject hwSample=null;for(JsonElement member:sample.getAsJsonArray("members"))if(member.getAsJsonObject().get("memAddress").getAsString().equals(hw.memAddress))hwSample=member.getAsJsonObject();
+        check(hwSample!=null&&hwSample.get("actualValue").getAsString().equals("43981"),"HW_IO API member reading agrees with Peek");
+
+        Method decode=Session.class.getDeclaredMethod("decodePackedResponse",S7CommPlusPacket.S7Value.class,ArrayList.class);decode.setAccessible(true);
+        Map<Long,byte[]> missing=new HashMap<>();missing.put(4L,null);
+        try {decode.invoke(null,replaceDataSections(envelope,missing),flat);throw new AssertionError("Missing retained section accepted");}
+        catch(InvocationTargetException expected) {check(expected.getCause().getMessage().contains("Retained DB data section is missing"),"Missing retained bytes do not fall back to volatile data");}
+
+        ArrayList<DBValue> one=new ArrayList<>(Arrays.asList(hw));
+        byte[] headerOnly=Arrays.copyOf(sections.get(5L),4);
+        Map<Long,byte[]> retainedOnly=new HashMap<>();retainedOnly.put(5L,headerOnly);
+        S7CommPlusPacket.MultiVarStructValue onlyRetained=replaceDataSections((S7CommPlusPacket.MultiVarStructValue)modified.rootObject.attributes.get(0).value,retainedOnly);
+        check(Boolean.TRUE.equals(DataBlock.detectOptimizedLayout(onlyRetained))&&decode.invoke(null,onlyRetained,one).equals(Arrays.asList("43981")),"Optimized retained-only DBs remain optimized when volatile section contains only its header");
+
+        DBValue directHw=new DBValue();directHw.type=DBValue.DBValueType.WORD;directHw.reportedOffset="0";directHw.retained=true;
+        S7CommPlusPacket.BlobValue direct=typedPacked(0,2,2,new byte[]{(byte)0xab,(byte)0xcd});
+        check(decode.invoke(null,direct,new ArrayList<>(Arrays.asList(directHw))).equals(Arrays.asList("43981")),"Direct typed structures decode their own payload rather than applying whole-DB retention routing");
+        byte[] standard=new byte[82];java.nio.ByteBuffer.wrap(standard).putShort(0,(short)0x1234);
+        Constructor<S7CommPlusPacket.MultiVarStructValue> ctor=S7CommPlusPacket.MultiVarStructValue.class.getDeclaredConstructor(int.class,int.class,long.class,List.class,byte[].class);ctor.setAccessible(true);
+        S7CommPlusPacket.BlobValue standardBlob=new S7CommPlusPacket.BlobValue(0,standard);standardBlob.idNumber=3;
+        List<S7CommPlusPacket.S7Value> standardParts=new ArrayList<>(envelope.getChildren());standardParts.removeIf(v->v.idNumber==3);standardParts.add(standardBlob);
+        S7CommPlusPacket.MultiVarStructValue standardResponse=ctor.newInstance(0,1,1533L,standardParts,new byte[0]);
+        check(Boolean.FALSE.equals(DataBlock.detectOptimizedLayout(standardResponse))&&decode.invoke(null,standardResponse,one).equals(Arrays.asList("4660")),"Standard section takes precedence and uses standard offsets and big-endian values even for retained declarations");
+
+        String knownHash=session.schemaHash;session.updateObservingValues(one);String observingHash=session.observingHash;
+        hw.retained=false;session.updateDbList(new ArrayList<>(session.dbList));session.updateObservingValues(one);
+        check(!knownHash.equals(session.schemaHash)&&observingHash.equals(session.observingHash),"Retention metadata invalidates schema caches without changing the frontend observing-hash algorithm");hw.retained=true;
+        String inherited="""
+            {"BlockInterface":{"Part":{"Payload":{"Root":{"Member":[
+              {"@Name":"retained-array","@LID":"1","@Type":"Array[0..1] of Int","@Remanence":"Retain","@StdO":"0"},
+              {"@Name":"retained-struct","@LID":"2","@Remanence":"Retain","@StdO":"32","Member":[
+                {"@Name":"inherited","@LID":"1","@RID":"0x02000095","@StdO":"0"},
+                {"@Name":"override","@LID":"2","@RID":"0x02000001","@Remanence":"NonRetain","@StdO":"16"}]}
+            ]}}}}}
+            """;
+        HashMap<String,DBValue> inheritedIndex=new HashMap<>();
+        ArrayList<DBValue> nested=SessionManager.parseFromJson(new ArrayList<>(Arrays.asList(new ObjectMapper().readTree(inherited))),7,0x8a0e0007L,inheritedIndex);
+        check(nested.get(0).children.stream().allMatch(v->Boolean.TRUE.equals(v.retained))&&Boolean.TRUE.equals(nested.get(1).children.get(0).retained)&&Boolean.FALSE.equals(nested.get(1).children.get(1).retained),"Arrays and nested structs inherit retention with explicit child overrides");
+        check(Arrays.equals(capture,unchanged),"Captured packet remains unchanged by per-member routing");
     }
 
     private static void optimizedDB63(boolean includeFullResponseCaptures) throws Exception {

@@ -558,6 +558,10 @@ test('optimized instance DB prefix uses the envelope type and preserves eight-by
   assert.match(run(java('java'),[...javaOptions,'-cp',classpath,'SignalApiTest','optimized-instance-prefix']),/Generic optimized instance headers, captured whole-DB Peek and unchanged raw payload passed/);
 });
 
+test('DB97 HW_IO and retained/volatile members decode from their own data sections', () => {
+  assert.match(run(java('java'),[...javaOptions,'-cp',classpath,'SignalApiTest','retained-db']),/DB97 HW_IO discovery, retained and volatile member routing, inheritance and standard\/direct regressions passed/);
+});
+
 test('multiSignalTrace returns raw bytes for packed roots and UDT structures alongside scalars', () => {
   assert.match(run(java('java'),[...javaOptions,'-cp',classpath,'SignalApiTest','packed-batch']),/Packed batch tests passed/);
 });

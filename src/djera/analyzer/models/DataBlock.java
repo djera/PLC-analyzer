@@ -33,17 +33,18 @@ public class DataBlock extends RealtimeSerializable {
         else if (response instanceof S7CommPlusPacket.Struct value && value.getStructId() == 1533)
             fields = value.getValues();
         else return null;
-        boolean standard = false, optimized = false, legacyStandard = false;
+        boolean standard = false, optimized = false, retained = false, typeHeader = false;
         for (S7Value field : fields) if (field instanceof BlobValue blob) {
             int bytes = blob.getValue().length;
             if (field.idNumber == 3 && bytes > 0) standard = true;
-            if (field.idNumber == 4 && bytes > 0) legacyStandard = true;
+            if (field.idNumber == 4 && bytes > 0) retained = true;
             // A four-byte type header alone contains no optimized variable data.
             if (field.idNumber == 5 && bytes > 4) optimized = true;
+            if (field.idNumber == 5 && bytes >= 4) typeHeader = true;
         }
         if (standard) return Boolean.FALSE;
-        if (optimized) return Boolean.TRUE;
-        return legacyStandard ? Boolean.FALSE : null;
+        if (optimized || retained && typeHeader) return Boolean.TRUE;
+        return retained ? Boolean.FALSE : null;
     }
 
     public static BlobValue packedData(S7Value response) {
@@ -56,7 +57,7 @@ public class DataBlock extends RealtimeSerializable {
             if (largest == null || bytes > largest.getValue().length) largest = blob;
             if (field.idNumber == 3 && bytes > 0) standard = blob;
             if (field.idNumber == 4 && bytes > 0) legacy = blob;
-            if (field.idNumber == 5 && bytes > 4) optimized = blob;
+            if (field.idNumber == 5 && bytes >= 4) optimized = blob;
         }
         return layout == null ? largest : layout ? optimized : standard != null ? standard : legacy;
     }

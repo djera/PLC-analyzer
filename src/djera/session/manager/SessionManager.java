@@ -390,8 +390,16 @@ public class SessionManager extends RealtimeSerializable implements Serializable
         if (ret.isEmpty() && IecTimerInspection.isTimerReference(part))
             ret = IecTimerInspection.members();
         else IecTimerInspection.addDisplayMembers(ret);
+        applyRemanence(ret, false);
 		return ret;
 	}
+
+    private static void applyRemanence(List<DBValue> values, boolean parentRetained) {
+        for (DBValue value : values) {
+            if (value.retained == null) value.retained = parentRetained;
+            applyRemanence(value.children, value.retained);
+        }
+    }
 
     private static ArrayList<DBValue> parsePartMembers(JsonNode part, Set<JsonNode> activeParts, long relationId, long[] parentLid, boolean dbReadable, HashMap<String, DBValue> flatList, JsonNode enclosingSubParts, String parentMemberPath, Map<String, Map<String, String>> interfaceComments) {
 		ArrayList<DBValue> ret = new ArrayList<>();
@@ -502,6 +510,9 @@ public class SessionManager extends RealtimeSerializable implements Serializable
             value.lid = appendLid(parentLid, id);
         }
         value.rid = memberAttribute(member, "RID");
+        String remanence = memberAttribute(member, "Remanence");
+        if ("Retain".equalsIgnoreCase(remanence)) value.retained = true;
+        else if ("NonRetain".equalsIgnoreCase(remanence)) value.retained = false;
         value.stdO = memberAttribute(member, "StdO");
         value.type = DBValue.DBValueType.fromRid(value.rid);
         if ("IEC_TIMER".equalsIgnoreCase(memberAttribute(member, "Type"))

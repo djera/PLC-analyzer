@@ -76,7 +76,7 @@ public class DBValue extends RealtimeSerializable {
             if (value == 0x02000034L) return USINT;
             if (value == 0x02000035L) return UINT;
             if (value == 0x02000043L) return DTL;
-            if (value == 0x02000097L) return WORD; // HW_SUBMODULE is a WORD-based hardware identifier.
+            if (value == 0x02000095L || value == 0x02000097L) return WORD; // HW_IO / HW_SUBMODULE hardware identifiers.
             if (value == 0x02000013L) return STRING;
             if (value == 0x0200001FL) return STRUCT; // IEC_TIMER: packed inspection only.
             if (value < 0x02000001L || value > 0x0200000BL) return UNKNOWN;
@@ -137,6 +137,8 @@ public class DBValue extends RealtimeSerializable {
 	private static final long serialVersionUID = 6422456553458298693L;
 	public String offset = "";
     public Boolean optimized;
+    /** Effective @Remanence for DB storage; null for older definitions without this metadata. */
+    public Boolean retained;
     private transient String standardAddress;
 
     public void applyOptimizedLayout(Boolean layout, int dbNumber) {
@@ -208,6 +210,7 @@ public class DBValue extends RealtimeSerializable {
                 flat.name = child.name;
                 flat.structName = child.structName;
                 flat.packedOnly = child.packedOnly;
+                flat.retained = child.retained;
                 if (child.comments != null) flat.comments.putAll(child.comments);
                 flat.lid = child.lid == null ? null : child.lid.clone();
                 flat.missingLid = child.missingLid;

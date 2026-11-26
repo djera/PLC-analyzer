@@ -718,6 +718,8 @@ public class Session extends RealtimeSerializable implements Serializable, WebSt
 				b = DataBlock.packedData(s);
                 Boolean layout = DataBlock.detectOptimizedLayout(s);
 				if (Boolean.TRUE.equals(layout) || (layout == null && b != null && b.idNumber == OPTIMIZED_BLOCK)) dbType = DBType.OPTIMIZED;
+                if (dbType == DBType.OPTIMIZED && flat.stream().anyMatch(field -> field.retained != null))
+                    return decodeOptimizedSections(s, flat);
 			}
 
 			if (b == null)  throw new IllegalArgumentException("Packed response - no data provided");
@@ -726,6 +728,34 @@ public class Session extends RealtimeSerializable implements Serializable, WebSt
             int dataOffset = dbType == DBType.OPTIMIZED && response instanceof MultiVarStructValue
                 ? optimizedDataOffset(response, flat) : 0;
             return decodePackedValues(new Cursor(Arrays.copyOfRange(packed, dataOffset, packed.length)), flat, dbType);
+    }
+
+    private static ArrayList<String> decodeOptimizedSections(MultiVarStructValue response, ArrayList<DBValue> flat) {
+        BlobValue retained = null, volatileData = null;
+        for (S7CommPlusPacket.S7Value part : response.getChildren()) if (part instanceof BlobValue blob) {
+            if (part.idNumber == 4) retained = blob;
+            if (part.idNumber == 5) volatileData = blob;
+        }
+        ArrayList<DBValue> retainedFields = new ArrayList<>(), volatileFields = new ArrayList<>();
+        for (DBValue field : flat) (Boolean.TRUE.equals(field.retained) ? retainedFields : volatileFields).add(field);
+        ArrayList<String> retainedValues = new ArrayList<>(), volatileValues = new ArrayList<>();
+        if (!retainedFields.isEmpty()) {
+            if (retained == null || retained.getValue().length == 0)
+                throw new IllegalArgumentException("Retained DB data section is missing");
+            retainedValues = decodePackedValues(new Cursor(retained.getValue()), retainedFields, DBType.OPTIMIZED);
+        }
+        if (!volatileFields.isEmpty()) {
+            if (volatileData == null || volatileData.getValue().length == 0)
+                throw new IllegalArgumentException("Volatile DB data section is missing");
+            byte[] bytes = volatileData.getValue();
+            int origin = optimizedDataOffset(response, volatileFields);
+            volatileValues = decodePackedValues(new Cursor(Arrays.copyOfRange(bytes, origin, bytes.length)), volatileFields, DBType.OPTIMIZED);
+        }
+        ArrayList<String> result = new ArrayList<>(flat.size());
+        int retainedIndex = 0, volatileIndex = 0;
+        for (DBValue field : flat) result.add(Boolean.TRUE.equals(field.retained)
+            ? retainedValues.get(retainedIndex++) : volatileValues.get(volatileIndex++));
+        return result;
     }
 
     public void updatePackedVariables(S7CommPlusPacket root, S7CommPlusPacket ret, ArrayList<DBValue> flat) {
@@ -770,6 +800,7 @@ public class Session extends RealtimeSerializable implements Serializable, WebSt
      * Other whole-DB formats retain the existing extent-based prefix detection.
      */
     public static int optimizedDataOffset(S7CommPlusPacket.S7Value response, List<DBValue> fields) {
+        fields = fields.stream().filter(field -> !Boolean.TRUE.equals(field.retained)).toList();
         List<S7CommPlusPacket.S7Value> parts = response instanceof MultiVarStructValue value ? value.getChildren()
             : response instanceof S7CommPlusPacket.Struct value ? value.getValues() : Collections.emptyList();
         BlobValue blob = DataBlock.packedData(response);
