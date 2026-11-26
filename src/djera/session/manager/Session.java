@@ -1,6 +1,5 @@
 package djera.session.manager;
 
-import djera.analyzer.helpers.ProgramNodeParser;
 import djera.analyzer.models.Device;
 import djera.analyzer.models.HardwareConfiguration;
 import djera.analyzer.models.IecTimerInspection;
@@ -380,20 +379,12 @@ public class Session extends RealtimeSerializable implements Serializable, WebSt
         }
         result.put("attributes", attributes);
         Map<String, Object> captured = Collections.unmodifiableMap(result);
-        Map<String, Object> previous = packedInspections().get(timer.memAddress);
         packedInspections().put(timer.memAddress, captured);
         timer.packedInspection = captured;
         lastPackedInspection = captured;
-        for (DataBlock block : dbList) {
-            if (Objects.equals(block.memAddress, timer.memAddress) && result.get("optimized") instanceof Boolean layout)
-                block.optimized = layout;
-            restorePackedInspections(block, flatList);
-        }
-        if (!Objects.equals(previous == null ? null : previous.get("optimized"), result.get("optimized"))) {
-            for (ProgramNode program : programNodes)
-                ProgramNodeParser.bindAddresses(program, flatList.values(), dbList);
-            updateProgramNodes(programNodes);
-        }
+        // Discovery owns the layout and program bindings. A changed DB requires
+        // an address-book reread; Peek only attaches captures and decoded values.
+        for (DataBlock block : dbList) restorePackedInspections(block, flatList);
     }
 
     public void restorePackedInspections(DataBlock block, Map<String, DBValue> indexed) {

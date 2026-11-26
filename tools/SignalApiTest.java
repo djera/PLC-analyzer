@@ -245,7 +245,13 @@ public final class SignalApiTest {
 
     private static void discoveryLayout() throws Exception {
         JsonArray fixtures=JsonParser.parseString(java.nio.file.Files.readString(java.nio.file.Path.of("electron/tests/fixtures/address-book-layouts.json"))).getAsJsonArray();
-        Session session=new Session();session.ip="test-plc";session.rootObject=response();session.rootObject.addressBookFinished=true;
+        class PeekSession extends Session {
+            int programUpdates;
+            @Override public synchronized void updateProgramNodes(ArrayList<ProgramNode> values) {
+                programUpdates++; super.updateProgramNodes(values);
+            }
+        }
+        PeekSession session=new PeekSession();session.ip="test-plc";session.rootObject=response();session.rootObject.addressBookFinished=true;
         session.rootObject.addressBookList=new ArrayList<>();
         Constructor<S7CommPlusPacket.BlobValue> blobConstructor=S7CommPlusPacket.BlobValue.class.getDeclaredConstructor(int.class,long.class,byte[].class,int.class,ArrayList.class);
         blobConstructor.setAccessible(true);
@@ -268,6 +274,8 @@ public final class SignalApiTest {
         }
         SessionManager manager=new SessionManager(null);manager.sessions.put(session.ip,session);manager.cleanupDBList(false);
         check(session.rootObject.addressBookCompiled&&session.beginSignalRead()==null,"Address-book building identifies layouts without queuing PLC Peek reads");
+        int discoveryProgramUpdates=session.programUpdates;
+        ArrayList<ProgramNode> discoveredPrograms=session.programNodes;
         for(JsonElement element:fixtures) {
             JsonObject fixture=element.getAsJsonObject();int db=fixture.get("db").getAsInt();
             Boolean expected=fixture.get("optimized").isJsonNull()?null:fixture.get("optimized").getAsBoolean();
@@ -276,6 +284,15 @@ public final class SignalApiTest {
             check(Objects.equals(block.optimized,expected)&&Objects.equals(root.optimized,expected)&&Objects.equals(member.optimized,expected),"DB, indexed root and members share discovery layout for DB"+db);
             check(block.packedInspection==null,"Known startup layout does not require a previous inspection");
             check(member.offset.equals(Boolean.TRUE.equals(expected)?"ODB"+db+".DBX32":"DB"+db+".DBX0.0"),"Correct layout address is available before Peek for DB"+db);
+            if(expected!=null) {
+                S7AddressList item=session.rootObject.addressBookList.stream().filter(entry->entry.relationId==block.relationId).findFirst().get();
+                S7CommPlusPacket capture=response();
+                capture.rootObject.add(new S7CommPlusPacket.Attribute(1,item.detailedObject.attributes.stream().filter(attribute->attribute.getId()==2550).findFirst().get().value));
+                session.capturePackedInspection(root,capture,false);
+                check(block.packedInspection!=null,"First Peek still publishes its inspection for DB"+db);
+                session.capturePackedInspection(root,capture,false);
+                check(session.programUpdates==discoveryProgramUpdates&&session.programNodes==discoveredPrograms,"First and repeated Peek must not rebuild program bindings or writer indexes for DB"+db);
+            }
         }
         DataBlock db79=session.dbList.stream().filter(b->b.dbNumber==79).findFirst().get();
         String knownHash=session.schemaHash;db79.optimized=null;session.updateDbList(new ArrayList<>(session.dbList));
@@ -287,7 +304,10 @@ public final class SignalApiTest {
         check(Boolean.TRUE.equals(db26.optimized),"An inconclusive Peek cannot erase known discovery layout");
         S7CommPlusPacket.Struct standard=new S7CommPlusPacket.Struct(0,1533L,0).add(3,new S7CommPlusPacket.BlobValue(0,new byte[2]));
         S7CommPlusPacket previous=response();previous.rootObject.add(new S7CommPlusPacket.Attribute(1,standard));
-        session.capturePackedInspection(root,previous,false);check(Boolean.FALSE.equals(db26.optimized),"A conclusive fresh inspection can update layout");
+        session.capturePackedInspection(root,previous,false);
+        check(Boolean.TRUE.equals(db26.optimized)&&db26.values.get(0).offset.equals("ODB26.DBX32"),"A conflicting Peek preserves discovery layout and addresses until address-book reread");
+        check(Boolean.FALSE.equals(db26.packedInspection.get("optimized")),"Conflicting wire layout is still retained in the raw inspection");
+        check(session.programUpdates==discoveryProgramUpdates&&session.programNodes==discoveredPrograms,"Inconclusive and conflicting Peeks do not rebuild program bindings or writer indexes");
         session.rootObject.addressBookCompiled=false;manager.cleanupDBList(false);
         db26=session.dbList.stream().filter(b->b.dbNumber==26).findFirst().get();
         check(Boolean.TRUE.equals(db26.optimized),"Fresh discovery takes precedence over an older contradictory cached inspection");
@@ -520,7 +540,7 @@ public final class SignalApiTest {
         check(Boolean.TRUE.equals(rebuilt.optimized), "layout survives address-book rebuild");
         parsed.getLargestBlob().idNumber = 3;
         session.capturePackedInspection(timer, capturedPacket, false);
-        check(Boolean.FALSE.equals(block.optimized), "standard packed blob marks DB non-optimized");
+        check(Boolean.TRUE.equals(block.optimized), "Peek preserves the known DB layout until address-book reread");
         parsed.getLargestBlob().idNumber = 5;
         DBValue nestedInspection = new DBValue(); nestedInspection.lid = new long[] {17};
         check(Session.packedLayout(nestedInspection, parsed) == null, "nested packed responses cannot classify the containing DB");
