@@ -28,6 +28,9 @@ public final class SignalApiTest {
     private static void check(boolean condition, String message) { if (!condition) throw new AssertionError(message); }
 
     public static void main(String[] args) throws Exception {
+        if (args.length > 0 && args[0].equals("batched-multi-trace")) {
+            batchedMultiTrace(); System.out.println("Multi-trace batches of 80, aggregate results, per-signal errors, cancellation and failures passed"); return;
+        }
         if (args.length > 0 && args[0].equals("named-batch")) {
             namedBatch(); System.out.println("Named multi-trace lookup, readings, aliases, validation and cancellation passed"); return;
         }
@@ -574,6 +577,79 @@ public final class SignalApiTest {
         }
     }
 
+    private static ArrayList<DBValue> batchValues(int count) {
+        ArrayList<DBValue> values=new ArrayList<>();
+        for(int i=0;i<count;i++) {DBValue v=value("batch-"+i,i+1,"DB19.DBX"+i+".0");v.name="Signal"+i;values.add(v);}
+        return values;
+    }
+
+    private static S7CommPlusPacket batchResponse(int offset,int size) {
+        boolean[] values=new boolean[size];for(int i=0;i<size;i++)values[i]=(offset+i)%2==0;return response(values);
+    }
+
+    private static void batchedMultiTrace() throws Exception {
+        check(Session.MAX_SIGNAL_REQUESTS==80,"The per-PLC-request limit is exactly 80");
+        for(int count:new int[]{80,81,160,161}) {
+            Session session=new Session();session.connected=true;ArrayList<DBValue> values=batchValues(count);
+            CompletableFuture<Object> result=session.readSignals(values);int offset=0;
+            while(offset<count) {
+                ArrayList<DBValue> batch=session.beginSignalRead();int size=Math.min(80,count-offset);
+                check(batch.equals(values.subList(offset,offset+size)),"Each batch retains its own input order and has at most 80 entries");
+                check(!result.isDone()&&session.beginSignalRead()==null,"No partial completion or second in-flight PLC read");
+                session.finishSignalRead(batchResponse(offset,size),null);offset+=size;
+                check(result.isDone()==(offset==count),"Logical request completes only after its final batch");
+            }
+            JsonObject readings=GSON.toJsonTree(result.get()).getAsJsonObject();
+            check(readings.size()==count&&session.beginSignalRead()==null,"Every batch is merged without residual work");
+            for(int i=0;i<count;i++)check(readings.getAsJsonObject("batch-"+i).get("actualValue").getAsString().equals(i%2==0?"true":"false"),"Batch response stays tied to its original signal");
+        }
+        for(boolean byName:new boolean[]{false,true}) {
+            Session session=new Session();session.connected=true;session.ip="test-plc";ArrayList<DBValue> values=batchValues(163);
+            DBValue bad=value("unreadable",999,"DB19.DBX999.0");bad.name="Bad";bad.readable=false;
+            ArrayList<DBValue> members=new ArrayList<>(values);members.add(bad);
+            session.dbList.add(new DataBlock(19,"OP_XC",members,19));
+            HashMap<String,DBValue> index=new HashMap<>();for(DBValue v:members)index.put(v.memAddress,v);session.updateHashMap(index);
+            SessionManager manager=new SessionManager(null);manager.sessions.put(session.ip,session);ApiServlet servlet=new ApiServlet(()->manager);
+            JsonObject body=new JsonObject();body.addProperty("ip",session.ip);JsonArray requested=new JsonArray();
+            for(DBValue v:values)requested.add(byName?"\"OP_XC\"."+v.name:v.memAddress);
+            requested.add(byName?"\"OP_XC\".Missing":"missing");requested.add(byName?"\"OP_XC\".Bad":"unreadable");
+            requested.add("");requested.add(7);requested.add(JsonNull.INSTANCE);requested.add(requested.get(0));body.add("memAddresses",requested);
+            Map<String,String> query=Collections.singletonMap("names",Boolean.toString(byName));
+            Exchange exchange=call(servlet,"/multiSignalTrace",GSON.toJson(body),query);
+            check(exchange.status==200&&!exchange.completed&&exchange.timeoutMillis==30000,"HTTP waits for all three batches with a scaled timeout");
+            for(int offset=0;offset<values.size();offset+=80) {
+                ArrayList<DBValue> batch=session.beginSignalRead();check(batch.size()==Math.min(80,values.size()-offset),"API sends bounded batches");
+                session.finishSignalRead(batchResponse(offset,batch.size()),null);
+                check(exchange.completed==(offset+batch.size()==values.size()),"HTTP response is withheld until all batches finish");
+            }
+            JsonObject result=exchange.json(),readings=result.getAsJsonObject("readings");JsonArray errors=result.getAsJsonArray("errors");
+            check(readings.size()==163&&errors.size()==5,"All known signals plus every invalid input are returned");
+            check(errors.get(0).getAsJsonObject().get("signal").getAsString().equals(byName?"\"OP_XC\".Missing":"missing"),"Errors retain the submitted name/address");
+            for(int i=0;i<values.size();i++) {
+                String key=byName?"\"OP_XC\".Signal"+i:"batch-"+i;
+                check(readings.getAsJsonObject(key).get("actualValue").getAsString().equals(i%2==0?"true":"false"),"Named and address batch maps retain every result");
+            }
+            Exchange unknown=call(servlet,"/multiSignalTrace",namedBody(byName?"OP_XC.Unknown":"unknown"),query);
+            check(unknown.status==200&&unknown.json().getAsJsonObject("readings").size()==0&&unknown.json().getAsJsonArray("errors").size()==1&&session.beginSignalRead()==null,"All-unknown requests return an empty result and errors without PLC work");
+            Exchange timeout=call(servlet,"/multiSignalTrace",GSON.toJson(body),query);
+            session.beginSignalRead();session.finishSignalRead(batchResponse(0,80),null);
+            timeout.listener.onTimeout(new AsyncEvent(timeout.async));
+            check(timeout.status==504&&timeout.completed&&session.beginSignalRead()==null,"Timeout between batches cancels all remaining work");
+        }
+        Session session=new Session();session.connected=true;ArrayList<DBValue> values=batchValues(161);
+        CompletableFuture<Object> cancelled=session.readSignals(values);session.beginSignalRead();cancelled.cancel(false);
+        CompletableFuture<Object> following=session.readSignal(values.get(0));
+        check(session.beginSignalRead()==null,"An active cancelled packet is drained before another request starts");
+        session.finishSignalRead(batchResponse(0,80),null);
+        check(session.beginSignalRead().size()==1,"Cancellation discards remaining chunks without consuming another request");session.finishSignalRead(response(true),null);
+        check(following.isDone()&&session.beginSignalRead()==null,"A following request still completes");
+        CompletableFuture<Object> failed=session.readSignals(values);session.beginSignalRead();session.finishSignalRead(batchResponse(0,80),null);session.beginSignalRead();
+        session.finishSignalRead(null,new IOException("PLC read failed"));
+        check(failed.isCompletedExceptionally()&&session.beginSignalRead()==null,"A failed batch terminates its aggregate without orphaned chunks");
+        CompletableFuture<Object> disconnected=session.readSignals(values);session.beginSignalRead();session.finishSignalRead(batchResponse(0,80),null);session.failSignalReads("Disconnected");
+        check(disconnected.isCompletedExceptionally()&&session.beginSignalRead()==null,"Disconnect clears an aggregate queued between batches");
+    }
+
     private static DBValue container(String name, DBValue... children) {
         DBValue value=new DBValue();value.name=name;value.type=DBValue.DBValueType.STRUCT;
         value.children=new ArrayList<>(Arrays.asList(children));return value;
@@ -622,13 +698,17 @@ public final class SignalApiTest {
         check(session.beginSignalRead().equals(Arrays.asList(mode,online)),"Default address batch remains unchanged");
         session.finishSignalRead(response(false,true),null);
         check(addresses.json().getAsJsonObject("readings").has(mode.memAddress),"Default result is keyed by memory addresses");
-        check(call(servlet,"/multiSignalTrace",namedBody(first)).status==404,"Names require the query flag");
-        check(call(servlet,"/multiSignalTrace",namedBody(first,"OP_XC.missing"),names).status==404&&session.beginSignalRead()==null,"Unknown names fail before any read is queued");
+        Exchange wrongMode=call(servlet,"/multiSignalTrace",namedBody(first));
+        check(wrongMode.status==200&&wrongMode.json().getAsJsonArray("errors").size()==1&&session.beginSignalRead()==null,"Names require the query flag and invalid addresses are listed as errors");
+        Exchange partial=call(servlet,"/multiSignalTrace",namedBody(first,"OP_XC.missing"),names);
+        check(session.beginSignalRead().equals(Arrays.asList(mode)),"Known names are read even when another name is missing");
+        session.finishSignalRead(response(true),null);
+        check(partial.status==200&&partial.json().getAsJsonObject("readings").has(first)&&partial.json().getAsJsonArray("errors").size()==1,"Known readings and name errors are returned together");
         check(call(servlet,"/multiSignalTrace",namedBody(first),Collections.singletonMap("names","invalid")).status==400,"Invalid query option rejected");
         DBValue duplicate=value("other-mode",6,"DB21.DBX0.0");duplicate.name="LUT_Mode";index.put(duplicate.memAddress,duplicate);session.updateHashMap(index);
         DataBlock duplicateDb=new DataBlock(21,"OP_XC",new ArrayList<>(Arrays.asList(duplicate)),21);session.dbList.add(duplicateDb);
         Exchange ambiguous=call(servlet,"/multiSignalTrace",namedBody(first),names);
-        check(ambiguous.status==400&&ambiguous.body.toString().contains("Ambiguous signal name"),"Ambiguous DB names are rejected, never guessed");
+        check(ambiguous.status==200&&ambiguous.json().getAsJsonArray("errors").size()==1&&ambiguous.body.toString().contains("Ambiguous signal name"),"Ambiguous DB names are listed as errors, never guessed");
         session.dbList.remove(duplicateDb);
         Exchange timeout=call(servlet,"/multiSignalTrace",namedBody(first),names);
         timeout.listener.onTimeout(new AsyncEvent(timeout.async));
@@ -733,7 +813,8 @@ public final class SignalApiTest {
         check(readings.getAsJsonObject("second").get("actualValue").getAsFloat() == 125.5f, "batch REAL value");
         second.type = DBValue.DBValueType.BOOL;
         check(call(servlet, "/multiSignalTrace", "{\"ip\":\"test-plc\",\"memAddresses\":[]}").status == 400, "empty batch rejected");
-        check(call(servlet, "/multiSignalTrace", "{\"ip\":\"test-plc\",\"memAddresses\":[\"missing\"]}").status == 404, "unknown batch address rejected");
+        Exchange missingBatch=call(servlet, "/multiSignalTrace", "{\"ip\":\"test-plc\",\"memAddresses\":[\"missing\"]}");
+        check(missingBatch.status==200&&missingBatch.json().getAsJsonArray("errors").size()==1,"Unknown batch address is returned as a per-signal error");
         check(session.beginSignalRead() == null, "invalid batches enqueue no reads");
         Exchange batchTimeout = call(servlet, "/multiSignalTrace", batchBody);
         batchTimeout.listener.onTimeout(new AsyncEvent(batchTimeout.async));
@@ -788,7 +869,7 @@ public final class SignalApiTest {
 
     private static final class Exchange {
         final StringWriter body = new StringWriter();
-        int status = 200; boolean completed; AsyncListener listener;
+        int status = 200; boolean completed; AsyncListener listener; long timeoutMillis;
         final AsyncContext async;
         final HttpServletRequest request;
         final HttpServletResponse response;
@@ -801,6 +882,7 @@ public final class SignalApiTest {
                     case "start": ((Runnable) args[0]).run(); break;
                     case "complete": completed = true; break;
                     case "addListener": listener = (AsyncListener) args[0]; break;
+                    case "setTimeout": timeoutMillis = (Long)args[0]; break;
                 }
                 return null;
             });

@@ -546,6 +546,10 @@ test('multiSignalTrace names mode resolves qualified paths and returns fresh rea
   assert.match(run(java('java'),[...javaOptions,'-cp',classpath,'SignalApiTest','named-batch']),/Named multi-trace lookup, readings, aliases, validation and cancellation passed/);
 });
 
+test('multiSignalTrace batches requests at 80 and returns all known values plus per-signal errors', () => {
+  assert.match(run(java('java'),[...javaOptions,'-cp',classpath,'SignalApiTest','batched-multi-trace']),/Multi-trace batches of 80, aggregate results, per-signal errors, cancellation and failures passed/);
+});
+
 test('machine data export releases the session monitor during local trace evaluation', () => {
   const {input,net,constant}=localProgram();
   const n=net(1);n.assign('set','MOVE',{IN:constant(2),OUT1:'counter'});n.check('final',2);

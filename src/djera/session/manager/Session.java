@@ -45,6 +45,8 @@ import djera.control.serialization.RealtimeSerializable;
 
 public class Session extends RealtimeSerializable implements Serializable, WebStatusSnapshotProvider {
 
+    public static final int MAX_SIGNAL_REQUESTS = 80;
+
 	/**
 	 * 
 	 */
@@ -96,6 +98,9 @@ public class Session extends RealtimeSerializable implements Serializable, WebSt
         final ArrayList<DBValue> values;
         final boolean snapshot;
         final CompletableFuture<Object> result = new CompletableFuture<>();
+        final Map<String, Object> readings = new LinkedHashMap<>();
+        ArrayList<DBValue> batch;
+        int nextOffset;
         SignalRead(ArrayList<DBValue> values, boolean snapshot) { this.values = values; this.snapshot = snapshot; }
     }
 
@@ -157,25 +162,28 @@ public class Session extends RealtimeSerializable implements Serializable, WebSt
     }
 
     public synchronized CompletableFuture<Object> readSignals(ArrayList<DBValue> values) {
-        if (values == null || values.isEmpty() || values.size() > 100)
-            throw new IllegalArgumentException("Provide between 1 and 100 signals");
+        if (values == null || values.isEmpty())
+            throw new IllegalArgumentException("Provide at least one signal");
         return enqueueSignalRead(new ArrayList<>(values), true);
     }
 
     private CompletableFuture<Object> enqueueSignalRead(ArrayList<DBValue> values, boolean snapshot) {
         if (!connected) throw new IllegalStateException("PLC is disconnected");
-        for (DBValue value : values) {
-            if (snapshot && IecTimerInspection.isTimer(value)) continue;
-            if (snapshot && (value.type == DBValue.DBValueType.STRUCT || value.type == DBValue.DBValueType.ARRAY)
-                    && value.children != null && !value.children.isEmpty() && value.lid != null) continue;
-            if (!value.readable || value.lid == null || value.lid.length == 0 || value.type == DBValue.DBValueType.STRUCT
-                    || value.type == DBValue.DBValueType.ARRAY || value.type == DBValue.DBValueType.UNKNOWN)
-                throw new IllegalArgumentException("Signal read requires a readable scalar signal: " + value.memAddress);
-        }
+        for (DBValue value : values) validateSignalRead(value, snapshot);
         if (signalReads == null) signalReads = new ArrayDeque<>();
         SignalRead read = new SignalRead(values, snapshot);
         signalReads.add(read);
         return read.result;
+    }
+
+    public static void validateSignalRead(DBValue value, boolean snapshot) {
+        if (value == null) throw new IllegalArgumentException("Signal is missing");
+        if (snapshot && IecTimerInspection.isTimer(value)) return;
+        if (snapshot && (value.type == DBValue.DBValueType.STRUCT || value.type == DBValue.DBValueType.ARRAY)
+                && value.children != null && !value.children.isEmpty() && value.lid != null) return;
+        if (!value.readable || value.lid == null || value.lid.length == 0 || value.type == DBValue.DBValueType.STRUCT
+                || value.type == DBValue.DBValueType.ARRAY || value.type == DBValue.DBValueType.UNKNOWN)
+            throw new IllegalArgumentException("Signal read requires a readable scalar signal: " + value.memAddress);
     }
 
     public synchronized ArrayList<DBValue> beginSignalRead() {
@@ -185,7 +193,10 @@ public class Session extends RealtimeSerializable implements Serializable, WebSt
             SignalRead read = signalReads.remove();
             if (read.result.isDone()) continue;
             activeSignalRead = read;
-            return read.values;
+            int end = (int)Math.min((long)read.values.size(), (long)read.nextOffset + MAX_SIGNAL_REQUESTS);
+            read.batch = new ArrayList<>(read.values.subList(read.nextOffset, end));
+            read.nextOffset = end;
+            return read.batch;
         }
         return null;
     }
@@ -203,21 +214,21 @@ public class Session extends RealtimeSerializable implements Serializable, WebSt
     public synchronized void finishSignalRead(S7CommPlusPacket response, Exception failure) {
         SignalRead read = activeSignalRead;
         activeSignalRead = null;
-        if (read == null) return;
+        if (read == null || read.result.isDone()) return;
         if (failure != null) { read.result.completeExceptionally(failure); return; }
         try {
-            if (response == null || response.rootObject == null || response.rootObject.attributes.size() != read.values.size())
+            if (response == null || response.rootObject == null || response.rootObject.attributes.size() != read.batch.size())
                 throw new IllegalArgumentException("Incomplete signal snapshot response");
             ArrayList<String> decoded = new ArrayList<>();
-            for (int i = 0; i < read.values.size(); i++) {
-                DBValue value = read.values.get(i);
+            for (int i = 0; i < read.batch.size(); i++) {
+                DBValue value = read.batch.get(i);
                 decoded.add(value.type == DBValue.DBValueType.STRUCT || value.type == DBValue.DBValueType.ARRAY
                     || IecTimerInspection.isTimer(value) ? null : response.rootObject.attributes.get(i).getString());
             }
             long capturedAt = System.currentTimeMillis();
             Map<String, Object> readings = new LinkedHashMap<>();
-            for (int i = 0; i < read.values.size(); i++) {
-                DBValue value = read.values.get(i);
+            for (int i = 0; i < read.batch.size(); i++) {
+                DBValue value = read.batch.get(i);
                 if (IecTimerInspection.isTimer(value)) {
                     Map<String, Object> sample = new LinkedHashMap<>();
                     Map<String, Object> timer = IecTimerInspection.decode(response.rootObject.attributes.get(i).value);
@@ -278,7 +289,12 @@ public class Session extends RealtimeSerializable implements Serializable, WebSt
                 sample.put("actualValue", decoded.get(i)); sample.put("lastUpdateTime", capturedAt);
                 readings.put(value.memAddress, sample);
             }
-            if (read.snapshot) read.result.complete(readings);
+            if (read.snapshot) {
+                read.readings.putAll(readings);
+                if (read.nextOffset < read.values.size()) {
+                    if (!read.result.isDone()) signalReads.addFirst(read);
+                } else read.result.complete(read.readings);
+            }
             else {
                 DBValue value = read.values.get(0);
                 Map<String, Object> result = new LinkedHashMap<>();

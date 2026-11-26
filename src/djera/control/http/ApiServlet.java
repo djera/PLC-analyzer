@@ -321,46 +321,73 @@ public final class ApiServlet extends HttpServlet {
             error(response, 400, "names must be true or false"); return;
         }
         Map<String, String> requestedNames = byName ? new LinkedHashMap<>() : null;
+        JsonArray signalErrors = new JsonArray();
         try {
             JsonObject payload = gson.fromJson(request.getReader(), JsonObject.class);
             String ip = payload.get("ip").getAsString().trim();
             JsonArray addresses = payload.getAsJsonArray("memAddresses");
-            if (ip.isEmpty() || addresses == null || addresses.size() == 0 || addresses.size() > 100) throw new IllegalArgumentException();
+            if (ip.isEmpty() || addresses == null || addresses.size() == 0) throw new IllegalArgumentException();
             session = manager.getSession(ip);
             if (session == null) { error(response, 404, "Unknown PLC session"); return; }
             Set<String> seen = new LinkedHashSet<>();
+            Set<String> requested = new LinkedHashSet<>();
             for (JsonElement entry : addresses) {
-                if (!entry.isJsonPrimitive() || !entry.getAsJsonPrimitive().isString() || entry.getAsString().trim().isEmpty()) throw new IllegalArgumentException();
+                if (!entry.isJsonPrimitive() || !entry.getAsJsonPrimitive().isString() || entry.getAsString().trim().isEmpty()) {
+                    signalError(signalErrors, entry, "Expected a non-empty signal address string"); continue;
+                }
                 String address = entry.getAsString().trim();
-                if (byName && requestedNames.containsKey(address)) continue;
+                if (!requested.add(address)) continue;
                 DBValue value;
-                try { value = byName ? djera.session.manager.SignalNameResolver.resolve(session, address) : session.findSignal(address); }
-                catch (IllegalArgumentException error) { error(response, 400, error.getMessage()); return; }
-                if (value == null) { error(response, 404, "Unknown signal: " + address); return; }
+                try {
+                    value = byName ? djera.session.manager.SignalNameResolver.resolve(session, address) : session.findSignal(address);
+                    if (value == null) { signalError(signalErrors, entry, "Unknown signal: " + address); continue; }
+                    Session.validateSignalRead(value, true);
+                } catch (IllegalArgumentException error) { signalError(signalErrors, entry, error.getMessage()); continue; }
                 if (byName) requestedNames.put(address, value.memAddress);
                 if (!seen.add(value.memAddress)) continue;
                 values.add(value);
             }
         } catch (RuntimeException e) {
-            error(response, 400, "Expected ip and memAddresses containing 1 to 100 signal address strings"); return;
+            error(response, 400, "Expected ip and a non-empty memAddresses array"); return;
+        }
+        if (values.isEmpty()) {
+            writeSignalBatch(response, session.ip, new JsonObject(), requestedNames, signalErrors); return;
         }
         CompletableFuture<Object> read;
         try { read = session.readSignals(values); }
         catch (IllegalArgumentException e) { error(response, 400, e.getMessage()); return; }
         catch (IllegalStateException e) { error(response, 503, e.getMessage()); return; }
-        completeSignalRead(request, response, read, false, session.ip, requestedNames);
+        long batches = (values.size() + Session.MAX_SIGNAL_REQUESTS - 1L) / Session.MAX_SIGNAL_REQUESTS;
+        completeSignalRead(request, response, read, false, session.ip, requestedNames, signalErrors, batches * 10000L);
+    }
+
+    private void signalError(JsonArray errors, JsonElement signal, String message) {
+        JsonObject entry = new JsonObject(); entry.add("signal", signal.deepCopy()); entry.addProperty("error", message); errors.add(entry);
+    }
+
+    private void writeSignalBatch(HttpServletResponse response, String ip, JsonObject readings,
+            Map<String, String> requestedNames, JsonArray errors) throws IOException {
+        JsonObject body = new JsonObject(); body.addProperty("ip", ip);
+        if (requestedNames != null) {
+            JsonObject namedReadings = new JsonObject();
+            for (Map.Entry<String, String> entry : requestedNames.entrySet())
+                namedReadings.add(entry.getKey(), readings.get(entry.getValue()));
+            readings = namedReadings;
+        }
+        body.add("readings", readings); body.add("errors", errors); gson.toJson(body, response.getWriter());
     }
 
     private void completeSignalRead(HttpServletRequest request, HttpServletResponse response,
             CompletableFuture<Object> read, boolean explore, String batchIp) {
-        completeSignalRead(request, response, read, explore, batchIp, null);
+        completeSignalRead(request, response, read, explore, batchIp, null, new JsonArray(), explore ? 20000L : 10000L);
     }
 
     private void completeSignalRead(HttpServletRequest request, HttpServletResponse response,
-            CompletableFuture<Object> read, boolean explore, String batchIp, Map<String, String> requestedNames) {
+            CompletableFuture<Object> read, boolean explore, String batchIp, Map<String, String> requestedNames,
+            JsonArray signalErrors, long timeoutMillis) {
         AsyncContext async = request.startAsync();
         AtomicBoolean finished = new AtomicBoolean();
-        async.setTimeout(explore ? 20000 : 10000);
+        async.setTimeout(timeoutMillis);
         async.addListener(new AsyncListener() {
             public void onTimeout(AsyncEvent event) throws IOException {
                 if (finished.compareAndSet(false, true)) {
@@ -382,17 +409,7 @@ public final class ApiServlet extends HttpServlet {
                     Map<String, Object> snapshot = (Map<String, Object>) result;
                     gson.toJson(SignalExplorer.render(snapshot), response.getWriter());
                 } else if (batchIp != null) {
-                    JsonObject body = new JsonObject();
-                    body.addProperty("ip", batchIp);
-                    JsonObject readings = gson.toJsonTree(result).getAsJsonObject();
-                    if (requestedNames != null) {
-                        JsonObject namedReadings = new JsonObject();
-                        for (Map.Entry<String, String> entry : requestedNames.entrySet())
-                            namedReadings.add(entry.getKey(), readings.get(entry.getValue()));
-                        readings = namedReadings;
-                    }
-                    body.add("readings", readings);
-                    gson.toJson(body, response.getWriter());
+                    writeSignalBatch(response, batchIp, gson.toJsonTree(result).getAsJsonObject(), requestedNames, signalErrors);
                 } else {
                     JsonObject body = new JsonObject();
                     body.add("trace", gson.toJsonTree(result));

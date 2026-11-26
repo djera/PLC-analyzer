@@ -347,20 +347,20 @@ Standalone system timer DBs are marked `systemDb: true`. Both the browser IBA fr
 
 IEC_TIMER inspection: library-only timer DBs and timer members show packed-only `IN`, `PT`, `Q`, and `ET` fields. Use the magnifying glass on the timer block to read its packed CPU response. The expanded block shows a `packedInspection` JSON capture with the instance address, timestamp, returned datatype/IDs, and each blob's `byteLength` and `payloadHex`. The DB JSON download includes the raw capture and provisional decoding metadata. Individual fields have no fabricated LIDs or offsets and cannot be selected, dragged, or written. The provisional v1 decoder accepts the observed 24-byte blob with a four-byte little-endian IEC_TIMER type prefix, then assumes PT at data byte 4, ET at byte 8 (little-endian signed milliseconds), and IN/Q at bits 1/2 of data byte 12. These offsets are unverified and centralized in `IecTimerInspection.java`. Unsupported payloads retain raw data and clear previous provisional readings. Refresh the address book after rebuilding the core to discover timer DBs that were previously omitted.
 
-`POST /api/multiSignalTrace` reads 1–100 signal addresses from one PLC session in a single queued batch. Send JSON `{ "ip": "10.9.250.88", "memAddresses": ["00000050-0BC9", "00000052-000E"] }`. Duplicate addresses are read once. The response is `{ "ip": "...", "readings": { "address": { "actualValue": "true", "lastUpdateTime": 1794050000000 } } }`; values are strings decoded according to the PLC address book, including BOOL and REAL. `readings` can be passed directly into `captureSnapshot`.
+`POST /api/multiSignalTrace` accepts a non-empty array of signal addresses from one PLC session. Send JSON `{ "ip": "10.9.250.88", "memAddresses": ["00000050-0BC9", "00000052-000E"] }`. `Session.MAX_SIGNAL_REQUESTS = 80` limits each internal PLC read; larger requests are split into sequential batches and return one combined HTTP response after every batch finishes. Duplicate addresses are read once. The response is `{ "ip": "...", "readings": { "address": { "actualValue": "true", "lastUpdateTime": 1794050000000 } }, "errors": [] }`; values are strings decoded according to the PLC address book, including BOOL and REAL. `readings` can be passed directly into `captureSnapshot`.
 
 Add `?names=true` to resolve qualified DB/member names instead of memory addresses:
 
 ```json
 {
-  "ip": "10.12.22.10",
-  "memAddresses": ["\"OP_XC\".LUT_Mode", "\"OP_XC\".PC_data_on"]
+  "ip": "10.9.250.88",
+  "memAddresses": ["\"OP_XC\".LUT_Mode", "\"OP_XC\".PC_data_ON"]
 }
 ```
 
-In this mode, `readings` is keyed by the requested names. Unquoted identifiers (`OP_XC.LUT_Mode`), nested members and literal array indices (`"OP_XC".Rows[0].Ready`) are supported. Lookup is case-sensitive, uses existing flat-list entries from the address book, and skips interface organization sections such as `Static`. Unknown names return 404, malformed or ambiguous names return 400, and aliases of the same member share one physical read. Omitting `names`, or using `names=false`, retains the memory-address request and response format.
+In this mode, `readings` is keyed by the requested names. Unquoted identifiers (`OP_XC.LUT_Mode`), nested members and literal array indices (`"OP_XC".Rows[0].Ready`) are supported. Lookup is case-sensitive, uses existing flat-list entries from the address book, and skips interface organization sections such as `Static`. Aliases of the same member share one physical read. Omitting `names`, or using `names=false`, retains memory-address result keys.
 
-Each request waits for fresh PLC readings, with a 10-second timeout. Invalid/empty/oversized requests return 400, unknown sessions or signals return 404, disconnected or failed reads return 503, and timeouts return 504. Poll again after the previous request finishes to avoid accumulating requests. The batch does not guarantee all values belong to the same PLC scan.
+Unknown, ambiguous, malformed or unreadable entries are omitted from `readings` and listed in `errors`, for example `{ "signal": "missing-address", "error": "Unknown signal: missing-address" }`. Known signals are still acquired and returned with HTTP 200. If every entry fails lookup/validation, the response contains empty `readings` and all errors without starting a PLC read. Structural request errors (such as an empty array) return 400; an unknown PLC session returns 404. Disconnected or failed PLC reads return 503, and timeouts return 504. The HTTP timeout allows 10 seconds per internal batch, and cancellation discards the remaining batches. Each reading retains its own acquisition timestamp; different batches need not belong to the same PLC scan. Poll again after the previous request finishes to avoid accumulating requests.
 
 `GET /api/ladder-renderer` serves a standalone ES module with the same gate execution and SVG rendering logic as the Java core. It does not require a PLC session. Cross-origin module imports are supported.
 
@@ -406,7 +406,7 @@ Snapshots include `localInputs`, `indexInputs`, `localValues` and executed `loca
 
 ### Packed structures in multiSignalTrace
 
-POST `/api/multiSignalTrace` with `{"ip":"10.9.250.88","memAddresses":["8A0E0063","8A0E0267"]}` to request DB99 and DB615 as two entries. Nested STRUCT/ARRAY entries use their exact catalog `memAddress`, including their LID path. Byte offsets are not LIDs. Scalar and packed entries may be mixed (up to 100 entries).
+POST `/api/multiSignalTrace` with `{"ip":"10.9.250.88","memAddresses":["8A0E0063","8A0E0267"]}` to request DB99 and DB615 as two entries. Nested STRUCT/ARRAY entries use their exact catalog `memAddress`, including their LID path. Byte offsets are not LIDs. Scalar and packed entries may be mixed; each internal PLC batch contains at most 80 entries.
 
 Each packed entry in `readings[address]` contains `payloadHex` (uppercase hexadecimal, two characters per byte), `byteLength`, `lastUpdateTime`, and decoded `members` (name, memAddress, type, actualValue, lastUpdateTime). Raw bytes remain unchanged, including any optimized-layout prefix. Member decoding uses the existing packed layout decoder. If decoding fails, raw bytes remain available with `decodingError` and unknown member values; packed-only timer internals are marked as skipped. Whole DB responses use the largest data blob from the structure envelope; nested UDT/ARRAY responses use their direct blob. Scalar responses and the existing special IEC_TIMER response are unchanged.
 
