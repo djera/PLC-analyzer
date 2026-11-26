@@ -540,7 +540,7 @@ public class SessionManager extends RealtimeSerializable implements Serializable
                     value.children = parsePartMembers(subPart, activeParts, relationId, childPath, dbReadable, flatList, subParts, memberPath, interfaceComments);
             }
             if (inlineMembers.isArray() || inlineMembers.isObject()) applyReportedOffsets(value.children, member);
-        } else if (hasSubPart || isArray) {
+        } else if ((hasSubPart || isArray) && value.type != DBValue.DBValueType.DTL) {
             JsonNode subPart = findSubPart(subParts, memberAttribute(member, "SubPartIndex"));
             if (isArray) {
                 int lower = Integer.parseInt(array.group(1));
@@ -554,7 +554,8 @@ public class SessionManager extends RealtimeSerializable implements Serializable
                 for (long index = lower; index <= upper; index++) {
                     DBValue element = new DBValue();
                     element.name = "[" + index + "]";
-                    element.type = hasSubPart ? DBValue.DBValueType.STRUCT : arrayElementType(array.group(3));
+                    boolean dtl = "DTL".equalsIgnoreCase(value.structName) || "DTL".equalsIgnoreCase(array.group(3));
+                    element.type = dtl ? DBValue.DBValueType.DTL : hasSubPart ? DBValue.DBValueType.STRUCT : arrayElementType(array.group(3));
                     if (!hasSubPart) applyStringType(element, array.group(3));
                     element.structName = value.structName;
                     element.relationId = relationId;
@@ -569,7 +570,7 @@ public class SessionManager extends RealtimeSerializable implements Serializable
                         if (element.readable) flatList.put(element.memAddress, element);
                     }
                     // Reparse each element to avoid shared children and overwritten offsets.
-                    if (subPart != null) element.children = parsePartMembers(subPart, activeParts, relationId, element.lid.length > 0 ? element.lid : null, dbReadable, flatList, subParts, memberPath, interfaceComments);
+                    if (subPart != null && !dtl) element.children = parsePartMembers(subPart, activeParts, relationId, element.lid.length > 0 ? element.lid : null, dbReadable, flatList, subParts, memberPath, interfaceComments);
                     value.children.add(element);
                 }
             } else {

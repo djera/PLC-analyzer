@@ -57,7 +57,7 @@ test.before(async () => {
     'src/djera/analyzer/helpers/ProgramRawDump.java',
     'src/djera/analyzer/models/AnalyzerFrontendRequest.java',
     'src/djera/session/manager/SessionSchemaHash.java',
-    'src/djera/analyzer/models/DataBlock.java', 'src/djera/analyzer/models/IecTimerInspection.java',
+    'src/djera/analyzer/models/DataBlock.java', 'src/djera/analyzer/models/IecTimerInspection.java', 'src/djera/analyzer/models/DtlValue.java',
     'src/djera/analyzer/models/S7CommPlusPacket.java',
     'src/djera/analyzer/program/elements/ElementRegistry.java', 'src/djera/analyzer/helpers/ProgramNodeParser.java',
     'src/djera/analyzer/models/ProgramNode.java', 'src/djera/analyzer/program/elements/ProgramElementFactory.java',
@@ -542,12 +542,20 @@ test('multiSignalTrace returns raw bytes for packed roots and UDT structures alo
   assert.match(run(java('java'),[...javaOptions,'-cp',classpath,'SignalApiTest','packed-batch']),/Packed batch tests passed/);
 });
 
+test('native DTL readings return date strings with nanoseconds and isolate invalid values', () => {
+  assert.match(run(java('java'),[...javaOptions,'-cp',classpath,'SignalApiTest','dtl']),/DTL RID discovery, packed layouts, nanosecond date strings and invalid readings passed/);
+});
+
+test('multiSignalTrace resolves and reads USINT members in display_DTL structure arrays', () => {
+  assert.match(run(java('java'),[...javaOptions,'-cp',classpath,'SignalApiTest','usint-array']),/USINT structure array discovery, named lookup and fresh acquisition passed/);
+});
+
 test('multiSignalTrace names mode resolves qualified paths and returns fresh readings under requested names', () => {
   assert.match(run(java('java'),[...javaOptions,'-cp',classpath,'SignalApiTest','named-batch']),/Named multi-trace lookup, readings, aliases, validation and cancellation passed/);
 });
 
-test('multiSignalTrace batches requests at 80 and returns all known values plus per-signal errors', () => {
-  assert.match(run(java('java'),[...javaOptions,'-cp',classpath,'SignalApiTest','batched-multi-trace']),/Multi-trace batches of 80, aggregate results, per-signal errors, cancellation and failures passed/);
+test('multiSignalTrace batches requests at the configured limit and returns all known values plus per-signal errors', () => {
+  assert.match(run(java('java'),[...javaOptions,'-cp',classpath,'SignalApiTest','batched-multi-trace']),/Multi-trace configured batches, aggregate results, per-signal errors, cancellation and failures passed/);
 });
 
 test('machine data export releases the session monitor during local trace evaluation', () => {

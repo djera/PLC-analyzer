@@ -28,8 +28,14 @@ public final class SignalApiTest {
     private static void check(boolean condition, String message) { if (!condition) throw new AssertionError(message); }
 
     public static void main(String[] args) throws Exception {
+        if (args.length > 0 && args[0].equals("dtl")) {
+            dtlReadings(); System.out.println("DTL RID discovery, packed layouts, nanosecond date strings and invalid readings passed"); return;
+        }
+        if (args.length > 0 && args[0].equals("usint-array")) {
+            usintArray(); System.out.println("USINT structure array discovery, named lookup and fresh acquisition passed"); return;
+        }
         if (args.length > 0 && args[0].equals("batched-multi-trace")) {
-            batchedMultiTrace(); System.out.println("Multi-trace batches of 80, aggregate results, per-signal errors, cancellation and failures passed"); return;
+            batchedMultiTrace(); System.out.println("Multi-trace configured batches, aggregate results, per-signal errors, cancellation and failures passed"); return;
         }
         if (args.length > 0 && args[0].equals("named-batch")) {
             namedBatch(); System.out.println("Named multi-trace lookup, readings, aliases, validation and cancellation passed"); return;
@@ -588,13 +594,14 @@ public final class SignalApiTest {
     }
 
     private static void batchedMultiTrace() throws Exception {
-        check(Session.MAX_SIGNAL_REQUESTS==80,"The per-PLC-request limit is exactly 80");
-        for(int count:new int[]{80,81,160,161}) {
+        int limit=Session.MAX_SIGNAL_REQUESTS;
+        check(limit>0,"The per-PLC-request limit must be positive");
+        for(int count:new int[]{limit,limit+1,2*limit,2*limit+1}) {
             Session session=new Session();session.connected=true;ArrayList<DBValue> values=batchValues(count);
             CompletableFuture<Object> result=session.readSignals(values);int offset=0;
             while(offset<count) {
-                ArrayList<DBValue> batch=session.beginSignalRead();int size=Math.min(80,count-offset);
-                check(batch.equals(values.subList(offset,offset+size)),"Each batch retains its own input order and has at most 80 entries");
+                ArrayList<DBValue> batch=session.beginSignalRead();int size=Math.min(limit,count-offset);
+                check(batch.equals(values.subList(offset,offset+size)),"Each batch retains its own input order and respects the configured limit");
                 check(!result.isDone()&&session.beginSignalRead()==null,"No partial completion or second in-flight PLC read");
                 session.finishSignalRead(batchResponse(offset,size),null);offset+=size;
                 check(result.isDone()==(offset==count),"Logical request completes only after its final batch");
@@ -604,7 +611,7 @@ public final class SignalApiTest {
             for(int i=0;i<count;i++)check(readings.getAsJsonObject("batch-"+i).get("actualValue").getAsString().equals(i%2==0?"true":"false"),"Batch response stays tied to its original signal");
         }
         for(boolean byName:new boolean[]{false,true}) {
-            Session session=new Session();session.connected=true;session.ip="test-plc";ArrayList<DBValue> values=batchValues(163);
+            Session session=new Session();session.connected=true;session.ip="test-plc";ArrayList<DBValue> values=batchValues(2*limit+1);
             DBValue bad=value("unreadable",999,"DB19.DBX999.0");bad.name="Bad";bad.readable=false;
             ArrayList<DBValue> members=new ArrayList<>(values);members.add(bad);
             session.dbList.add(new DataBlock(19,"OP_XC",members,19));
@@ -617,13 +624,13 @@ public final class SignalApiTest {
             Map<String,String> query=Collections.singletonMap("names",Boolean.toString(byName));
             Exchange exchange=call(servlet,"/multiSignalTrace",GSON.toJson(body),query);
             check(exchange.status==200&&!exchange.completed&&exchange.timeoutMillis==30000,"HTTP waits for all three batches with a scaled timeout");
-            for(int offset=0;offset<values.size();offset+=80) {
-                ArrayList<DBValue> batch=session.beginSignalRead();check(batch.size()==Math.min(80,values.size()-offset),"API sends bounded batches");
+            for(int offset=0;offset<values.size();offset+=limit) {
+                ArrayList<DBValue> batch=session.beginSignalRead();check(batch.size()==Math.min(limit,values.size()-offset),"API sends bounded batches");
                 session.finishSignalRead(batchResponse(offset,batch.size()),null);
                 check(exchange.completed==(offset+batch.size()==values.size()),"HTTP response is withheld until all batches finish");
             }
             JsonObject result=exchange.json(),readings=result.getAsJsonObject("readings");JsonArray errors=result.getAsJsonArray("errors");
-            check(readings.size()==163&&errors.size()==5,"All known signals plus every invalid input are returned");
+            check(readings.size()==values.size()&&errors.size()==5,"All known signals plus every invalid input are returned");
             check(errors.get(0).getAsJsonObject().get("signal").getAsString().equals(byName?"\"OP_XC\".Missing":"missing"),"Errors retain the submitted name/address");
             for(int i=0;i<values.size();i++) {
                 String key=byName?"\"OP_XC\".Signal"+i:"batch-"+i;
@@ -632,21 +639,21 @@ public final class SignalApiTest {
             Exchange unknown=call(servlet,"/multiSignalTrace",namedBody(byName?"OP_XC.Unknown":"unknown"),query);
             check(unknown.status==200&&unknown.json().getAsJsonObject("readings").size()==0&&unknown.json().getAsJsonArray("errors").size()==1&&session.beginSignalRead()==null,"All-unknown requests return an empty result and errors without PLC work");
             Exchange timeout=call(servlet,"/multiSignalTrace",GSON.toJson(body),query);
-            session.beginSignalRead();session.finishSignalRead(batchResponse(0,80),null);
+            session.beginSignalRead();session.finishSignalRead(batchResponse(0,limit),null);
             timeout.listener.onTimeout(new AsyncEvent(timeout.async));
             check(timeout.status==504&&timeout.completed&&session.beginSignalRead()==null,"Timeout between batches cancels all remaining work");
         }
-        Session session=new Session();session.connected=true;ArrayList<DBValue> values=batchValues(161);
+        Session session=new Session();session.connected=true;ArrayList<DBValue> values=batchValues(2*limit+1);
         CompletableFuture<Object> cancelled=session.readSignals(values);session.beginSignalRead();cancelled.cancel(false);
         CompletableFuture<Object> following=session.readSignal(values.get(0));
         check(session.beginSignalRead()==null,"An active cancelled packet is drained before another request starts");
-        session.finishSignalRead(batchResponse(0,80),null);
+        session.finishSignalRead(batchResponse(0,limit),null);
         check(session.beginSignalRead().size()==1,"Cancellation discards remaining chunks without consuming another request");session.finishSignalRead(response(true),null);
         check(following.isDone()&&session.beginSignalRead()==null,"A following request still completes");
-        CompletableFuture<Object> failed=session.readSignals(values);session.beginSignalRead();session.finishSignalRead(batchResponse(0,80),null);session.beginSignalRead();
+        CompletableFuture<Object> failed=session.readSignals(values);session.beginSignalRead();session.finishSignalRead(batchResponse(0,limit),null);session.beginSignalRead();
         session.finishSignalRead(null,new IOException("PLC read failed"));
         check(failed.isCompletedExceptionally()&&session.beginSignalRead()==null,"A failed batch terminates its aggregate without orphaned chunks");
-        CompletableFuture<Object> disconnected=session.readSignals(values);session.beginSignalRead();session.finishSignalRead(batchResponse(0,80),null);session.failSignalReads("Disconnected");
+        CompletableFuture<Object> disconnected=session.readSignals(values);session.beginSignalRead();session.finishSignalRead(batchResponse(0,limit),null);session.failSignalReads("Disconnected");
         check(disconnected.isCompletedExceptionally()&&session.beginSignalRead()==null,"Disconnect clears an aggregate queued between batches");
     }
 
@@ -658,6 +665,106 @@ public final class SignalApiTest {
     private static String namedBody(String... names) {
         JsonObject body=new JsonObject();body.addProperty("ip","test-plc");JsonArray entries=new JsonArray();
         for(String name:names)entries.add(name);body.add("memAddresses",entries);return GSON.toJson(body);
+    }
+
+    private static void dtlReadings() throws Exception {
+        String definition="""
+            {"BlockInterface":{"Part":{"Payload":{"Root":{"Member":[
+              {"@Name":"time","@LID":"27","@RID":"0x02000043","@StdO":"0","@SubPartIndex":"0","@Type":"DTL"},
+              {"@Name":"system_time","@LID":"28","@RID":"0x02000043","@StdO":"96","@SubPartIndex":"0","@Type":"DTL"},
+              {"@Name":"enabled","@LID":"29","@RID":"0x02000001","@StdO":"192"},
+              {"@Name":"dates","@LID":"30","@StdO":"208","@Type":"Array[0..1] of DTL"}
+            ]}},"SubParts":{"Part":{"@Block":"DTL","@LibElement":"e1abdd20-c0b2-41a8-b93b-3eb5dce20d6b:DTL:1.0.2"}}}}}
+            """;
+        HashMap<String,DBValue> index=new HashMap<>();
+        ArrayList<DBValue> fields=SessionManager.parseFromJson(new ArrayList<>(Arrays.asList(new ObjectMapper().readTree(definition))),26,0x8a0e001aL,index);
+        Session session=new Session();session.ip="test-plc";session.connected=true;
+        session.dbList.add(new DataBlock(26,"XC_STATISTICS",fields,0x8a0e001aL));session.updateHashMap(index);
+        String timeName="\"XC_STATISTICS\".time",systemName="\"XC_STATISTICS\".system_time",enabledName="\"XC_STATISTICS\".enabled";
+        DBValue time=SignalNameResolver.resolve(session,timeName),system=SignalNameResolver.resolve(session,systemName);
+        check(time!=null&&system!=null&&time.type==DBValue.DBValueType.DTL,"Native DTL library references become readable values through RID 0x02000043");
+        check(time.children.isEmpty()&&Arrays.equals(time.lid,new long[]{27}),"DTL reads use the declared value LID without invented member identities");
+        check(time.storageSizeInBytes()==12&&fields.get(2).offset.equals("DB26.DBX24.0"),"Native DTL reserves its full twelve bytes before following fields");
+        check(SignalNameResolver.resolve(session,"XC_STATISTICS.dates[1]").type==DBValue.DBValueType.DTL,"An explicitly declared native DTL array retains its element type");
+        byte[] bytes={7,(byte)234,11,26,5,14,30,45,7,91,(byte)205,21};
+        String date="2026-11-26T14:30:45.123456789";
+        check(DtlValue.format(bytes,false).equals(date),"Calendar fields preserve every nanosecond digit");
+        byte[] little=bytes.clone();little[0]=bytes[1];little[1]=bytes[0];
+        for(int i=0;i<4;i++)little[8+i]=bytes[11-i];
+        DBValue packed=new DBValue();packed.name="time";packed.type=DBValue.DBValueType.DTL;packed.stdO="0";packed.reportedOffset="0";
+        check(Session.decodePackedValues(new S7CommPlusPacket.Cursor(bytes),Arrays.asList(packed)).get(0).equals(date),"Standard packed DBs return DTL strings");
+        check(Session.decodePackedValues(new S7CommPlusPacket.Cursor(little),Arrays.asList(packed),Session.DBType.OPTIMIZED).get(0).equals(date),"Optimized DTL reverses the year and nanoseconds individually");
+        check(Session.decodePackedValues(new S7CommPlusPacket.Cursor(bytes),Arrays.asList(packed),Session.DBType.REPORTED_BIG_ENDIAN).get(0).equals(date),"Typed structure layout uses big-endian DTL calendar fields");
+        byte[] leap={7,(byte)232,2,29,5,23,59,59,0,0,0,1};
+        check(DtlValue.format(leap,false).equals("2024-02-29T23:59:59.000000001"),"Leap dates and leading fractional zeroes survive");
+        byte[] invalid=bytes.clone();invalid[2]=2;invalid[3]=30;
+        check(DtlValue.format(invalid,false).equals("UNKNOWN"),"Invalid calendar dates stay unknown");
+        byte[] invalidNanos=bytes.clone();Arrays.fill(invalidNanos,8,12,(byte)255);
+        check(DtlValue.format(invalidNanos,false).equals("UNKNOWN")&&DtlValue.format(new byte[11],false).equals("UNKNOWN"),"Invalid fractions and truncated payloads stay unknown");
+        ByteArrayOutputStream wire=new ByteArrayOutputStream();wire.write(new byte[]{1,0,0x17,2,0,0,0x43});wire.write(new byte[8]);wire.write(2);wire.write(12);wire.write(bytes);
+        Method parse=S7CommPlusPacket.class.getDeclaredMethod("parseValueGetMultiVar",S7CommPlusPacket.Cursor.class,int.class);parse.setAccessible(true);
+        S7CommPlusPacket.Cursor cursor=new S7CommPlusPacket.Cursor(wire.toByteArray());
+        S7CommPlusPacket.S7Value typed=(S7CommPlusPacket.S7Value)parse.invoke(null,cursor,3);
+        check(cursor.remaining()==0&&DtlValue.decode(typed).equals(date),"A native typed GetMultiVariables DTL response decodes to a date string");
+        SessionManager manager=new SessionManager(null);manager.sessions.put(session.ip,session);ApiServlet servlet=new ApiServlet(()->manager);
+        Exchange exchange=call(servlet,"/multiSignalTrace",namedBody(timeName,systemName,enabledName),Collections.singletonMap("names","true"));
+        check(!exchange.completed&&session.beginSignalRead().size()==3,"DTL values share one-shot acquisition with ordinary values");
+        S7CommPlusPacket packet=response();packet.rootObject.add(new S7CommPlusPacket.Attribute(1,typed));
+        packet.rootObject.add(new S7CommPlusPacket.Attribute(2,new S7CommPlusPacket.BlobValue(0,invalid)));
+        packet.rootObject.add(new S7CommPlusPacket.Attribute(3,new S7CommPlusPacket.BoolValue(true)));
+        session.finishSignalRead(packet,null);JsonObject result=exchange.json(),readings=result.getAsJsonObject("readings");
+        check(exchange.completed&&exchange.status==200&&readings.getAsJsonObject(timeName).get("actualValue").getAsString().equals(date),"API actualValue is a nanosecond date string");
+        check(readings.getAsJsonObject(systemName).get("actualValue").getAsString().equals("UNKNOWN")&&result.getAsJsonArray("errors").size()==1,"Invalid DTL returns UNKNOWN and a per-signal error alongside known values");
+        check(readings.getAsJsonObject(enabledName).get("actualValue").getAsString().equals("true"),"Invalid dates do not discard other readings");
+        packet=response();packet.rootObject.add(new S7CommPlusPacket.Attribute(1,typed));
+        CompletableFuture<Object> single=session.readSignal(time);session.beginSignalRead();session.finishSignalRead(packet,null);
+        check(GSON.toJsonTree(single.get()).getAsJsonObject().get("value").getAsString().equals(date),"Single signal reads return the same date format");
+        session.updateScalarPeek(packet,system);check(system.actualValue.equals(date),"Scalar UI peeks use the same DTL decoder");
+    }
+
+    private static void usintArray() throws Exception {
+        // Reduced CPU definition: display_DTL is a custom two-byte structure, not Siemens DTL.
+        String definition = """
+            {"BlockInterface":{"Part":{
+              "Payload":{"Root":{"Member":{
+                "@ID":"59","@LID":"16","@Name":"display_DTL","@RID":"0x9B030000",
+                "@StdO":"812544","@SubPartIndex":"10","@Type":"Array[0..10] of Struct"
+              }}},
+              "SubParts":{"Part":{"@Index":"10","@Kind":"Structure","@StdSize":"16",
+                "Payload":{"Member":{"@ParentId":"59","Member":[
+                  {"@ID":"51","@LID":"9","@Name":"DAY","@RID":"0x02000034","@StdO":"0"},
+                  {"@ID":"52","@LID":"10","@Name":"MONTH","@RID":"0x02000034","@StdO":"8"}
+                ]}}
+              }}
+            }}}
+            """;
+        HashMap<String,DBValue> index = new HashMap<>();
+        ArrayList<JsonNode> documents = new ArrayList<>(Arrays.asList(new ObjectMapper().readTree(definition)));
+        ArrayList<DBValue> fields = SessionManager.parseFromJson(documents,26,0x8a0e001aL,index);
+        Session session = new Session(); session.ip="test-plc"; session.connected=true;
+        session.dbList.add(new DataBlock(26,"XC_STATISTICS",fields,0x8a0e001aL)); session.updateHashMap(index);
+        String dayName="\"XC_STATISTICS\".display_DTL[0].DAY", monthName="\"XC_STATISTICS\".display_DTL[10].MONTH";
+        DBValue day=SignalNameResolver.resolve(session,dayName),month=SignalNameResolver.resolve(session,monthName);
+        check(day!=null&&month!=null,"USINT fields of structure arrays must enter the flat list");
+        check(day.type==DBValue.DBValueType.USINT&&month.type==DBValue.DBValueType.USINT,"RID 0x02000034 identifies USINT");
+        check(Arrays.equals(day.lid,new long[]{16,0,1,9}),"DAY retains the exact declared array member LID");
+        check(Arrays.equals(month.lid,new long[]{16,10,1,10}),"Upper array bound retains its exact member LID");
+        check(day.memAddress.equals("8A0E001A-0010-0000-0001-0009"),"DAY uses its real symbolic memory identity");
+        check(index.size()==34,"Array root, eleven elements and all twenty-two USINT fields are indexed");
+        check(SignalNameResolver.resolve(session,"XC_STATISTICS.display_DTL[11].DAY")==null,"Out of bounds lookup stays unresolved");
+        check(SignalNameResolver.resolve(session,"XC_STATISTICS.display_DTL[0].YEAR")==null,"Custom display structure does not acquire invented DTL fields");
+        SessionManager manager=new SessionManager(null);manager.sessions.put(session.ip,session);
+        Exchange exchange=call(new ApiServlet(()->manager),"/multiSignalTrace",namedBody(dayName,monthName),Collections.singletonMap("names","true"));
+        check(!exchange.completed&&session.beginSignalRead().equals(Arrays.asList(day,month)),"Named USINT reads wait for fresh PLC acquisition");
+        S7CommPlusPacket packet=response();
+        packet.rootObject.add(new S7CommPlusPacket.Attribute(1,new S7CommPlusPacket.USIntValue(0)));
+        packet.rootObject.add(new S7CommPlusPacket.Attribute(2,new S7CommPlusPacket.USIntValue(255)));
+        session.finishSignalRead(packet,null);
+        JsonObject result=exchange.json();
+        check(exchange.completed&&exchange.status==200&&result.getAsJsonArray("errors").isEmpty(),"USINT names return without lookup errors");
+        check(result.getAsJsonObject("readings").getAsJsonObject(dayName).get("actualValue").getAsString().equals("0"),"USINT zero is returned");
+        check(result.getAsJsonObject("readings").getAsJsonObject(monthName).get("actualValue").getAsString().equals("255"),"USINT upper byte value stays unsigned");
+        check(day.lastUpdateTime>0&&month.lastUpdateTime==day.lastUpdateTime,"USINT readings receive fresh acquisition timestamps");
     }
 
     private static void namedBatch() throws Exception {

@@ -4,6 +4,7 @@ import djera.analyzer.helpers.ProgramNodeParser;
 import djera.analyzer.models.Device;
 import djera.analyzer.models.HardwareConfiguration;
 import djera.analyzer.models.IecTimerInspection;
+import djera.analyzer.models.DtlValue;
 import java.util.ArrayDeque;
 import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
@@ -201,6 +202,11 @@ public class Session extends RealtimeSerializable implements Serializable, WebSt
         return null;
     }
 
+    private static String scalarValue(DBValue value, Attribute attribute) {
+        return value != null && value.type == DBValue.DBValueType.DTL
+            ? DtlValue.decode(attribute.value) : attribute.getString();
+    }
+
     public synchronized void failSignalReads(String reason) {
         IllegalStateException failure = new IllegalStateException(reason);
         if (activeSignalRead != null) activeSignalRead.result.completeExceptionally(failure);
@@ -223,7 +229,7 @@ public class Session extends RealtimeSerializable implements Serializable, WebSt
             for (int i = 0; i < read.batch.size(); i++) {
                 DBValue value = read.batch.get(i);
                 decoded.add(value.type == DBValue.DBValueType.STRUCT || value.type == DBValue.DBValueType.ARRAY
-                    || IecTimerInspection.isTimer(value) ? null : response.rootObject.attributes.get(i).getString());
+                    || IecTimerInspection.isTimer(value) ? null : scalarValue(value, response.rootObject.attributes.get(i)));
             }
             long capturedAt = System.currentTimeMillis();
             Map<String, Object> readings = new LinkedHashMap<>();
@@ -287,6 +293,8 @@ public class Session extends RealtimeSerializable implements Serializable, WebSt
                 updateObservingValue(value);
                 Map<String, Object> sample = new LinkedHashMap<>();
                 sample.put("actualValue", decoded.get(i)); sample.put("lastUpdateTime", capturedAt);
+                if (value.type == DBValue.DBValueType.DTL && "UNKNOWN".equals(decoded.get(i)))
+                    sample.put("error", "Invalid or unsupported DTL value");
                 readings.put(value.memAddress, sample);
             }
             if (read.snapshot) {
@@ -300,6 +308,8 @@ public class Session extends RealtimeSerializable implements Serializable, WebSt
                 Map<String, Object> result = new LinkedHashMap<>();
                 result.put("ip", ip); result.put("memAddress", value.memAddress);
                 result.put("value", decoded.get(0)); result.put("lastUpdateTime", capturedAt);
+                if (value.type == DBValue.DBValueType.DTL && "UNKNOWN".equals(decoded.get(0)))
+                    result.put("error", "Invalid or unsupported DTL value");
                 read.result.complete(result);
             }
         } catch (Exception e) { read.result.completeExceptionally(e); }
@@ -426,7 +436,7 @@ public class Session extends RealtimeSerializable implements Serializable, WebSt
     public void updateScalarPeek(S7CommPlusPacket response, DBValue value) {
         if (response.rootObject == null || response.rootObject.attributes.isEmpty())
             throw new IllegalArgumentException("Empty trace signal response");
-        value.actualValue = response.rootObject.attributes.get(0).getString();
+        value.actualValue = scalarValue(value, response.rootObject.attributes.get(0));
         value.lastUpdateTime = System.currentTimeMillis();
         updateObservingValue(value);
     }
@@ -655,8 +665,8 @@ public class Session extends RealtimeSerializable implements Serializable, WebSt
 			if (values.rootObject != null && values.rootObject.attributes.size() > i && item.lids.length > 0) {
 				String mLid = DBValue.addressKey(item.accessArea, item.lids);
 				Attribute a = values.rootObject.attributes.get(i);
-				String value = a.getString();
 				DBValue memArea = this.flatList.get(mLid);
+				String value = scalarValue(memArea, a);
 				if (memArea != null) {
 					memArea.actualValue = value;
 					memArea.lastUpdateTime = new Date().getTime();
@@ -805,6 +815,8 @@ public class Session extends RealtimeSerializable implements Serializable, WebSt
             }
             
             switch (field.type) {
+                case DTL:
+                    values.add(DtlValue.format(in.readBytes(12), false)); break;
                 case BYTE: case USINT:
                     values.add(Integer.toString(in.readU8())); break;
                 case CHAR:
@@ -896,10 +908,12 @@ public class Session extends RealtimeSerializable implements Serializable, WebSt
                 // Only optimized numeric fields need byte reversal.
                 byte[] fieldBytes = new byte[size];
                 for (int i = 0; i < size; i++) {
-                    int index = littleEndian && field.type != DBValue.DBValueType.STRING ? size - 1 - i : i;
+                    int index = littleEndian && field.type != DBValue.DBValueType.STRING
+                        && field.type != DBValue.DBValueType.DTL ? size - 1 - i : i;
                     fieldBytes[index] = (byte) in.peekU8N(offset + i);
                 }
-                values.add(decodeSequentialValues(new Cursor(fieldBytes), Collections.singletonList(field)).get(0));
+                values.add(field.type == DBValue.DBValueType.DTL ? DtlValue.format(fieldBytes, littleEndian)
+                    : decodeSequentialValues(new Cursor(fieldBytes), Collections.singletonList(field)).get(0));
             }
             consumed = Math.max(consumed, offset + size);
         }

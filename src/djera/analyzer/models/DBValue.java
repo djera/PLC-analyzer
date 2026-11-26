@@ -39,6 +39,7 @@ public class DBValue extends RealtimeSerializable {
         LINT, 
         TIMESTAMP, 
         TIMESPAN, 
+        DTL,
         RID, 
         BLOB, 
         STRING, 
@@ -53,6 +54,7 @@ public class DBValue extends RealtimeSerializable {
                 case WORD: case INT: case UINT: return 2;
                 case DWORD: case DINT: case REAL: case TIME: case UDINT: case RID: return 4;
                 case LREAL: case ULINT: case LINT: case TIMESTAMP: case TIMESPAN: return 8;
+                case DTL: return 12;
                 default: return 0;
             }
         }
@@ -71,7 +73,9 @@ public class DBValue extends RealtimeSerializable {
             if (value == 0x200001L) return BOOL; // Also accept the supplied BOOL RID.
             if (value == 0x02000031) return ULINT;
             if (value == 0x02000032L) return LINT;
+            if (value == 0x02000034L) return USINT;
             if (value == 0x02000035L) return UINT;
+            if (value == 0x02000043L) return DTL;
             if (value == 0x02000097L) return WORD; // HW_SUBMODULE is a WORD-based hardware identifier.
             if (value == 0x02000013L) return STRING;
             if (value == 0x0200001FL) return STRUCT; // IEC_TIMER: packed inspection only.
