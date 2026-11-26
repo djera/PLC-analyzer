@@ -45,7 +45,7 @@ import djera.control.serialization.RealtimeSerializable;
 
 public class Session extends RealtimeSerializable implements Serializable, WebStatusSnapshotProvider {
 
-    public static final int MAX_SIGNAL_REQUESTS = 80;
+    public static final int MAX_SIGNAL_REQUESTS = 50;
 
 	/**
 	 * 
