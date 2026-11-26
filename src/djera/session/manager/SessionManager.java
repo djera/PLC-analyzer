@@ -292,6 +292,7 @@ public class SessionManager extends RealtimeSerializable implements Serializable
         root.lid = new long[0];
         root.memAddress = DBValue.addressKey(block.relationId, root.lid);
         root.children = block.values;
+        root.optimized = block.optimized;
         if (!block.values.isEmpty() && block.values.stream().allMatch(value -> value.packedOnly)) root.structName = "IEC_TIMER";
         block.memAddress = root.memAddress;
         flatList.put(root.memAddress, root);
@@ -323,6 +324,7 @@ public class SessionManager extends RealtimeSerializable implements Serializable
 
 								if (dbValues.size() > 0) {
 									DataBlock dataBlock = new DataBlock(dbNumber, name, dbValues, item.relationId);
+                                    dataBlock.optimized = item.fetchOptimizedLayout();
 									entireList.add(dataBlock);
 		                            indexBlockRoot(dataBlock, flatList);
                                     s.restorePackedInspections(dataBlock, flatList);
@@ -551,6 +553,9 @@ public class SessionManager extends RealtimeSerializable implements Serializable
                 }
                 value.type = DBValue.DBValueType.ARRAY;
                 value.structName = subPart != null ? memberAttribute(subPart, "Block") : array.group(3).replace("\"", "");
+                Long standardStride = partSizeBits(subPart, "StdSize", "stdSize");
+                Long reportedStride = partSizeBits(subPart, "OptSize", "optSize");
+                if (standardStride != null) standardStride = alignBits(standardStride, 16);
                 for (long index = lower; index <= upper; index++) {
                     DBValue element = new DBValue();
                     element.name = "[" + index + "]";
@@ -571,6 +576,21 @@ public class SessionManager extends RealtimeSerializable implements Serializable
                     }
                     // Reparse each element to avoid shared children and overwritten offsets.
                     if (subPart != null && !dtl) element.children = parsePartMembers(subPart, activeParts, relationId, element.lid.length > 0 ? element.lid : null, dbReadable, flatList, subParts, memberPath, interfaceComments);
+                    if (index == lower && reportedStride != null && element.type == DBValue.DBValueType.STRUCT) {
+                        long alignment = optimizedAlignmentBits(element);
+                        reportedStride = alignment == 0 ? null : alignBits(reportedStride, alignment);
+                    }
+                    // Array elements have no individual offset declarations. Derive their
+                    // relative origins from the CPU's standard and optimized element sizes.
+                    long fixedBits = element.type == DBValue.DBValueType.BOOL ? 1L
+                        : Math.multiplyExact((long)element.storageSizeInBytes(), 8L);
+                    Long standardBits = standardStride != null ? standardStride : fixedBits > 0 ? fixedBits : null;
+                    Long reportedBits = reportedStride != null ? reportedStride : fixedBits > 0 ? fixedBits : null;
+                    long ordinal = index - lower;
+                    if (ordinal == 0 || standardBits != null)
+                        element.stdO = Long.toString(ordinal == 0 ? 0 : Math.multiplyExact(ordinal, standardBits));
+                    if (ordinal == 0 || reportedBits != null)
+                        element.reportedOffset = Long.toString(ordinal == 0 ? 0 : Math.multiplyExact(ordinal, reportedBits));
                     value.children.add(element);
                 }
             } else {
@@ -644,6 +664,40 @@ public class SessionManager extends RealtimeSerializable implements Serializable
         long[] path = Arrays.copyOf(parent, parent.length + 1);
         path[parent.length] = id;
         return path;
+    }
+
+    private static Long partSizeBits(JsonNode part, String attribute, String offsetAttribute) {
+        if (part == null) return null;
+        String size = memberAttribute(part, attribute);
+        if (size.isEmpty()) {
+            JsonNode payload = part.path("Payload");
+            JsonNode layout = payload.has("Root") ? payload.path("Root") : payload.path("Member");
+            size = memberAttribute(layout.path("Offsets"), offsetAttribute);
+        }
+        if (size.isEmpty()) return null;
+        long bits = size.startsWith("0x") || size.startsWith("0X") ? Long.parseLong(size.substring(2), 16) : Long.parseLong(size);
+        if (bits < 0) throw new IllegalArgumentException("Negative array element size");
+        return bits == 0 ? null : bits;
+    }
+
+    private static long alignBits(long bits, long alignment) {
+        return Math.multiplyExact(Math.floorDiv(Math.addExact(bits, alignment - 1), alignment), alignment);
+    }
+
+    private static long optimizedAlignmentBits(DBValue value) {
+        switch (value.type) {
+            case STRUCT: case ARRAY:
+                long alignment = 0;
+                for (DBValue child : value.children) {
+                    long childAlignment = optimizedAlignmentBits(child);
+                    if (childAlignment == 0) return 0;
+                    alignment = Math.max(alignment, childAlignment);
+                }
+                return alignment;
+            case DTL: return 32; // UINT year, byte fields, UDINT nanoseconds.
+            case BOOL: case STRING: return 8;
+            default: return Math.multiplyExact((long)value.type.getSizeInBytes(), 8L);
+        }
     }
 
     private static DBValue.DBValueType arrayElementType(String name) {

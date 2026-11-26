@@ -1,0 +1,8 @@
+[
+  {"db":26,"name":"XC_STATISTICS","standardBytes":0,"legacyBytes":19484,"optimizedBytes":108332,"optimized":true},
+  {"db":79,"name":"Com XC -> PC","standardBytes":3068,"legacyBytes":0,"optimizedBytes":4,"optimized":false},
+  {"db":605,"name":"XLAM STATISTICS","standardBytes":48,"legacyBytes":0,"optimizedBytes":4,"optimized":false},
+  {"db":801,"name":"Tiny standard DB","standardBytes":2,"legacyBytes":0,"optimizedBytes":4,"optimized":false},
+  {"db":110,"name":"Mixed sections","standardBytes":52,"legacyBytes":0,"optimizedBytes":8,"optimized":false},
+  {"db":900,"name":"Unknown layout","standardBytes":0,"legacyBytes":0,"optimizedBytes":4,"optimized":null}
+]

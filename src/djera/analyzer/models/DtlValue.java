@@ -16,8 +16,9 @@ public final class DtlValue {
             ? (S7CommPlusPacket.BlobValue)response
             : response instanceof S7CommPlusPacket.MultiVarStructValue
                 ? ((S7CommPlusPacket.MultiVarStructValue)response).getLargestBlob() : null;
-        if (blob == null || (blob.isTypedStructure() && blob.getFlags() != 2)) return "UNKNOWN";
-        return format(blob.getValue(), response instanceof S7CommPlusPacket.MultiVarStructValue && blob.idNumber == 5);
+        if (blob == null || (blob.isTypedStructure() && !blob.hasSupportedPackedFlags())) return "UNKNOWN";
+        return format(blob.getValue(), blob.isNativeOptimizedStructure()
+            || (response instanceof S7CommPlusPacket.MultiVarStructValue && blob.idNumber == 5));
     }
 
     public static String format(byte[] bytes, boolean littleEndian) {

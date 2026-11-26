@@ -40,7 +40,7 @@ final class SessionSchemaHash {
                 public void write(int value) { }
                 public void write(byte[] bytes, int offset, int length) { }
             }, digest));
-            text(out, "iba-schema-v5");
+            text(out, "iba-schema-v6");
             out.writeInt(blocks == null ? -1 : blocks.size());
             if (blocks != null) for (DataBlock block : blocks) {
                 out.writeBoolean(block != null);
@@ -48,6 +48,7 @@ final class SessionSchemaHash {
                 out.writeInt(block.dbNumber);
                 text(out, block.name);
                 out.writeBoolean(block.systemDb);
+                out.writeByte(block.optimized == null ? -1 : block.optimized ? 1 : 0);
                 out.writeLong(block.relationId);
                 members(out, block.values, true, true);
             }

@@ -81,6 +81,13 @@ public class S7AddressList extends RealtimeSerializable {
 		return false;
 	}
 
+    public Boolean fetchOptimizedLayout() {
+        if (detailedObject == null) return null;
+        for (Attribute attribute : detailedObject.attributes) if (attribute.getId() == 2550)
+            return DataBlock.detectOptimizedLayout(attribute.value);
+        return null;
+    }
+
 	public boolean isProgramBlock() {
 		if (this.initObject != null) return this.initObject.isProgramBlock(false, 0x0L);
 		return false;

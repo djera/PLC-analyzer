@@ -1,0 +1,416 @@
+{
+  "BlockInterface": {
+    "Part": {
+      "Payload": {
+        "Root": {
+          "Member": {
+            "@Name": "previous_boards",
+            "@LID": "11",
+            "@Type": "Array[0..1] of Struct",
+            "@SubPartIndex": "0",
+            "@StdO": "0"
+          }
+        }
+      },
+      "SubParts": {
+        "Part": [
+          {
+            "@Block": "xc_stat_board",
+            "@Kind": "DataTypeSource",
+            "@OptSize": "8384",
+            "@StdSize": "6384",
+            "Payload": {
+              "Root": {
+                "Member": [
+                  {
+                    "@LID": "10",
+                    "@Name": "time",
+                    "@RID": "0x02000043",
+                    "@StdO": "0",
+                    "@SubPartIndex": "0",
+                    "@Type": "DTL"
+                  },
+                  {
+                    "@LID": "12",
+                    "@Name": "board",
+                    "@RID": "0x91000023",
+                    "@StdO": "96",
+                    "@SubPartIndex": "1",
+                    "@Type": "\"xc_board_data\""
+                  }
+                ],
+                "Offsets": {
+                  "@optSize": "8384",
+                  "@stdSize": "6384",
+                  "o": [
+                    {
+                      "@o": "0"
+                    },
+                    {
+                      "@o": "96"
+                    }
+                  ]
+                }
+              }
+            },
+            "SubParts": {
+              "Part": [
+                {
+                  "@Block": "DTL"
+                },
+                {
+                  "@Block": "xc_board_data",
+                  "@Kind": "DataTypeSource",
+                  "@OptSize": "8272",
+                  "@StdSize": "6288",
+                  "Payload": {
+                    "Root": {
+                      "Member": [
+                        {
+                          "@LID": "10",
+                          "@Name": "Positions",
+                          "@RID": "0x99000003",
+                          "@StdO": "0",
+                          "@SubPartIndex": "0",
+                          "@Type": "Array[0..90] of \"Cut_Piece\""
+                        },
+                        {
+                          "@LID": "11",
+                          "@Name": "Number_of_cuts",
+                          "@RID": "0x02000007",
+                          "@StdO": "4368"
+                        },
+                        {
+                          "@LID": "12",
+                          "@Name": "Active",
+                          "@RID": "0x02000001",
+                          "@StdO": "4400"
+                        },
+                        {
+                          "@LID": "13",
+                          "@Name": "ref_done",
+                          "@RID": "0x02000001",
+                          "@StdO": "4401"
+                        },
+                        {
+                          "@LID": "14",
+                          "@Name": "Offset",
+                          "@RID": "0x02000008",
+                          "@StdO": "4416"
+                        },
+                        {
+                          "@LID": "15",
+                          "@Name": "length_xcut",
+                          "@RID": "0x02000008",
+                          "@StdO": "4448"
+                        },
+                        {
+                          "@LID": "16",
+                          "@Name": "length_pc",
+                          "@RID": "0x02000008",
+                          "@StdO": "4480"
+                        },
+                        {
+                          "@LID": "17",
+                          "@Name": "length_used",
+                          "@RID": "0x02000008",
+                          "@StdO": "4512"
+                        },
+                        {
+                          "@LID": "19",
+                          "@Name": "Good_Lenght_PC",
+                          "@RID": "0x02000008",
+                          "@StdO": "4544"
+                        },
+                        {
+                          "@LID": "18",
+                          "@Name": "data",
+                          "@RID": "0x9100000C",
+                          "@StdO": "4576",
+                          "@SubPartIndex": "1",
+                          "@Type": "\"PC_cutlist_data\""
+                        }
+                      ],
+                      "Offsets": {
+                        "@optSize": "8272",
+                        "@stdSize": "6288",
+                        "o": [
+                          {
+                            "@o": "0"
+                          },
+                          {
+                            "@o": "5824"
+                          },
+                          {
+                            "@o": "8256"
+                          },
+                          {
+                            "@o": "8264"
+                          },
+                          {
+                            "@o": "5856"
+                          },
+                          {
+                            "@o": "5888"
+                          },
+                          {
+                            "@o": "5920"
+                          },
+                          {
+                            "@o": "5952"
+                          },
+                          {
+                            "@o": "5984"
+                          },
+                          {
+                            "@o": "6016"
+                          }
+                        ]
+                      }
+                    }
+                  },
+                  "SubParts": {
+                    "Part": [
+                      {
+                        "@Block": "Cut_Piece",
+                        "@Kind": "DataTypeSource",
+                        "@OptSize": "40",
+                        "@StdSize": "33",
+                        "Payload": {
+                          "Root": {
+                            "Member": [
+                              {
+                                "@LID": "15",
+                                "@Name": "cut_pos",
+                                "@RID": "0x02000008",
+                                "@StdO": "0"
+                              },
+                              {
+                                "@LID": "10",
+                                "@Name": "bad_piece",
+                                "@RID": "0x02000001",
+                                "@StdO": "32"
+                              }
+                            ],
+                            "Offsets": {
+                              "@optSize": "40",
+                              "@stdSize": "33",
+                              "o": [
+                                {
+                                  "@o": "0"
+                                },
+                                {
+                                  "@o": "32"
+                                }
+                              ]
+                            }
+                          }
+                        }
+                      },
+                      {
+                        "@Block": "PC_cutlist_data",
+                        "@Kind": "DataTypeSource",
+                        "@OptSize": "2240",
+                        "@StdSize": "1712",
+                        "Payload": {
+                          "Root": {
+                            "Member": [
+                              {
+                                "@LID": "19",
+                                "@Name": "Cutlist_Data",
+                                "@RID": "0x99000004",
+                                "@StdO": "0",
+                                "@SubPartIndex": "0",
+                                "@Type": "Array[0..31] of \"Board_Piece\""
+                              },
+                              {
+                                "@LID": "18",
+                                "@Name": "Board_Data",
+                                "@RID": "0x9100001B",
+                                "@StdO": "1536",
+                                "@SubPartIndex": "1",
+                                "@Type": "\"board_data_abz\""
+                              }
+                            ],
+                            "Offsets": {
+                              "@optSize": "2240",
+                              "@stdSize": "1712",
+                              "o": [
+                                {
+                                  "@o": "0"
+                                },
+                                {
+                                  "@o": "2048"
+                                }
+                              ]
+                            }
+                          }
+                        },
+                        "SubParts": {
+                          "Part": [
+                            {
+                              "@Block": "Board_Piece",
+                              "@Kind": "DataTypeSource",
+                              "@OptSize": "48",
+                              "@StdSize": "48",
+                              "Payload": {
+                                "Root": {
+                                  "Member": [
+                                    {
+                                      "@LID": "15",
+                                      "@Name": "Lenght",
+                                      "@RID": "0x02000008",
+                                      "@StdO": "0"
+                                    },
+                                    {
+                                      "@LID": "16",
+                                      "@Name": "piece_type",
+                                      "@RID": "0x02000005",
+                                      "@StdO": "32"
+                                    }
+                                  ],
+                                  "Offsets": {
+                                    "@optSize": "48",
+                                    "@stdSize": "48",
+                                    "o": [
+                                      {
+                                        "@o": "0"
+                                      },
+                                      {
+                                        "@o": "32"
+                                      }
+                                    ]
+                                  }
+                                }
+                              }
+                            },
+                            {
+                              "@Block": "board_data_abz",
+                              "@Kind": "DataTypeSource",
+                              "@OptSize": "184",
+                              "@StdSize": "176",
+                              "Payload": {
+                                "Root": {
+                                  "Member": [
+                                    {
+                                      "@LID": "9",
+                                      "@Name": "ON",
+                                      "@RID": "0x02000001",
+                                      "@StdO": "0"
+                                    },
+                                    {
+                                      "@LID": "15",
+                                      "@Name": "Quality",
+                                      "@RID": "0x02000005",
+                                      "@StdO": "16"
+                                    },
+                                    {
+                                      "@LID": "17",
+                                      "@Name": "Pack_ID",
+                                      "@RID": "0x02000007",
+                                      "@StdO": "32"
+                                    },
+                                    {
+                                      "@LID": "21",
+                                      "@Name": "Order_ID",
+                                      "@RID": "0x02000007",
+                                      "@StdO": "64"
+                                    },
+                                    {
+                                      "@LID": "23",
+                                      "@Name": "wood_type",
+                                      "@RID": "0x9100001A",
+                                      "@StdO": "96",
+                                      "@SubPartIndex": "0",
+                                      "@Type": "\"wood_type\""
+                                    }
+                                  ],
+                                  "Offsets": {
+                                    "@optSize": "184",
+                                    "@stdSize": "176",
+                                    "o": [
+                                      {
+                                        "@o": "176"
+                                      },
+                                      {
+                                        "@o": "160"
+                                      },
+                                      {
+                                        "@o": "0"
+                                      },
+                                      {
+                                        "@o": "32"
+                                      },
+                                      {
+                                        "@o": "64"
+                                      }
+                                    ]
+                                  }
+                                }
+                              },
+                              "SubParts": {
+                                "Part": {
+                                  "@Block": "wood_type",
+                                  "@Kind": "DataTypeSource",
+                                  "@OptSize": "80",
+                                  "@StdSize": "80",
+                                  "Payload": {
+                                    "Root": {
+                                      "Member": [
+                                        {
+                                          "@LID": "12",
+                                          "@Name": "Thickness",
+                                          "@RID": "0x02000008",
+                                          "@StdO": "0"
+                                        },
+                                        {
+                                          "@LID": "11",
+                                          "@Name": "Width",
+                                          "@RID": "0x02000008",
+                                          "@StdO": "32"
+                                        },
+                                        {
+                                          "@LID": "15",
+                                          "@Name": "Type",
+                                          "@RID": "0x02000005",
+                                          "@StdO": "64"
+                                        }
+                                      ],
+                                      "Offsets": {
+                                        "@optSize": "80",
+                                        "@stdSize": "80",
+                                        "o": [
+                                          {
+                                            "@o": "0"
+                                          },
+                                          {
+                                            "@o": "32"
+                                          },
+                                          {
+                                            "@o": "64"
+                                          }
+                                        ]
+                                      }
+                                    }
+                                  }
+                                }
+                              }
+                            }
+                          ]
+                        }
+                      },
+                      {
+                        "@Kind": "Values",
+                        "Payload": {}
+                      }
+                    ]
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      }
+    }
+  }
+}

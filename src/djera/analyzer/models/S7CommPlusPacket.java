@@ -445,6 +445,11 @@ public final class S7CommPlusPacket extends RealtimeSerializable {
                 result.put("rootId", blob.rootId);
                 result.put("byteLength", blob.value.length);
                 result.put("payloadHex", hex(blob.value));
+                if (blob.typedStructure) {
+                    result.put("typedStructure", true);
+                    result.put("elementByteLength", blob.packedElementByteLength);
+                    result.put("count2Present", (blob.getFlags() & BlobValue.PACKED_COUNT2_PRESENT) != 0);
+                }
                 if (blob.sparseEntries != null) {
                     Map<Long, Object> entries = new LinkedHashMap<>();
                     for (Map.Entry<Long, BlobValue> entry : blob.sparseEntries.entrySet())
@@ -923,6 +928,21 @@ public final class S7CommPlusPacket extends RealtimeSerializable {
     
     /** Wireshark datatype 0x14 (Struct) */
     public static final class BlobValue extends S7Value {
+        public static final int PACKED_CLASSIC_OFFSETS = 0x0001;
+        public static final int PACKED_ALWAYS_SET = 0x0002;
+        public static final int PACKED_COUNT2_PRESENT = 0x0400;
+        private int packedElementByteLength = -1;
+        public int getPackedElementByteLength() { return packedElementByteLength; }
+        public boolean hasSupportedPackedFlags() {
+            return typedStructure && (getFlags() & PACKED_ALWAYS_SET) != 0
+                && (getFlags() & ~(PACKED_CLASSIC_OFFSETS | PACKED_ALWAYS_SET | PACKED_COUNT2_PRESENT)) == 0;
+        }
+        public boolean isNativeOptimizedStructure() {
+            // Counted optimized UDT images retain CPU byte order; direct format 2
+            // transfers continue to use the observed big-endian field encoding.
+            return hasSupportedPackedFlags() && (getFlags() & PACKED_CLASSIC_OFFSETS) == 0
+                && (getFlags() & PACKED_COUNT2_PRESENT) != 0;
+        }
         private Map<Long, BlobValue> sparseEntries;
         public BlobValue getSparseEntry(long index) {
             return sparseEntries == null ? null : sparseEntries.get(index);
@@ -1956,12 +1976,15 @@ public final class S7CommPlusPacket extends RealtimeSerializable {
                 long interfaceId = in.readU32();
                 if ((interfaceId > 0x90000000L && interfaceId < 0x9fffffffL) || (interfaceId > 0x02000000L && interfaceId < 0x02ffffffL)) {
                 	byte[] date = in.readBytes(8);
-                	int transportFlags = (int) in.readVlq();
-                	int arraySize = 0;
-                	if (isArray) arraySize = (int) in.readVlq();
-                	int payloadCount = (int) in.readVlq();
+                    int transportFlags = checkedInt(in.readVlq(), "packed transport flags");
+                    // Count2Present, not the outer datatype's array flag, controls
+                    // whether a total byte count follows the per-element size.
+                    int elementBytes = checkedInt(in.readVlq(), "packed element byte count");
+                    int payloadCount = (transportFlags & BlobValue.PACKED_COUNT2_PRESENT) != 0
+                        ? checkedInt(in.readVlq(), "packed payload byte count") : elementBytes;
                     BlobValue packed = new BlobValue(transportFlags, 0, in.readBytes(payloadCount), idNumber, new ArrayList<JsonNode>());
                     packed.typedStructure = true;
+                    packed.packedElementByteLength = elementBytes;
                     return packed;
                 }
                 List<S7Value> children = new ArrayList<S7Value>();

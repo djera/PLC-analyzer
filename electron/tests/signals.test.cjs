@@ -57,7 +57,7 @@ test.before(async () => {
     'src/djera/analyzer/helpers/ProgramRawDump.java',
     'src/djera/analyzer/models/AnalyzerFrontendRequest.java',
     'src/djera/session/manager/SessionSchemaHash.java',
-    'src/djera/analyzer/models/DataBlock.java', 'src/djera/analyzer/models/IecTimerInspection.java', 'src/djera/analyzer/models/DtlValue.java',
+    'src/djera/analyzer/models/DataBlock.java', 'src/djera/analyzer/models/S7AddressList.java', 'src/djera/analyzer/models/IecTimerInspection.java', 'src/djera/analyzer/models/DtlValue.java',
     'src/djera/analyzer/models/S7CommPlusPacket.java',
     'src/djera/analyzer/program/elements/ElementRegistry.java', 'src/djera/analyzer/helpers/ProgramNodeParser.java',
     'src/djera/analyzer/models/ProgramNode.java', 'src/djera/analyzer/program/elements/ProgramElementFactory.java',
@@ -536,6 +536,14 @@ test('indexed operands include earlier local index assignments without prefix co
   assert.equal(result.nodes['cmp-final'].dataInputs.operand1,'7');
   assert.equal(result.localValues['#i_L'].value,'2');
   assert.deepEqual(Object.keys(result.samples.alias.indexValues),['#i_L']);
+});
+
+test('address book initializes optimized layout and member addresses before Peek', () => {
+  assert.match(run(java('java'),[...javaOptions,'-cp',classpath,'SignalApiTest','discovery-layout']),/Discovery-time optimized layout, member addresses and cached inspection precedence passed/);
+});
+
+test('Count2Present packed responses resolve captured nested arrays and preserve following response items', () => {
+  assert.match(run(java('java'),[...javaOptions,'-cp',classpath,'SignalApiTest','counted-packed']),/Count2Present parsing, packed flags and captured nested board arrays passed/);
 });
 
 test('multiSignalTrace returns raw bytes for packed roots and UDT structures alongside scalars', () => {

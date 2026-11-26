@@ -354,12 +354,8 @@ public class Session extends RealtimeSerializable implements Serializable, WebSt
     }
 
     public static Boolean packedLayout(DBValue value, S7CommPlusPacket.S7Value response) {
-        if (value.lid == null || value.lid.length != 0 || !(response instanceof MultiVarStructValue)) return null;
-        BlobValue blob = ((MultiVarStructValue)response).getLargestBlob();
-        if (blob == null || blob.getValue().length == 0) return null;
-        if (blob.idNumber == 5) return true;
-        if (blob.idNumber == 3 || blob.idNumber == 4) return false;
-        return null;
+        if (value.lid == null || value.lid.length != 0) return null;
+        return DataBlock.detectOptimizedLayout(response);
     }
 
     public void capturePackedInspection(DBValue timer, S7CommPlusPacket response, boolean timerDecode) {
@@ -371,7 +367,7 @@ public class Session extends RealtimeSerializable implements Serializable, WebSt
         result.put("capturedAt", System.currentTimeMillis());
         result.put("optimized", packedLayout(timer, response.rootObject.attributes.get(0).value));
         if (!timerDecode && Boolean.TRUE.equals(result.get("optimized"))) {
-            BlobValue blob = ((MultiVarStructValue)response.rootObject.attributes.get(0).value).getLargestBlob();
+            BlobValue blob = DataBlock.packedData(response.rootObject.attributes.get(0).value);
             result.put("packedDataOffset", optimizedDataOffset(blob.getValue(), DBValue.flattenChildren(timer)));
         }
         result.put("status", timerDecode ? "Provisional IEC_TIMER decoding; offsets are unverified; raw CPU response retained" : "Raw packed DB response retained");
@@ -388,7 +384,11 @@ public class Session extends RealtimeSerializable implements Serializable, WebSt
         packedInspections().put(timer.memAddress, captured);
         timer.packedInspection = captured;
         lastPackedInspection = captured;
-        for (DataBlock block : dbList) restorePackedInspections(block, flatList);
+        for (DataBlock block : dbList) {
+            if (Objects.equals(block.memAddress, timer.memAddress) && result.get("optimized") instanceof Boolean layout)
+                block.optimized = layout;
+            restorePackedInspections(block, flatList);
+        }
         if (!Objects.equals(previous == null ? null : previous.get("optimized"), result.get("optimized"))) {
             for (ProgramNode program : programNodes)
                 ProgramNodeParser.bindAddresses(program, flatList.values(), dbList);
@@ -398,7 +398,8 @@ public class Session extends RealtimeSerializable implements Serializable, WebSt
 
     public void restorePackedInspections(DataBlock block, Map<String, DBValue> indexed) {
         block.packedInspection = packedInspections().get(block.memAddress);
-        if (block.packedInspection != null) block.optimized = (Boolean)block.packedInspection.get("optimized");
+        if (block.optimized == null && block.packedInspection != null)
+            block.optimized = (Boolean)block.packedInspection.get("optimized");
         DBValue root = indexed.get(block.memAddress);
         if (root != null) { root.packedInspection = block.packedInspection; root.optimized = block.optimized; }
         for (DBValue value : block.values) value.applyOptimizedLayout(block.optimized, block.dbNumber);
@@ -685,17 +686,19 @@ public class Session extends RealtimeSerializable implements Serializable, WebSt
 				// inner parts of DB
 				b = (BlobValue) response;
                 if (b.isTypedStructure()) {
-                    if (b.getFlags() != 2)
-                        throw new IllegalArgumentException("Unsupported typed-structure packed format");
-                    dbType = DBType.REPORTED_BIG_ENDIAN;
+                    if (!b.hasSupportedPackedFlags())
+                        throw new IllegalArgumentException(String.format("Unsupported typed-structure packed flags 0x%04X", b.getFlags()));
+                    dbType = (b.getFlags() & BlobValue.PACKED_CLASSIC_OFFSETS) != 0 ? DBType.STANDARD
+                        : b.isNativeOptimizedStructure() ? DBType.OPTIMIZED : DBType.REPORTED_BIG_ENDIAN;
                 }
 			}
 
 			if (response instanceof MultiVarStructValue) {
 				// entire DB
 				MultiVarStructValue s = (MultiVarStructValue) response;
-				b = (BlobValue) s.getLargestBlob();
-				if (b != null && b.idNumber == OPTIMIZED_BLOCK) dbType = DBType.OPTIMIZED;
+				b = DataBlock.packedData(s);
+                Boolean layout = DataBlock.detectOptimizedLayout(s);
+				if (Boolean.TRUE.equals(layout) || (layout == null && b != null && b.idNumber == OPTIMIZED_BLOCK)) dbType = DBType.OPTIMIZED;
 			}
 
 			if (b == null)  throw new IllegalArgumentException("Packed response - no data provided");

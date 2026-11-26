@@ -28,6 +28,12 @@ public final class SignalApiTest {
     private static void check(boolean condition, String message) { if (!condition) throw new AssertionError(message); }
 
     public static void main(String[] args) throws Exception {
+        if (args.length > 0 && args[0].equals("discovery-layout")) {
+            discoveryLayout(); System.out.println("Discovery-time optimized layout, member addresses and cached inspection precedence passed"); return;
+        }
+        if (args.length > 0 && args[0].equals("counted-packed")) {
+            countedPacked(); System.out.println("Count2Present parsing, packed flags and captured nested board arrays passed"); return;
+        }
         if (args.length > 0 && args[0].equals("dtl")) {
             dtlReadings(); System.out.println("DTL RID discovery, packed layouts, nanosecond date strings and invalid readings passed"); return;
         }
@@ -147,6 +153,146 @@ public final class SignalApiTest {
         optimizedDB123();
         optimizedDB63();
         System.out.println("Signal API and queue tests passed");
+    }
+
+    private static void countBytes(ByteArrayOutputStream out, int value) {
+        boolean started=false;
+        for(int shift=28;shift>=0;shift-=7) {
+            int digit=(value>>>shift)&127;
+            if(digit!=0||started||shift==0) {out.write(digit|(shift>0?128:0));started=true;}
+        }
+    }
+
+    private static S7CommPlusPacket.BlobValue typedPacked(int datatypeFlags,int transportFlags,int elementBytes,byte[] payload) throws Exception {
+        ByteArrayOutputStream out=new ByteArrayOutputStream();
+        out.write(new byte[]{1,(byte)datatypeFlags,0x17,(byte)0x91,0,0,7});out.write(new byte[8]);
+        countBytes(out,transportFlags);countBytes(out,elementBytes);
+        if((transportFlags&0x400)!=0)countBytes(out,payload.length);
+        out.write(payload);out.write(new byte[]{2,0,1,1});
+        Method parser=S7CommPlusPacket.class.getDeclaredMethod("parseValueGetMultiVar",S7CommPlusPacket.Cursor.class,int.class);parser.setAccessible(true);
+        S7CommPlusPacket.Cursor cursor=new S7CommPlusPacket.Cursor(out.toByteArray());
+        S7CommPlusPacket.BlobValue value=(S7CommPlusPacket.BlobValue)parser.invoke(null,cursor,3);
+        check(cursor.remaining()==4,"Packed count parsing stops exactly before the next response item");
+        S7CommPlusPacket.S7Value following=(S7CommPlusPacket.S7Value)parser.invoke(null,cursor,3);
+        check(cursor.remaining()==0&&new S7CommPlusPacket.Attribute(2,following).getString().equals("true"),"A following BOOL is neither consumed nor corrupted");
+        check(value.getPackedElementByteLength()==elementBytes&&Arrays.equals(value.getValue(),payload),"Both byte counts and the exact payload are preserved");
+        return value;
+    }
+
+    private static void countedPacked() throws Exception {
+        byte[] captured=readHexFixture("xc-statistics-board0-payload.hex");
+        check(captured.length==1046,"Captured previous_boards[0] has 1046 data bytes");
+        for(int datatypeFlags:new int[]{0,0x10})for(int flags:new int[]{2,3,0x402,0x403}) {
+            S7CommPlusPacket.BlobValue parsed=typedPacked(datatypeFlags,flags,(flags&0x400)==0?captured.length:1048,captured);
+            check(parsed.hasSupportedPackedFlags(),"Known classic and counted packed flags are recognized");
+            check(parsed.inspection().get("count2Present").equals((flags&0x400)!=0),"Inspection exposes Count2Present independently of datatype array flags");
+        }
+        Method parser=S7CommPlusPacket.class.getDeclaredMethod("parseValueGetMultiVar",S7CommPlusPacket.Cursor.class,int.class);parser.setAccessible(true);
+        ByteArrayOutputStream missingCount=new ByteArrayOutputStream();
+        missingCount.write(new byte[]{1,0,0x17,(byte)0x91,0,0,7});missingCount.write(new byte[8]);
+        countBytes(missingCount,0x402);countBytes(missingCount,4);
+        ByteArrayOutputStream truncated=new ByteArrayOutputStream();truncated.write(missingCount.toByteArray());countBytes(truncated,4);truncated.write(new byte[]{1,2});
+        for(byte[] invalid:new byte[][]{missingCount.toByteArray(),truncated.toByteArray()}) {
+            try {parser.invoke(null,new S7CommPlusPacket.Cursor(invalid),3);throw new AssertionError("Incomplete counted response accepted");}
+            catch(InvocationTargetException expected) {check(expected.getCause() instanceof IllegalArgumentException,"Missing second count and truncated payloads fail with a bounds error");}
+        }
+        HashMap<String,DBValue> index=new HashMap<>();
+        JsonNode document=new ObjectMapper().readTree(new File("electron/tests/fixtures/xc-statistics-board-layout.json"));
+        DBValue array=SessionManager.parseFromJson(new ArrayList<>(Arrays.asList(document)),26,0x8a0e001aL,index).get(0);
+        DBValue first=array.children.get(0),second=array.children.get(1),board=first.children.get(1),positions=board.children.get(0);
+        ArrayList<DBValue> flat=DBValue.flattenChildren(first);
+        check(flat.size()==262&&flat.stream().noneMatch(v->v.stdO.isEmpty()||v.reportedOffset.isEmpty()),"All 262 fields have resolved nested array offsets");
+        check(second.stdO.equals("6384")&&second.reportedOffset.equals("8384"),"Outer array uses separate standard and optimized CPU structure strides");
+        check(positions.children.get(1).stdO.equals("48")&&positions.children.get(1).reportedOffset.equals("64"),"Five-byte position data reserves a six-byte standard or eight-byte optimized slot");
+        DBValue lastCut=board.children.get(9).children.get(0).children.get(31);
+        check(lastCut.stdO.equals("1488")&&lastCut.reportedOffset.equals("1984"),"Cutlist array retains independent aligned element origins");
+        Map<String,DBValue> flattened=new HashMap<>();for(DBValue v:flat)flattened.put(v.memAddress,v);
+        DBValue lastPosition=positions.children.get(90).children.get(0);
+        check(flattened.get(lastPosition.memAddress).reportedOffset.equals("5856"),"Flattening accumulates optimized nested offsets relative to the selected board");
+        check(flattened.get(lastPosition.memAddress).stdO.equals("4416"),"Flattening accumulates standard nested offsets independently");
+        Session session=new Session();session.ip="test-plc";session.connected=true;session.updateHashMap(index);
+        S7CommPlusPacket packet=response();packet.rootObject.add(new S7CommPlusPacket.Attribute(1,typedPacked(0x10,0x402,1048,captured)));
+        CompletableFuture<Object> pending=session.readSignals(new ArrayList<>(Arrays.asList(first)));
+        session.beginSignalRead();session.finishSignalRead(packet,null);
+        JsonObject sample=GSON.toJsonTree(pending.get()).getAsJsonObject().getAsJsonObject(first.memAddress);
+        check(!sample.has("decodingError")&&sample.getAsJsonArray("members").size()==262,"One-shot packed API reads decode the complete captured board");
+        for(JsonElement member:sample.getAsJsonArray("members"))check(!member.getAsJsonObject().get("actualValue").isJsonNull(),"No nested array field is silently left unresolved");
+        check(sample.getAsJsonArray("members").get(0).getAsJsonObject().get("actualValue").getAsString().equals("1970-01-01T00:00:00.000000000"),"Captured native DTL is decoded from the optimized image");
+        byte[] original=captured.clone();byte[] changed=captured.clone();
+        java.nio.ByteBuffer opt=java.nio.ByteBuffer.wrap(changed).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+        opt.putFloat(20,3.5f);changed[24]=1;opt.putFloat(732,97.25f);changed[736]=1;
+        opt.putFloat(1012,123.5f);opt.putShort(1016,(short)7);opt.putFloat(752,1800f);
+        packet=response();packet.rootObject.add(new S7CommPlusPacket.Attribute(1,typedPacked(0,0x402,1048,changed)));
+        session.updatePackedVariables(null,packet,flat);
+        check(session.lastException.isEmpty(),"UI packed peeks accept the counted optimized layout");
+        check(positions.children.get(1).children.get(0).actualValue.equals("3.5")&&positions.children.get(1).children.get(1).actualValue.equals("true"),"First nonzero nested position uses its own array slot");
+        check(lastPosition.actualValue.equals("97.25")&&positions.children.get(90).children.get(1).actualValue.equals("true"),"Last position stays within the captured payload");
+        check(lastCut.children.get(0).actualValue.equals("123.5")&&lastCut.children.get(1).actualValue.equals("7"),"A second deeper array uses its own stride and parent offsets");
+        check(board.children.get(6).actualValue.equals("1800.0"),"Data after the position array is not shifted");
+        byte[] standard=new byte[798];java.nio.ByteBuffer std=java.nio.ByteBuffer.wrap(standard);
+        std.putShort(0,(short)1970);standard[2]=1;standard[3]=1;standard[4]=5;
+        std.putFloat(18,3.5f);standard[22]=1;std.putFloat(552,97.25f);standard[556]=1;
+        std.putFloat(770,123.5f);std.putShort(774,(short)7);std.putFloat(572,1800f);
+        for(int flags:new int[]{3,0x403}) {
+            packet=response();packet.rootObject.add(new S7CommPlusPacket.Attribute(1,typedPacked(0,flags,standard.length,standard)));
+            session.updatePackedVariables(null,packet,flat);
+            check(session.lastException.isEmpty()&&lastPosition.actualValue.equals("97.25")&&lastCut.children.get(0).actualValue.equals("123.5"),"Classic packed layouts use standard offsets and byte order");
+        }
+        check(Arrays.equals(captured,original),"Raw PLC capture is never changed by decoding");
+        S7CommPlusPacket.BlobValue unsupported=typedPacked(0,0xC02,1048,captured);
+        check(!unsupported.hasSupportedPackedFlags(),"Unknown transport bits remain explicitly unsupported");
+    }
+
+    private static void discoveryLayout() throws Exception {
+        JsonArray fixtures=JsonParser.parseString(java.nio.file.Files.readString(java.nio.file.Path.of("electron/tests/fixtures/address-book-layouts.json"))).getAsJsonArray();
+        Session session=new Session();session.ip="test-plc";session.rootObject=response();session.rootObject.addressBookFinished=true;
+        session.rootObject.addressBookList=new ArrayList<>();
+        Constructor<S7CommPlusPacket.BlobValue> blobConstructor=S7CommPlusPacket.BlobValue.class.getDeclaredConstructor(int.class,long.class,byte[].class,int.class,ArrayList.class);
+        blobConstructor.setAccessible(true);
+        for(JsonElement element:fixtures) {
+            JsonObject fixture=element.getAsJsonObject();int db=fixture.get("db").getAsInt();long relation=0x8a0e0000L+db;
+            S7CommPlusPacket.Struct envelope=new S7CommPlusPacket.Struct(0,1533L,0);
+            envelope.add(3,new S7CommPlusPacket.BlobValue(0,new byte[fixture.get("standardBytes").getAsInt()]));
+            envelope.add(4,new S7CommPlusPacket.BlobValue(0,new byte[fixture.get("legacyBytes").getAsInt()]));
+            envelope.add(5,new S7CommPlusPacket.BlobValue(0,new byte[fixture.get("optimizedBytes").getAsInt()]));
+            Boolean expected=fixture.get("optimized").isJsonNull()?null:fixture.get("optimized").getAsBoolean();
+            check(Objects.equals(DataBlock.detectOptimizedLayout(envelope),expected),"Actual discovery section sizes classify DB"+db);
+            S7AddressList item=new S7AddressList(new S7CommPlusPacket.S7Object(relation,2574,32,0));
+            item.detailedObject=new S7CommPlusPacket.S7Object(relation,2574,32,0);
+            item.detailedObject.add(new S7CommPlusPacket.Attribute(233,new S7CommPlusPacket.StringValue(fixture.get("name").getAsString())));
+            item.detailedObject.add(new S7CommPlusPacket.Attribute(2521,new S7CommPlusPacket.UIntValue(db)));
+            item.detailedObject.add(new S7CommPlusPacket.Attribute(2550,envelope));
+            JsonNode xml=new ObjectMapper().readTree("{\"BlockInterface\":{\"Part\":{\"Payload\":{\"Root\":{\"Member\":{\"@Name\":\"Flag\",\"@LID\":\"1\",\"@RID\":\"0x02000001\",\"@StdO\":\"0\"},\"Offsets\":{\"o\":{\"@o\":\"32\"}}}}}}}");
+            item.detailedObject.add(new S7CommPlusPacket.Attribute(2544,blobConstructor.newInstance(0,0L,new byte[0],0,new ArrayList<>(Arrays.asList(xml)))));
+            session.rootObject.addressBookList.add(item);
+        }
+        SessionManager manager=new SessionManager(null);manager.sessions.put(session.ip,session);manager.cleanupDBList(false);
+        check(session.rootObject.addressBookCompiled&&session.beginSignalRead()==null,"Address-book building identifies layouts without queuing PLC Peek reads");
+        for(JsonElement element:fixtures) {
+            JsonObject fixture=element.getAsJsonObject();int db=fixture.get("db").getAsInt();
+            Boolean expected=fixture.get("optimized").isJsonNull()?null:fixture.get("optimized").getAsBoolean();
+            DataBlock block=session.dbList.stream().filter(b->b.dbNumber==db).findFirst().get();
+            DBValue root=session.findSignal(block.memAddress),member=block.values.get(0);
+            check(Objects.equals(block.optimized,expected)&&Objects.equals(root.optimized,expected)&&Objects.equals(member.optimized,expected),"DB, indexed root and members share discovery layout for DB"+db);
+            check(block.packedInspection==null,"Known startup layout does not require a previous inspection");
+            check(member.offset.equals(Boolean.TRUE.equals(expected)?"ODB"+db+".DBX32":"DB"+db+".DBX0.0"),"Correct layout address is available before Peek for DB"+db);
+        }
+        DataBlock db79=session.dbList.stream().filter(b->b.dbNumber==79).findFirst().get();
+        String knownHash=session.schemaHash;db79.optimized=null;session.updateDbList(new ArrayList<>(session.dbList));
+        check(!knownHash.equals(session.schemaHash),"Layout metadata changes invalidate frontend schema caches even when standard offsets are unchanged");
+        db79.optimized=false;session.updateDbList(new ArrayList<>(session.dbList));
+        DataBlock db26=session.dbList.stream().filter(b->b.dbNumber==26).findFirst().get();DBValue root=session.findSignal(db26.memAddress);
+        S7CommPlusPacket unknown=response();unknown.rootObject.add(new S7CommPlusPacket.Attribute(1,new S7CommPlusPacket.BlobValue(0,new byte[4])));
+        session.capturePackedInspection(root,unknown,false);
+        check(Boolean.TRUE.equals(db26.optimized),"An inconclusive Peek cannot erase known discovery layout");
+        S7CommPlusPacket.Struct standard=new S7CommPlusPacket.Struct(0,1533L,0).add(3,new S7CommPlusPacket.BlobValue(0,new byte[2]));
+        S7CommPlusPacket previous=response();previous.rootObject.add(new S7CommPlusPacket.Attribute(1,standard));
+        session.capturePackedInspection(root,previous,false);check(Boolean.FALSE.equals(db26.optimized),"A conclusive fresh inspection can update layout");
+        session.rootObject.addressBookCompiled=false;manager.cleanupDBList(false);
+        db26=session.dbList.stream().filter(b->b.dbNumber==26).findFirst().get();
+        check(Boolean.TRUE.equals(db26.optimized),"Fresh discovery takes precedence over an older contradictory cached inspection");
+        S7AddressList missing=new S7AddressList(new S7CommPlusPacket.S7Object(0x8a0e0001L,2574,32,0));
+        check(missing.fetchOptimizedLayout()==null,"Missing discovery metadata stays unknown");
     }
 
     private static void packedBatch() throws Exception {
@@ -394,7 +540,7 @@ public final class SignalApiTest {
         session.captureTimerInspection(timer, known);
         check(fields.get(0).actualValue.equals("true") && fields.get(2).actualValue.equals("false") && fields.get(1).actualValue.equals("-1000"), "bits are independent and TIME remains signed");
         session.captureTimerInspection(timer, packet);
-        check(block.optimized == null, "direct unclassified blob does not guess the DB layout");
+        check(Boolean.TRUE.equals(block.optimized), "direct unclassified blob preserves the previously established DB layout");
         check(fields.get(0).actualValue.isEmpty() && fields.get(1).lastUpdateTime == 0, "unsupported payload clears stale provisional readings and retains raw capture");
     }
 
