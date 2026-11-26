@@ -41,6 +41,7 @@ import djera.analyzer.models.S7CommPlusPacket.BlobValue;
 import djera.analyzer.models.S7CommPlusPacket.Cursor;
 import djera.analyzer.models.S7CommPlusPacket.ItemAddress;
 import djera.analyzer.models.S7CommPlusPacket.MultiVarStructValue;
+import djera.analyzer.models.S7CommPlusPacket.NativeArrayValue;
 import djera.control.serialization.RealtimeSerializable;
 
 public class Session extends RealtimeSerializable implements Serializable, WebStatusSnapshotProvider {
@@ -202,6 +203,8 @@ public class Session extends RealtimeSerializable implements Serializable, WebSt
     }
 
     private static String scalarValue(DBValue value, Attribute attribute) {
+        if (value != null && value.type == DBValue.DBValueType.STRING && attribute.value instanceof NativeArrayValue array)
+            return array.getPlcString();
         return value != null && value.type == DBValue.DBValueType.DTL
             ? DtlValue.decode(attribute.value) : attribute.getString();
     }
@@ -247,8 +250,8 @@ public class Session extends RealtimeSerializable implements Serializable, WebSt
                     S7CommPlusPacket.S7Value packed = response.rootObject.attributes.get(i).value;
                     BlobValue blob = packed instanceof BlobValue ? (BlobValue) packed
                         : packed instanceof MultiVarStructValue ? ((MultiVarStructValue) packed).getLargestBlob() : null;
-                    if (blob == null) throw new IllegalArgumentException("Packed response - no byte payload provided: " + value.memAddress);
-                    byte[] bytes = blob.getValue();
+                    if (blob == null && !(packed instanceof NativeArrayValue)) throw new IllegalArgumentException("Packed response - no byte payload provided: " + value.memAddress);
+                    byte[] bytes = packed instanceof NativeArrayValue array ? array.getElementPayload() : blob.getValue();
                     char[] hex = new char[bytes.length * 2];
                     String digits = "0123456789ABCDEF";
                     for (int offset = 0; offset < bytes.length; offset++) {
@@ -670,6 +673,18 @@ public class Session extends RealtimeSerializable implements Serializable, WebSt
 	}
 
     private static ArrayList<String> decodePackedResponse(S7CommPlusPacket.S7Value response, ArrayList<DBValue> flat) {
+			if (response instanceof NativeArrayValue array) {
+                List<String> values = array.getValues();
+                if (values.size() != flat.size()) throw new IllegalArgumentException("Native array count does not match discovered members: " + values.size() + " received, " + flat.size() + " expected; reread the address book");
+                DBValue.DBValueType type = DBValue.DBValueType.fromS7DataType(array.getDataType());
+                for (DBValue field : flat) {
+                    boolean compatible = field.type == type && type != DBValue.DBValueType.UNKNOWN
+                        || type == DBValue.DBValueType.DINT && field.type == DBValue.DBValueType.TIME
+                        || type == DBValue.DBValueType.USINT && (field.type == DBValue.DBValueType.CHAR || field.type == DBValue.DBValueType.BYTE);
+                    if (!compatible) throw new IllegalArgumentException("Native array datatype does not match discovered member " + field.name);
+                }
+                return new ArrayList<>(values);
+            }
 			BlobValue b = null;
 			DBType dbType = DBType.STANDARD;
 

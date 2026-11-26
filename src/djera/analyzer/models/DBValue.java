@@ -102,8 +102,10 @@ public class DBValue extends RealtimeSerializable {
                 case 0x03: return UINT;
                 case 0x04: return UDINT;
                 case 0x05: return ULINT;
+                case 0x07: return INT;
                 case 0x08: return DINT;
                 case 0x09: return LINT;
+                case 0x0a: return BYTE;
                 case 0x0b: return WORD;
                 case 0x0c: return DWORD;
                 case 0x0e: return REAL;

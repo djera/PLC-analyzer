@@ -430,6 +430,7 @@ public final class S7CommPlusPacket extends RealtimeSerializable {
 
         protected abstract String getString();
         public final int getFlags() { return flags; }
+        public final int getDataType() { return dataType; }
 
         /** Preserve all returned struct/blob segments for offline inspection. */
         public final Map<String, Object> inspection() {
@@ -462,6 +463,9 @@ public final class S7CommPlusPacket extends RealtimeSerializable {
                 List<Map<String, Object>> children = new ArrayList<>();
                 for (S7Value child : struct.children) children.add(child.inspection());
                 result.put("children", children);
+            } else if (this instanceof NativeArrayValue array) {
+                result.put("elementCount", array.values.size());
+                result.put("values", array.getValues());
             } else result.put("value", getString());
             return Collections.unmodifiableMap(result);
         }
@@ -808,6 +812,44 @@ public final class S7CommPlusPacket extends RealtimeSerializable {
 		}
     }
     
+    /** A native homogeneous array, distinct from a typed-structure packed blob. */
+    public static final class NativeArrayValue extends S7Value {
+        private static final long serialVersionUID = 1L;
+        private final List<S7Value> values;
+        private final byte[] payload;
+        private final int countBytes;
+
+        private NativeArrayValue(int dataType, int idNumber, List<S7Value> values, byte[] payload, int countBytes) {
+            super(0x10, dataType, idNumber);
+            this.values = new ArrayList<>(values);
+            this.payload = payload.clone();
+            this.countBytes = countBytes;
+        }
+
+        public List<String> getValues() {
+            List<String> result = new ArrayList<>(values.size());
+            for (S7Value value : values) result.add(value.getString());
+            return result;
+        }
+
+        public byte[] getElementPayload() { return Arrays.copyOfRange(payload, countBytes, payload.length); }
+
+        /** PLC STRING is transported as a USINT array containing its two-byte header. */
+        public String getPlcString() {
+            byte[] bytes = getElementPayload();
+            if (getDataType() != 0x02 || bytes.length < 2) throw new IllegalArgumentException("Invalid STRING array response");
+            int maximum = bytes[0] & 255, length = bytes[1] & 255;
+            if (maximum > 254 || length > maximum || bytes.length != maximum + 2)
+                throw new IllegalArgumentException("Invalid STRING header for multivar item " + idNumber);
+            StringBuilder text = new StringBuilder(length);
+            for (int i = 0; i < length; i++) if (bytes[i + 2] != 0) text.append((char)(bytes[i + 2] & 255));
+            return text.toString();
+        }
+
+        protected String getString() { return getValues().toString(); }
+        protected void encodePayload(ByteArrayOutputStream out) { writeBytes(out, payload); }
+    }
+
     /** S7 LREAL (0x0f): eight big-endian IEEE 754 bytes. */
     public static final class DoubleValue extends S7Value {
         private static final long serialVersionUID = 1L;
@@ -1861,9 +1903,22 @@ public final class S7CommPlusPacket extends RealtimeSerializable {
             );
         }
         
+        return parseMultiVarPayload(in, version, idNumber, flags, dataType);
+    }
+
+    private static S7Value parseMultiVarPayload(Cursor in, int version, int idNumber, int flags, int dataType) {
         boolean isArray = flags == 0x10;
-        
         int payloadStart = in.pos;
+        if (isArray && dataType >= 0x01 && dataType <= 0x13) {
+            int count = checkedInt(readMultiVarInteger(in, false, 32).longValue(), "array element count");
+            int countBytes = in.pos - payloadStart;
+            // Every supported scalar occupies at least one byte. Bound allocation
+            // before decoding, and let scalar bounds checks reject truncated values.
+            if (count > in.remaining()) throw new IllegalArgumentException("Truncated native array response");
+            List<S7Value> values = new ArrayList<>(count);
+            for (int i = 0; i < count; i++) values.add(parseMultiVarPayload(in, version, idNumber, 0, dataType));
+            return new NativeArrayValue(dataType, idNumber, values, Arrays.copyOfRange(in.data, payloadStart, in.pos), countBytes);
+        }
         Object value;
         
         switch (dataType) {
@@ -1877,23 +1932,8 @@ public final class S7CommPlusPacket extends RealtimeSerializable {
                 BoolValue bool = new BoolValue(flags, boolValue == 1);
                 bool.idNumber = idNumber;
                 return bool;
-            // USInt / Char: unsigned byte; arrays contain a PLC STRING.
+            // USInt / Char: unsigned byte.
             case 0x02:
-                if (isArray) {
-                	int arraySize = in.readU8();
-                    int maximumLength = in.readU8();
-                    int currentLength = in.readU8();
-                    if (maximumLength > 254 || currentLength > maximumLength) {
-                        throw new IllegalArgumentException("Invalid STRING header for multivar item " + idNumber);
-                    }
-                    byte[] bytes = in.readBytes(maximumLength);
-                    StringBuilder text = new StringBuilder(currentLength);
-                    for (int i = 0; i < currentLength; i++) {
-                        int character = bytes[i] & 0xff;
-                        if (character != 0) text.append((char) character);
-                    }
-                    return new StringValue(flags, text.toString(), idNumber);
-                }
                 USIntValue usint = new USIntValue(flags, in.readU8());
                 usint.idNumber = idNumber;
                 return usint;
@@ -1908,11 +1948,12 @@ public final class S7CommPlusPacket extends RealtimeSerializable {
                 return new ULIntValue(flags, readMultiVarInteger(in, false, 64), idNumber);
             // SInt: signed byte
             case 0x06:
-            	 USIntValue sbyte = new USIntValue(flags, in.readU8());
-                 return sbyte;
+                value = (byte)in.readU8();
+                break;
     	    // Int:
             case 0x07:
-            	return new UIntValue(flags, in.readU16(), idNumber);
+                value = (short)in.readU16();
+                break;
             // DInt / Time: variable signed 32-bit
             case 0x08:
             	return new UDIntValue(flags, readMultiVarInteger(in, true, 32).longValue(), idNumber);

@@ -546,6 +546,10 @@ test('Count2Present packed responses resolve captured nested arrays and preserve
   assert.match(run(java('java'),[...javaOptions,'-cp',classpath,'SignalApiTest','counted-packed']),/Count2Present parsing, packed flags and captured nested board arrays passed/);
 });
 
+test('native REAL and integer arrays decode captured Peek responses and map every child', () => {
+  assert.match(run(java('java'),[...javaOptions,'-cp',classpath,'SignalApiTest','native-arrays']),/Captured REAL array Peek, native numeric arrays, signed values, STRING compatibility and count validation passed/);
+});
+
 test('multiSignalTrace returns raw bytes for packed roots and UDT structures alongside scalars', () => {
   assert.match(run(java('java'),[...javaOptions,'-cp',classpath,'SignalApiTest','packed-batch']),/Packed batch tests passed/);
 });

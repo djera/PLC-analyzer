@@ -28,6 +28,9 @@ public final class SignalApiTest {
     private static void check(boolean condition, String message) { if (!condition) throw new AssertionError(message); }
 
     public static void main(String[] args) throws Exception {
+        if (args.length > 0 && args[0].equals("native-arrays")) {
+            nativeArrays(); System.out.println("Captured REAL array Peek, native numeric arrays, signed values, STRING compatibility and count validation passed"); return;
+        }
         if (args.length > 0 && args[0].equals("discovery-layout")) {
             discoveryLayout(); System.out.println("Discovery-time optimized layout, member addresses and cached inspection precedence passed"); return;
         }
@@ -160,6 +163,99 @@ public final class SignalApiTest {
         for(int shift=28;shift>=0;shift-=7) {
             int digit=(value>>>shift)&127;
             if(digit!=0||started||shift==0) {out.write(digit|(shift>0?128:0));started=true;}
+        }
+    }
+
+    private static S7CommPlusPacket parseCapturedArray(byte[] body) throws Exception {
+        ByteArrayOutputStream packet=new ByteArrayOutputStream();
+        int length=body.length-4+1;
+        packet.write(new byte[]{0x72,3,(byte)(length>>>8),(byte)length,0});
+        packet.write(body);
+        return S7CommPlusPacket.parseS7CommPlus(packet.toByteArray());
+    }
+
+    private static S7CommPlusPacket.NativeArrayValue nativeArray(int type, int count, byte[] payload) throws Exception {
+        ByteArrayOutputStream out=new ByteArrayOutputStream();out.write(new byte[]{1,0x10,(byte)type});countBytes(out,count);out.write(payload);
+        out.write(new byte[]{2,0,1,1});
+        Method parser=S7CommPlusPacket.class.getDeclaredMethod("parseValueGetMultiVar",S7CommPlusPacket.Cursor.class,int.class);parser.setAccessible(true);
+        S7CommPlusPacket.Cursor cursor=new S7CommPlusPacket.Cursor(out.toByteArray());
+        S7CommPlusPacket.NativeArrayValue value=(S7CommPlusPacket.NativeArrayValue)parser.invoke(null,cursor,3);
+        check(cursor.remaining()==4,"Native array stops exactly before the following response item");
+        S7CommPlusPacket.S7Value next=(S7CommPlusPacket.S7Value)parser.invoke(null,cursor,3);
+        check(cursor.remaining()==0&&new S7CommPlusPacket.Attribute(2,next).getString().equals("true"),"Native array preserves following BOOL");
+        check(Arrays.equals(payload,value.getElementPayload()),"Native array retains exact element bytes");
+        return value;
+    }
+
+    private static Session nativeArraySession(DBValue.DBValueType type, int count) {
+        Session session=new Session();session.ip="test-plc";session.connected=true;
+        DBValue array=new DBValue();array.name="lamella-lengths-zeroing";array.type=DBValue.DBValueType.ARRAY;
+        array.relationId=0x8a0e001aL;array.lid=new long[]{67};array.memAddress=DBValue.addressKey(array.relationId,array.lid);array.readable=true;
+        HashMap<String,DBValue> index=new HashMap<>();index.put(array.memAddress,array);
+        for(int i=0;i<count;i++) {
+            DBValue child=new DBValue();child.name="["+i+"]";child.type=type;child.readable=true;child.relationId=array.relationId;
+            child.lid=new long[]{67,i};child.memAddress=DBValue.addressKey(child.relationId,child.lid);child.actualValue="stale";
+            array.children.add(child);index.put(child.memAddress,child);
+        }
+        session.updateHashMap(index);session.peekItem=array;session.activePeekItem=array;
+        return session;
+    }
+
+    private static void nativeArrays() throws Exception {
+        byte[] body=readHexFixture("xc-statistics-lamella-lengths-zeroing-response.hex"),original=body.clone();
+        S7CommPlusPacket captured=parseCapturedArray(body);
+        check(captured.rootObject.attributes.size()==1,"Captured response contains one array item");
+        S7CommPlusPacket.NativeArrayValue array=(S7CommPlusPacket.NativeArrayValue)captured.rootObject.attributes.get(0).value;
+        check(array.getDataType()==0x0e&&array.getValues().size()==251&&array.getElementPayload().length==1004,"Captured 81 7B count means 251 REAL values");
+        check(array.getValues().stream().allMatch("0.0"::equals),"Captured lamella zeroing values are all zero");
+        Session session=nativeArraySession(DBValue.DBValueType.REAL,251);DBValue root=session.peekItem;
+        PLCS7PlusConn connection=new PLCS7PlusConn(session,"native-array-test","127.0.0.1",(short)5);
+        connection.connectionState=PLCS7PlusConn.ConnectionState.V3_GET_MULTIVARIABLE_PEEK_SENT;
+        Method process=PLCS7PlusConn.class.getDeclaredMethod("processV3",S7CommPlusPacket.class);process.setAccessible(true);process.invoke(connection,captured);
+        check(session.lastException.isEmpty()&&session.peekItem==null&&session.activePeekItem==null,"Real Peek handler completes without packed-blob errors");
+        check(root.children.stream().allMatch(v->v.actualValue.equals("0.0")&&v.lastUpdateTime>0),"All 251 values reach their actual flat-list children");
+        check(root.children.get(0).lastUpdateTime==root.children.get(250).lastUpdateTime,"All array children share one snapshot time");
+        Map<?,?> inspection=(Map<?,?>)((List<?>)root.packedInspection.get("attributes")).get(0);
+        check(((Map<?,?>)inspection.get("value")).get("elementCount").equals(251),"Peek inspection includes native count and values");
+        check(Arrays.equals(body,original),"Captured response remains unchanged");
+
+        byte[] nonzero=body.clone();java.nio.ByteBuffer floats=java.nio.ByteBuffer.wrap(nonzero);
+        floats.putFloat(16,-1.25f);floats.putFloat(16+125*4,123.5f);floats.putFloat(16+250*4,987.75f);
+        S7CommPlusPacket changed=parseCapturedArray(nonzero);session.updatePackedVariables(null,changed,DBValue.flattenChildren(root));
+        check(root.children.get(0).actualValue.equals("-1.25")&&root.children.get(125).actualValue.equals("123.5")&&root.children.get(250).actualValue.equals("987.75"),"Nonzero sentinels verify float byte order and first/middle/last child mapping");
+        CompletableFuture<Object> batch=session.readSignals(new ArrayList<>(Arrays.asList(root)));session.beginSignalRead();session.finishSignalRead(changed,null);
+        JsonObject sample=GSON.toJsonTree(batch.get()).getAsJsonObject().getAsJsonObject(root.memAddress);
+        check(sample.get("byteLength").getAsInt()==1004&&!sample.has("decodingError")&&sample.getAsJsonArray("members").get(250).getAsJsonObject().get("actualValue").getAsString().equals("987.75"),"Batched array reads also retain raw bytes and decoded members");
+
+        int[] types={1,2,3,4,5,7,8,9,10,11,12,14,15};
+        DBValue.DBValueType[] dbTypes={DBValue.DBValueType.BOOL,DBValue.DBValueType.USINT,DBValue.DBValueType.UINT,DBValue.DBValueType.UDINT,DBValue.DBValueType.ULINT,DBValue.DBValueType.INT,DBValue.DBValueType.DINT,DBValue.DBValueType.LINT,DBValue.DBValueType.BYTE,DBValue.DBValueType.WORD,DBValue.DBValueType.DWORD,DBValue.DBValueType.REAL,DBValue.DBValueType.LREAL};
+        String[] hex={"0001","00ff","0000ffff","008fffffff7f","00ffffffffffffffffff","80007fff","7f8100","7f8100","00ff","0000ffff","00000000ffffffff","bfa0000042f70000","bff4000000000000405ee00000000000"};
+        String[][] expected={{"false","true"},{"0","255"},{"0","65535"},{"0","4294967295"},{"0","18446744073709551615"},{"-32768","32767"},{"-1","128"},{"-1","128"},{"0","255"},{"0","65535"},{"0","4294967295"},{"-1.25","123.5"},{"-1.25","123.5"}};
+        for(int i=0;i<types.length;i++) {
+            S7CommPlusPacket.NativeArrayValue numeric=nativeArray(types[i],2,java.util.HexFormat.of().parseHex(hex[i]));
+            check(numeric.getValues().equals(Arrays.asList(expected[i])),"Native scalar values decoded correctly for datatype "+types[i]);
+            Session numericSession=nativeArraySession(dbTypes[i],2);DBValue numericRoot=numericSession.peekItem;
+            S7CommPlusPacket packet=response();packet.rootObject.add(new S7CommPlusPacket.Attribute(1,numeric));
+            numericSession.updatePackedVariables(null,packet,DBValue.flattenChildren(numericRoot));
+            check(numericSession.lastException.isEmpty()&&numericRoot.children.get(0).actualValue.equals(expected[i][0])&&numericRoot.children.get(1).actualValue.equals(expected[i][1]),"Native numeric array maps both children for "+dbTypes[i]);
+        }
+        check(nativeArray(6,2,new byte[]{(byte)0x80,0x7f}).getValues().equals(Arrays.asList("-128","127")),"Signed byte array uses signed scalar values");
+        check(nativeArray(14,0,new byte[0]).getValues().isEmpty(),"Empty native arrays preserve the following response item");
+        S7CommPlusPacket.NativeArrayValue string=nativeArray(2,7,new byte[]{5,3,'a','b','c',0,0});
+        DBValue text=new DBValue();text.type=DBValue.DBValueType.STRING;text.memAddress="text";
+        S7CommPlusPacket stringResponse=response();stringResponse.rootObject.add(new S7CommPlusPacket.Attribute(1,string));
+        session.updateScalarPeek(stringResponse,text);check(text.actualValue.equals("abc"),"USINT arrays preserve PLC STRING Peek behavior");
+
+        Method parser=S7CommPlusPacket.class.getDeclaredMethod("parseValueGetMultiVar",S7CommPlusPacket.Cursor.class,int.class);parser.setAccessible(true);
+        for(String invalid:new String[]{"01100e81","01100e0200000000","01100702800000","0110018fffffff7f"}) {
+            try {parser.invoke(null,new S7CommPlusPacket.Cursor(java.util.HexFormat.of().parseHex(invalid)),3);throw new AssertionError("Truncated or impossible array accepted");}
+            catch(InvocationTargetException expectedFailure) {check(expectedFailure.getCause() instanceof IllegalArgumentException,"Malformed native arrays fail with bounds/count validation");}
+        }
+        Method decode=Session.class.getDeclaredMethod("decodePackedResponse",S7CommPlusPacket.S7Value.class,ArrayList.class);decode.setAccessible(true);
+        for(Session invalid:new Session[]{nativeArraySession(DBValue.DBValueType.REAL,250),nativeArraySession(DBValue.DBValueType.INT,251)}) {
+            try {decode.invoke(null,array,DBValue.flattenChildren(invalid.peekItem));throw new AssertionError("Mismatched array schema accepted");}
+            catch(InvocationTargetException expectedFailure) {check(expectedFailure.getCause() instanceof IllegalArgumentException,"Array count/type mismatch requires address-book reread");}
+            check(invalid.peekItem.children.stream().allMatch(v->v.actualValue.equals("stale")),"Mismatched array must not partially publish values");
         }
     }
 
