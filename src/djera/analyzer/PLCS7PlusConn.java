@@ -477,6 +477,8 @@ public class PLCS7PlusConn implements Runnable {
     public static Telegram tryReadTelegram(ByteBuffer buffer, int bytesRead) {
         while (buffer.hasRemaining()) {
             int start = buffer.position();
+            // A TCP read may end halfway through the two-byte TPKT signature.
+            if (buffer.remaining() < 2) return null;
 
             /*
              * TYPE 1
@@ -566,15 +568,23 @@ public class PLCS7PlusConn implements Runnable {
 		return version == 1 ? Type.S7PLUS_V1 : version == 2 ? Type.S7PLUS_V2 : version == 3 ? Type.S7PLUS_V3 : null;
 	}
 
-	private static int findS7PlusTrailerEnd(ByteBuffer buffer, int start, Type type) {
-		int expectedVersion = type == Type.S7PLUS_V1 ? 1 : type == Type.S7PLUS_V2 ? 2 : 3;
-		for (int offset = start + HEADER_POS + 1; offset <= buffer.limit() - 4; offset++) {
-			if (offset - start >= 4 && buffer.get(offset - 4) == 0 && buffer.get(offset - 3) == 0 && buffer.get(offset - 2) == 0 && buffer.get(offset - 1) == 0 && (buffer.get(offset) & 0xff) == 0x72 && (buffer.get(offset + 1) & 0xff) == expectedVersion && buffer.get(offset + 2) == 0 && buffer.get(offset + 3) == 0) {
-				return offset + 4;
-			}
-		}
-		return -1;
-	}
+    private static int findS7PlusTrailerEnd(ByteBuffer buffer, int start, Type type) {
+        int expectedVersion = type == Type.S7PLUS_V1 ? 1 : type == Type.S7PLUS_V2 ? 2 : 3;
+        int packetStart = start;
+        while (buffer.limit() - packetStart >= 4) {
+            if ((buffer.get(packetStart) & 0xff) != 3 || buffer.get(packetStart + 1) != 0)
+                throw new IllegalArgumentException("Invalid TPKT header at offset " + packetStart);
+            int length = ((buffer.get(packetStart + 2) & 0xff) << 8) | (buffer.get(packetStart + 3) & 0xff);
+            if (length < 8) throw new IllegalArgumentException("Invalid TPKT length " + length);
+            if (buffer.limit() - packetStart < length) return -1;
+            int end = packetStart + length;
+            // Trailer-like bytes inside DB data cannot terminate a transport packet.
+            if ((buffer.get(end - 4) & 0xff) == 0x72 && (buffer.get(end - 3) & 0xff) == expectedVersion
+                    && buffer.get(end - 2) == 0 && buffer.get(end - 1) == 0) return end;
+            packetStart = end;
+        }
+        return -1;
+    }
     
 	private static Type getTelegramType(byte[] telegram) {
 		if (telegram.length > HEADER_POS) {
@@ -828,7 +838,7 @@ public class PLCS7PlusConn implements Runnable {
                     byte[] response = tlsResponses.removeFirst();
                     processTelegram(new Telegram(getTelegramType(response), response));
                 }
-			} catch (IOException e) {
+			} catch (IOException | IllegalArgumentException | IllegalStateException e) {
 				if (running) {
 					owner.lastException = e.toString();
 					e.printStackTrace();
