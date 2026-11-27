@@ -28,6 +28,7 @@ public final class ElementRegistry {
         FACTORIES.put("--|P|--", PositiveEdgeContactElement::new);
         FACTORIES.put("PContact", PositiveEdgeContactElement::new);
         FACTORIES.put("--|N|--", NegativeEdgeContactElement::new);
+        FACTORIES.put("NContact", NegativeEdgeContactElement::new);
         FACTORIES.put("--(P)--", PositiveEdgeAssignmentElement::new);
         FACTORIES.put("--(N)--", NegativeEdgeAssignmentElement::new);
         FACTORIES.put("P_TRIG", PTrigElement::new);
@@ -56,6 +57,10 @@ public final class ElementRegistry {
         FACTORIES.put("---( SD )", CoilSdElement::new);
         FACTORIES.put("---( SS )", CoilSsElement::new);
         FACTORIES.put("---( SF )", CoilSfElement::new);
+        FACTORIES.put("Sd", CoilSdElement::new);
+        FACTORIES.put("SD", CoilSdElement::new);
+        FACTORIES.put("Sf", CoilSfElement::new);
+        FACTORIES.put("SF", CoilSfElement::new);
         FACTORIES.put("CTU", CtuElement::new);
         FACTORIES.put("CTD", CtdElement::new);
         FACTORIES.put("CTUD", CtudElement::new);

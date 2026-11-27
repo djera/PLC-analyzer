@@ -433,7 +433,7 @@ public final class ProgramNodeParser {
                         element.kind = ElementKind.UNKNOWN;
                         network.issues.add("Unknown instruction " + element.id + ": " + element.gate);
                     } else {
-                        element.kind = "RCoil".equals(element.gate) || "SCoil".equals(element.gate) ? ElementKind.COIL : "--|NOT|--".equals(instruction.instruction) ? ElementKind.NOT : "--|P|--".equals(instruction.instruction) ? ElementKind.CONTACT : ElementKind.FUNCTION;
+                        element.kind = "RCoil".equals(element.gate) || "SCoil".equals(element.gate) ? ElementKind.COIL : "--|NOT|--".equals(instruction.instruction) ? ElementKind.NOT : ("--|P|--".equals(instruction.instruction) || "--|N|--".equals(instruction.instruction)) ? ElementKind.CONTACT : ElementKind.FUNCTION;
                         element.instruction = instruction.instruction;
                         element.instructionClass = instruction.getClass().getName();
                         element.logicImplemented = instruction.isImplemented();
@@ -580,10 +580,18 @@ public final class ProgramNodeParser {
         String instruction = element.instruction == null ? "" : element.instruction;
         if (element.kind == ElementKind.CONTACT || element.kind == ElementKind.COIL || element.kind == ElementKind.OR || element.kind == ElementKind.NOT) {
             element.powerInputs.add("in"); element.powerOutputs.add("out");
+            if ("--|N|--".equals(instruction)) {
+                element.pinAliases.put("operand", "<Operand1>");
+                element.pinAliases.put("bit", "<Operand2>");
+            }
             if ("RCoil".equals(element.gate) || "SCoil".equals(element.gate)) {
                 element.pinAliases.put("<Operand>", "operand");
                 element.pinDirections.put("operand", "OUTPUT");
             }
+        } else if ("SD".equals(instruction) || "SF".equals(instruction)) {
+            element.powerInputs.add("in"); element.powerOutputs.add("out");
+            element.pinAliases.put("operand", "<Operand2>");
+            element.pinAliases.put("tv", "<Operand1>");
         } else if ("OUT_RANGE".equals(instruction) || "IN_RANGE".equals(instruction)) {
             element.pinAliases.put("pre", "Box input");
             element.pinAliases.put("in", "VAL");

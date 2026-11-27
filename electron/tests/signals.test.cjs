@@ -578,6 +578,33 @@ test('multiSignalTrace names mode resolves qualified paths, escaped quotes and g
   assert.match(run(java('java'),[...javaOptions,'-cp',classpath,'SignalApiTest','named-batch']),/Named multi-trace lookup, readings, aliases, validation and cancellation passed/);
 });
 
+test('SD SF and NContact exported aliases and native semantics', () => {
+  assert.match(run(java('java'),[...javaOptions,'-cp',classpath,'SignalApiTest','legacy-instructions']),/SD SF NContact parser and runtime tests passed/);
+});
+
+test('NContact renders N and needs previous-scan evidence for falling edges', () => {
+  const input=fixture();const contact=input.network.elements['20'];
+  contact.gate='NContact';contact.instruction='--|N|--';
+  contact.pinAliases={operand:'<Operand1>',bit:'<Operand2>'};
+  input.readings.a.actualValue='false';
+  let result=compare(input);assert.equal(result.snapshot.nodes['20'].output,'UNKNOWN');assert.match(result.svg,/>N<\/text>/);
+  input.readings.a.previousValue='true';result=compare(input);assert.equal(result.snapshot.nodes['20'].output,'ON');
+  input.readings.a.actualValue='true';result=compare(input);assert.equal(result.snapshot.nodes['20'].output,'OFF');
+});
+
+test('S5 timer backtrace preserves rung power and does not invent elapsed history', () => {
+  for(const [gate,instruction]of [['Sd','SD'],['Sf','SF']]) {
+    const input=fixture();const timer=input.network.elements['20'];
+    timer.kind='FUNCTION';timer.gate=gate;timer.instruction=instruction;
+    timer.operandRefs={'<Operand2>':'a'};timer.pinDirections={'<Operand2>':'IN_OUT',in:'INPUT',out:'OUTPUT'};
+    timer.powerInputs=['in'];timer.powerOutputs=['out'];input.readings.a.actualValue='23';
+    const result=compare(input).snapshot;
+    assert.equal(result.nodes['20'].output,'ON');
+    assert.equal(result.nodes['20'].calculation.Q,instruction==='SF'?'ON':'UNKNOWN');
+    assert.equal(result.samples.a.value,'23');
+  }
+});
+
 test('rejected observed variables are isolated and removed without dropping valid signals', () => {
   assert.match(run(java('java'),[...javaOptions,'-cp',classpath,'SignalApiTest','rejected-observation']),/Rejected observation isolation and removal tests passed/);
 });

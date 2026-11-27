@@ -6,6 +6,11 @@ import java.lang.management.MonitorInfo;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
 import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicLong;
+import djera.analyzer.program.elements.Element;
+import djera.analyzer.program.elements.TickResult;
+import djera.analyzer.program.elements.instructions.CoilSdElement;
+import djera.analyzer.program.elements.instructions.CoilSfElement;
 import javax.servlet.*;
 import javax.servlet.http.*;
 import javax.xml.parsers.DocumentBuilderFactory;
@@ -30,6 +35,9 @@ public final class SignalApiTest {
     public static void main(String[] args) throws Exception {
         if (args.length > 0 && args[0].equals("retained-db")) {
             retainedDb(); System.out.println("DB97 HW_IO discovery, retained and volatile member routing, inheritance and standard/direct regressions passed"); return;
+        }
+        if (args.length > 0 && args[0].equals("legacy-instructions")) {
+            legacyInstructions(); System.out.println("SD SF NContact parser and runtime tests passed"); return;
         }
         if (args.length > 0 && args[0].equals("rejected-observation")) {
             rejectedObservation(); System.out.println("Rejected observation isolation and removal tests passed"); return;
@@ -184,6 +192,41 @@ public final class SignalApiTest {
         packet.write(new byte[]{0x72,3,(byte)(length>>>8),(byte)length,0});
         packet.write(body);
         return S7CommPlusPacket.parseS7CommPlus(packet.toByteArray());
+    }
+
+    private static void legacyInstructions() throws Exception {
+        ObjectMapper mapper = new ObjectMapper();
+        for (String gate : Arrays.asList("Sd", "Sf", "NContact")) {
+            ObjectNode document = mapper.createObjectNode();
+            ObjectNode network = document.putObject("Network"); network.put("@Lang", "LAD_CLASSIC");
+            network.putObject("FlgNet").putObject("Parts").putObject("Part").put("@Gate", gate).put("@UId", "test");
+            ProgramNode.Element parsed = ProgramNodeParser.parse(Collections.singletonList(document), gate, 1, 1).networks.get(0).elements.get("test");
+            check(parsed.kind != ProgramNode.ElementKind.UNKNOWN && parsed.logicImplemented, "exported gate recognized: " + gate);
+            check(parsed.powerInputs.contains("in") && parsed.powerOutputs.contains("out"), "power pins retained: " + gate);
+            if (gate.equals("NContact")) check(parsed.kind == ProgramNode.ElementKind.CONTACT, "NContact contact classification");
+        }
+        Element n = ElementRegistry.create("NContact");
+        for (boolean incoming : new boolean[]{false, true}) for (boolean before : new boolean[]{false, true}) for (boolean current : new boolean[]{false, true}) {
+            n.setInput("in", incoming); n.setInput("<Operand1>", current); n.setInput("<Operand2>", before);
+            check(n.tick().status == TickResult.Status.OK, "negative edge executed");
+            check(n.getOutput("out").equals(incoming && before && !current), "falling edge truth table");
+            check(n.getOutput("<Operand2>").equals(current), "edge memory updated");
+        }
+        AtomicLong clock = new AtomicLong();
+        Element sd = new CoilSdElement(clock::get), sf = new CoilSfElement(clock::get);
+        for (Element timer : Arrays.asList(sd, sf)) {
+            timer.setInput("<Operand1>", 0x1001); timer.setInput("in", false); timer.tick();
+            check(timer.getOutput("Q").equals(false), "timer starts inactive");
+            timer.setInput("in", true); timer.tick();
+        }
+        check(sd.getOutput("Q").equals(false) && sf.getOutput("Q").equals(true), "on/off initial delay behavior");
+        clock.set(99); sd.tick(); check(sd.getOutput("Q").equals(false), "SD waits for preset");
+        clock.set(100); sd.tick(); check(sd.getOutput("Q").equals(true), "SD expires at S5TIME preset");
+        sd.setInput("in", false); sd.tick(); check(sd.getOutput("Q").equals(false), "SD resets immediately");
+        sf.setInput("in", false); sf.tick(); check(sf.getOutput("Q").equals(true), "SF holds on falling edge");
+        clock.set(199); sf.tick(); check(sf.getOutput("Q").equals(true), "SF still waiting");
+        clock.set(200); sf.tick(); check(sf.getOutput("Q").equals(false), "SF expires");
+        sd.setInput("<Operand1>", 0x1a); check(sd.tick().status == TickResult.Status.INVALID_INPUT, "invalid S5TIME rejected");
     }
 
     private static void rejectedObservation() throws Exception {

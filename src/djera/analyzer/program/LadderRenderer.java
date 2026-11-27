@@ -728,6 +728,16 @@ public final class LadderRenderer {
         return result;
     }
 
+    public static boolean negativeContact(JsonObject element) {
+        return eq(text(element, "instruction"), "--|N|--") || eq(text(element, "gate"), "NContact");
+    }
+
+    public static boolean s5Timer(JsonObject element) {
+        String instruction = text(element, "instruction"); String gate = text(element, "gate");
+        return eq(instruction, "SD") || eq(instruction, "SF") || eq(gate, "Sd") || eq(gate, "Sf")
+            || eq(instruction, "---( SD )") || eq(instruction, "---( SF )");
+    }
+
     public static boolean packedTimer(JsonObject element) {
         return eq(text(element, "instruction"), "TON") || eq(text(element, "instruction"), "TOF");
     }
@@ -883,6 +893,43 @@ public final class LadderRenderer {
             put(samples, "$timer:" + id, copy(calculation));
             if (eq(output, "UNKNOWN") || timerDiagnosticsEnabled()) add(issues, text(element, "instruction") + " " + id + ": " + text(calculation, "reason"));
         }
+        else if (s5Timer(element)) {
+            boolean offDelay = eq(text(element, "instruction"), "SF") || eq(text(element, "gate"), "Sf")
+                || eq(text(element, "instruction"), "---( SF )");
+            String q = "UNKNOWN";
+            for (String pin : keys(child(element, "operandRefs"))) {
+                String canonical = pinName(canonicalPin(element, pin));
+                if (!eq(canonical, "operand2") && !eq(canonical, "timer")) continue;
+                String ref = text(child(element, "operandRefs"), pin);
+                String raw = normalized(text(child(samples, ref), "value"));
+                if (eq(raw, "true") || eq(raw, "false")) q = eq(raw, "true") ? "ON" : "OFF";
+            }
+            if (!offDelay && eq(input, "OFF")) q = "OFF";
+            if (offDelay && eq(input, "ON")) q = "ON";
+            output = input; condition = q;
+            put(calculation, "status", eq(q, "UNKNOWN") ? "UNKNOWN" : "OBSERVED");
+            put(calculation, "output", q); put(calculation, "Q", q);
+            put(calculation, "reason", "S5 timer start preserves rung power; Q requires a Boolean timer-status reading or timing history.");
+            if (eq(q, "UNKNOWN")) add(issues, text(element, "instruction") + " " + id + ": " + text(calculation, "reason"));
+        }
+        else if (negativeContact(element)) {
+            String signal = has(dataValues, "operand1") ? valueState(text(dataValues, "operand1"))
+                : has(operand, "state") ? text(operand, "state") : "UNKNOWN";
+            String previous = "UNKNOWN";
+            for (String pin : keys(child(element, "operandRefs"))) {
+                if (!eq(pinName(canonicalPin(element, pin)), "operand1") && !eq(pin, "operand")) continue;
+                String ref = text(child(element, "operandRefs"), pin);
+                String address = text(child(child(program, "symbols"), ref), "memAddress");
+                JsonObject reading = child(readings, address);
+                if (has(reading, "previousValue")) previous = valueState(text(reading, "previousValue"));
+            }
+            condition = eq(signal, "ON") || eq(previous, "OFF") ? "OFF"
+                : eq(signal, "OFF") && eq(previous, "ON") ? "ON" : "UNKNOWN";
+            JsonArray states = array(); add(states, input); add(states, condition); output = all(states);
+            put(calculation, "status", eq(condition, "UNKNOWN") ? "UNKNOWN" : "OK");
+            put(calculation, "reason", "Falling-edge contact requires the previous PLC scan; sampled edge memory is not a previous-scan observation.");
+            if (eq(condition, "UNKNOWN") && !eq(input, "OFF")) add(issues, "NContact " + id + ": " + text(calculation, "reason"));
+        }
         else if (eq(kind, "POWER_RAIL")) output = "ON";
         else if (eq(text(element, "instruction"), "SR") || eq(text(element, "instruction"), "RS")) {
             output = has(operand, "state") ? text(operand, "state") : "UNKNOWN";
@@ -950,7 +997,7 @@ public final class LadderRenderer {
         if (contains(list(element, "negatedPins"), "out")) output = invert(output);
         JsonArray writeHistory = array();
         for (String pin : keys(child(element, "operandRefs"))) {
-            if (eq(text(element, "instruction"), "--|P|--") || eq(text(element, "gate"), "PContact")) break;
+            if (negativeContact(element) || s5Timer(element) || eq(text(element, "instruction"), "--|P|--") || eq(text(element, "gate"), "PContact")) break;
             if (!writesOperand(element, pin)) continue;
             String writtenKey = localKey(program, text(child(element, "operandRefs"), pin));
             if (eq(writtenKey, "") || length(indexedLocalRefs(program, text(child(element, "operandRefs"), pin))) > 0) continue;
@@ -1012,6 +1059,13 @@ public final class LadderRenderer {
         put(node, "expectedValue", expected); put(node, "negated", negated);
         put(node, "defaultedToFalse", defaultedToFalse);
         if (eq(kind, "FUNCTION") || eq(kind, "CALL")) put(node, "dataInputs", dataValues);
+        if (s5Timer(element) || negativeContact(element)) put(node, "calculation", calculation);
+        if (s5Timer(element)) {
+            put(node, "timer", calculation); JsonObject timerOutputs = object();
+            String q = text(calculation, "Q");
+            if (eq(q, "UNKNOWN")) put(timerOutputs, "Q", "UNKNOWN"); else put(timerOutputs, "Q", eq(q, "ON"));
+            put(node, "dataOutputs", timerOutputs);
+        }
         if (packedTimer(element)) {
             put(node, "timer", calculation); put(node, "calculation", calculation);
             JsonObject timerOutputs = object(); JsonObject timerValues = child(calculation, "values");
@@ -1623,7 +1677,7 @@ public final class LadderRenderer {
             String sourceElement = text(child(node, "operand"), "sourceElementId");
             boolean externalWriter = !eq(sourceNetwork, "") && !eq(sourceNetwork, text(network, "refId")) && !eq(sourceElement, "");
             boolean blockCall = eq(kind, "CALL");
-            boolean pContact = eq(text(element, "instruction"), "--|P|--") || eq(text(element, "gate"), "PContact");
+            boolean pContact = negativeContact(element) || eq(text(element, "instruction"), "--|P|--") || eq(text(element, "gate"), "PContact");
             String displayState = has(node, "operand") ? text(child(node, "operand"), "state") : "UNKNOWN";
             if (coil) displayState = has(node, "expectedValue") ? text(node, "expectedValue") : "UNKNOWN";
             if (eq(kind, "CONTACT") && !pContact && negated) displayState = invert(displayState);
@@ -1650,7 +1704,7 @@ public final class LadderRenderer {
                 svg += "<g stroke=\"" + symbolStroke + "\" stroke-width=\"2\" fill=\"none\"><path d=\"" + leads + "\"" + wireStyle(symbolStroke) + "/><path d=\"" + path + "\"" + wireStyle(symbolStroke) + "/>";
                 if (negated) svg += "<path d=\"M -10 12 L 10 -12\"" + wireStyle(symbolStroke) + "/>";
                 if (coil && !eq(coilMode(element), "")) svg += "<text x=\"0\" y=\"4\" text-anchor=\"middle\" font-size=\"11\" font-weight=\"normal\" stroke=\"none\" fill=\"" + symbolStroke + "\">" + coilMode(element) + "</text>";
-                if (pContact) svg += "<text x=\"0\" y=\"4\" text-anchor=\"middle\" font-size=\"11\" font-weight=\"normal\" stroke=\"none\" fill=\"" + symbolStroke + "\">P</text>";
+                if (pContact) svg += "<text x=\"0\" y=\"4\" text-anchor=\"middle\" font-size=\"11\" font-weight=\"normal\" stroke=\"none\" fill=\"" + symbolStroke + "\">" + (negativeContact(element) ? "N" : "P") + "</text>";
                 svg += "</g>";
             } else if (eq(kind, "OR")) svg += "<line x1=\"-70\" x2=\"0\"" + wireStyle(wireColor(text(node, "input"))) + " stroke-width=\"2\"/><line x1=\"0\" x2=\"70\"" + wireStyle(stroke) + " stroke-width=\"2\"/><circle r=\"3\" fill=\"" + stroke + "\"/>";
             else if (eq(kind, "NOT")) {
