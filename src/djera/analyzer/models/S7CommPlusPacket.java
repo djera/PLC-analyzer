@@ -463,7 +463,8 @@ public final class S7CommPlusPacket extends RealtimeSerializable {
                 List<Map<String, Object>> children = new ArrayList<>();
                 for (S7Value child : struct.children) children.add(child.inspection());
                 result.put("children", children);
-            } else if (this instanceof NativeArrayValue array) {
+            } else if (this instanceof NativeArrayValue) {
+                NativeArrayValue array = (NativeArrayValue) this;
                 result.put("elementCount", array.values.size());
                 result.put("values", array.getValues());
             } else result.put("value", getString());
@@ -1579,7 +1580,9 @@ public final class S7CommPlusPacket extends RealtimeSerializable {
 
     private static String multiVariableError(Function function, Map<String, Object> requestData) {
         if (function != Function.GET_MULTIVARIABLES || requestData == null
-                || !(requestData.get("retCode") instanceof byte[] bytes) || bytes.length == 0) return null;
+                || !(requestData.get("retCode") instanceof byte[])) return null;
+        byte[] bytes = (byte[]) requestData.get("retCode");
+        if (bytes.length == 0) return null;
         BigInteger code = readVarUInt64(new Cursor(bytes));
         if (code.signum() == 0) return null;
         String reason = (code.longValue() & 0xffffffffL) == 0x009a0013L

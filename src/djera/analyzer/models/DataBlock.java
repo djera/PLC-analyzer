@@ -28,13 +28,14 @@ public class DataBlock extends RealtimeSerializable {
     /** The discovery Explore response already includes the actual-value envelope. */
     public static Boolean detectOptimizedLayout(S7Value response) {
         List<S7Value> fields;
-        if (response instanceof MultiVarStructValue value && value.getInterfaceId() == 1533)
-            fields = value.getChildren();
-        else if (response instanceof S7CommPlusPacket.Struct value && value.getStructId() == 1533)
-            fields = value.getValues();
+        if (response instanceof MultiVarStructValue && ((MultiVarStructValue) response).getInterfaceId() == 1533)
+            fields = ((MultiVarStructValue) response).getChildren();
+        else if (response instanceof S7CommPlusPacket.Struct && ((S7CommPlusPacket.Struct) response).getStructId() == 1533)
+            fields = ((S7CommPlusPacket.Struct) response).getValues();
         else return null;
         boolean standard = false, optimized = false, retained = false, typeHeader = false;
-        for (S7Value field : fields) if (field instanceof BlobValue blob) {
+        for (S7Value field : fields) if (field instanceof BlobValue) {
+            BlobValue blob = (BlobValue) field;
             int bytes = blob.getValue().length;
             if (field.idNumber == 3 && bytes > 0) standard = true;
             if (field.idNumber == 4 && bytes > 0) retained = true;
@@ -48,11 +49,12 @@ public class DataBlock extends RealtimeSerializable {
     }
 
     public static BlobValue packedData(S7Value response) {
-        List<S7Value> fields = response instanceof MultiVarStructValue value ? value.getChildren()
-            : response instanceof S7CommPlusPacket.Struct value ? value.getValues() : List.of();
+        List<S7Value> fields = response instanceof MultiVarStructValue ? ((MultiVarStructValue) response).getChildren()
+            : response instanceof S7CommPlusPacket.Struct ? ((S7CommPlusPacket.Struct) response).getValues() : List.of();
         Boolean layout = detectOptimizedLayout(response);
         BlobValue largest = null, standard = null, legacy = null, optimized = null;
-        for (S7Value field : fields) if (field instanceof BlobValue blob) {
+        for (S7Value field : fields) if (field instanceof BlobValue) {
+            BlobValue blob = (BlobValue) field;
             int bytes = blob.getValue().length;
             if (largest == null || bytes > largest.getValue().length) largest = blob;
             if (field.idNumber == 3 && bytes > 0) standard = blob;

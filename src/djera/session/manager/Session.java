@@ -203,8 +203,8 @@ public class Session extends RealtimeSerializable implements Serializable, WebSt
     }
 
     private static String scalarValue(DBValue value, Attribute attribute) {
-        if (value != null && value.type == DBValue.DBValueType.STRING && attribute.value instanceof NativeArrayValue array)
-            return array.getPlcString();
+        if (value != null && value.type == DBValue.DBValueType.STRING && attribute.value instanceof NativeArrayValue)
+            return ((NativeArrayValue) attribute.value).getPlcString();
         return value != null && value.type == DBValue.DBValueType.DTL
             ? DtlValue.decode(attribute.value) : attribute.getString();
     }
@@ -251,7 +251,7 @@ public class Session extends RealtimeSerializable implements Serializable, WebSt
                     BlobValue blob = packed instanceof BlobValue ? (BlobValue) packed
                         : packed instanceof MultiVarStructValue ? ((MultiVarStructValue) packed).getLargestBlob() : null;
                     if (blob == null && !(packed instanceof NativeArrayValue)) throw new IllegalArgumentException("Packed response - no byte payload provided: " + value.memAddress);
-                    byte[] bytes = packed instanceof NativeArrayValue array ? array.getElementPayload() : blob.getValue();
+                    byte[] bytes = packed instanceof NativeArrayValue ? ((NativeArrayValue) packed).getElementPayload() : blob.getValue();
                     char[] hex = new char[bytes.length * 2];
                     String digits = "0123456789ABCDEF";
                     for (int offset = 0; offset < bytes.length; offset++) {
@@ -686,7 +686,8 @@ public class Session extends RealtimeSerializable implements Serializable, WebSt
 	}
 
     private static ArrayList<String> decodePackedResponse(S7CommPlusPacket.S7Value response, ArrayList<DBValue> flat) {
-			if (response instanceof NativeArrayValue array) {
+			if (response instanceof NativeArrayValue) {
+                NativeArrayValue array = (NativeArrayValue) response;
                 List<String> values = array.getValues();
                 if (values.size() != flat.size()) throw new IllegalArgumentException("Native array count does not match discovered members: " + values.size() + " received, " + flat.size() + " expected; reread the address book");
                 DBValue.DBValueType type = DBValue.DBValueType.fromS7DataType(array.getDataType());
@@ -732,7 +733,8 @@ public class Session extends RealtimeSerializable implements Serializable, WebSt
 
     private static ArrayList<String> decodeOptimizedSections(MultiVarStructValue response, ArrayList<DBValue> flat) {
         BlobValue retained = null, volatileData = null;
-        for (S7CommPlusPacket.S7Value part : response.getChildren()) if (part instanceof BlobValue blob) {
+        for (S7CommPlusPacket.S7Value part : response.getChildren()) if (part instanceof BlobValue) {
+            BlobValue blob = (BlobValue) part;
             if (part.idNumber == 4) retained = blob;
             if (part.idNumber == 5) volatileData = blob;
         }
@@ -800,15 +802,15 @@ public class Session extends RealtimeSerializable implements Serializable, WebSt
      * Other whole-DB formats retain the existing extent-based prefix detection.
      */
     public static int optimizedDataOffset(S7CommPlusPacket.S7Value response, List<DBValue> fields) {
-        fields = fields.stream().filter(field -> !Boolean.TRUE.equals(field.retained)).toList();
-        List<S7CommPlusPacket.S7Value> parts = response instanceof MultiVarStructValue value ? value.getChildren()
-            : response instanceof S7CommPlusPacket.Struct value ? value.getValues() : Collections.emptyList();
+        fields = fields.stream().filter(field -> !Boolean.TRUE.equals(field.retained)).collect(java.util.stream.Collectors.toUnmodifiableList());
+        List<S7CommPlusPacket.S7Value> parts = response instanceof MultiVarStructValue ? ((MultiVarStructValue) response).getChildren()
+            : response instanceof S7CommPlusPacket.Struct ? ((S7CommPlusPacket.Struct) response).getValues() : Collections.emptyList();
         BlobValue blob = DataBlock.packedData(response);
         if (blob == null || !Boolean.TRUE.equals(DataBlock.detectOptimizedLayout(response))) return 0;
         byte[] payload = blob.getValue();
         long typeRid = -1;
         for (S7CommPlusPacket.S7Value part : parts)
-            if (part.idNumber == 1 && part instanceof S7CommPlusPacket.RidValue rid) typeRid = rid.getValue();
+            if (part.idNumber == 1 && part instanceof S7CommPlusPacket.RidValue) typeRid = ((S7CommPlusPacket.RidValue) part).getValue();
         if ((typeRid & 0xff000000L) == 0x93000000L && payload.length >= 4) {
             long typeWord = (payload[0] & 255L) | (payload[1] & 255L) << 8
                 | (payload[2] & 255L) << 16 | (payload[3] & 255L) << 24;
