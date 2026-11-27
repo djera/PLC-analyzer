@@ -146,9 +146,27 @@ public final class LadderRenderer {
 
     private static int stringCapacity(String type) { return SMoveElement.capacity(type); }
 
+    private static String shiftRight(String value, String positions, String type) {
+        String name = normalized(type);
+        int width = name.equals("byte") || name.equals("sint") || name.equals("usint") ? 8
+            : name.equals("word") || name.equals("int") || name.equals("uint") ? 16
+            : name.equals("dword") || name.equals("dint") || name.equals("udint") ? 32
+            : name.equals("lword") || name.equals("lint") || name.equals("ulint") ? 64 : 0;
+        if (width == 0) throw new IllegalArgumentException("Unsupported SHR type: " + type);
+        String raw = positions.trim().replace("_", "").replaceFirst("(?i)^(USINT|UINT|UDINT|ULINT)#", "");
+        if (!raw.matches("[+]?[0-9]+")) throw new IllegalArgumentException("SHR requires a nonnegative shift count");
+        BigInteger count = new BigInteger(raw);
+        if (count.bitLength() > 64) throw new IllegalArgumentException("SHR count outside ULINT range");
+        int distance = count.min(BigInteger.valueOf(width)).intValue();
+        BigInteger input;
+        if (name.equals("byte") || name.equals("word") || name.equals("dword") || name.equals("lword")) input = bitString(value, width);
+        else { JsonArray operands = array(); operands.add(value); input = new BigInteger(integerOperation("ADD", operands, name)); }
+        return input.shiftRight(distance).toString();
+    }
+
     // @js-begin
     public static boolean assignmentInstruction(String instruction) {
-        return eq(instruction, "S_MOVE") || eq(instruction, "MOVE") || eq(instruction, "ADD") || eq(instruction, "SUB") || eq(instruction, "MUL")
+        return eq(instruction, "SHR") || eq(instruction, "S_MOVE") || eq(instruction, "MOVE") || eq(instruction, "ADD") || eq(instruction, "SUB") || eq(instruction, "MUL")
             || eq(instruction, "DIV") || eq(instruction, "ABS") || eq(instruction, "FLOOR") || eq(instruction, "INC") || eq(instruction, "DEC")
             || eq(instruction, "LIMIT");
     }
@@ -162,7 +180,10 @@ public final class LadderRenderer {
         JsonObject result = object(); String name = normalized(type);
         try {
             JsonArray operands = array();
-            if (eq(instruction, "S_MOVE") || eq(instruction, "MOVE") || eq(instruction, "ABS") || eq(instruction, "FLOOR")) {
+            if (eq(instruction, "SHR")) {
+                if (!has(values, "in") || !has(values, "n") || eq(text(values, "in"), "UNKNOWN") || eq(text(values, "n"), "UNKNOWN")) fail("SHR input is unavailable");
+                add(operands, text(values, "in")); add(operands, text(values, "n"));
+            } else if (eq(instruction, "S_MOVE") || eq(instruction, "MOVE") || eq(instruction, "ABS") || eq(instruction, "FLOOR")) {
                 if (!has(values, "in") || eq(text(values, "in"), "UNKNOWN")) fail("Input is unavailable");
                 add(operands, text(values, "in"));
             } else if (eq(instruction, "INC") || eq(instruction, "DEC")) {
@@ -183,7 +204,8 @@ public final class LadderRenderer {
                 }
                 if (length(operands) < 2) fail("Two numeric inputs are required");
             }
-            if (eq(instruction, "S_MOVE")) {
+            if (eq(instruction, "SHR")) put(result, "value", shiftRight(string(operands.get(0)), string(operands.get(1)), type));
+            else if (eq(instruction, "S_MOVE")) {
                 String value = string(operands.get(0));
                 put(result, "value", slice(value, 0, stringCapacity(type)));
             } else if (eq(instruction, "MOVE")) {
@@ -230,7 +252,7 @@ public final class LadderRenderer {
             put(result, "status", "OK"); put(result, "reason", ""); put(result, "outputType", name);
         } catch (RuntimeException error) {
             String reason = errorMessage(error);
-            put(result, "status", reason.contains("range") || reason.contains("zero") || reason.contains("not finite") || reason.contains("MN exceeds MX") ? "ERROR" : "UNKNOWN");
+            put(result, "status", reason.contains("range") || reason.contains("shift count") || reason.contains("zero") || reason.contains("not finite") || reason.contains("MN exceeds MX") ? "ERROR" : "UNKNOWN");
             put(result, "value", "UNKNOWN"); put(result, "reason", reason);
         }
         return result;

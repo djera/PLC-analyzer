@@ -125,6 +125,8 @@ public final class ElementRegistry {
         FACTORIES.put("ATAN", AtanElement::new);
         FACTORIES.put("FRAC", FracElement::new);
         FACTORIES.put("EXPT", ExptElement::new);
+        FACTORIES.put("Shr", ShrElement::new);
+        FACTORIES.put("SHR", ShrElement::new);
         FACTORIES.put("MOVE", MoveElement::new);
         FACTORIES.put("S_Move", SMoveElement::new);
         FACTORIES.put("S_MOVE", SMoveElement::new);

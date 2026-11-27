@@ -37,6 +37,19 @@ public final class SignalApiTest {
         if (args.length > 0 && args[0].equals("retained-db")) {
             retainedDb(); System.out.println("DB97 HW_IO discovery, retained and volatile member routing, inheritance and standard/direct regressions passed"); return;
         }
+        if (args.length > 0 && args[0].equals("shift-right")) {
+            ObjectMapper mapper = new ObjectMapper(); ObjectNode document = mapper.createObjectNode();
+            ObjectNode network = document.putObject("Network"); network.put("@Lang", "LAD_CLASSIC");
+            network.putObject("FlgNet").putObject("Parts").putObject("Part").put("@Gate", "Shr").put("@UId", "shift");
+            ProgramNode.Element parsed = ProgramNodeParser.parse(Collections.singletonList(document), "test", 1, 1).networks.get(0).elements.get("shift");
+            check(parsed.instruction.equals("SHR") && parsed.logicImplemented && parsed.powerInputs.contains("EN"), "Shr gate alias");
+            Element shift = ElementRegistry.create("Shr"); shift.outputs.get("OUT").type = "WORD";
+            shift.setInput("EN", true); shift.setInput("IN", 32768); shift.setInput("N", 1);
+            check(shift.tick().status == TickResult.Status.OK && shift.getOutput("OUT").toString().equals("16384"), "runtime shift");
+            shift.setInput("EN", false); shift.setInput("IN", 0); shift.tick();
+            check(shift.getOutput("OUT").toString().equals("16384"), "disabled shift retains output");
+            System.out.println("Shr parser and runtime tests passed"); return;
+        }
         if (args.length > 0 && args[0].equals("pulse-timer")) {
             pulseTimer(); System.out.println("Sp gate and pulse timer tests passed"); return;
         }

@@ -578,6 +578,30 @@ test('multiSignalTrace names mode resolves qualified paths, escaped quotes and g
   assert.match(run(java('java'),[...javaOptions,'-cp',classpath,'SignalApiTest','named-batch']),/Named multi-trace lookup, readings, aliases, validation and cancellation passed/);
 });
 
+test('Shr gate shifts bit strings and signed integers with exact Java JS parity', () => {
+  assert.match(run(java('java'),[...javaOptions,'-cp',classpath,'SignalApiTest','shift-right']),/Shr parser and runtime tests passed/);
+  for(const [value,n,type,expected]of [
+    ['WORD#16#8000','1','WORD','16384'],['128','0','BYTE','128'],['128','8','BYTE','0'],
+    ['128','99','BYTE','0'],['-32768','1','INT','-16384'],['-32768','16','INT','-1'],
+    ['18446744073709551615','1','LWORD','9223372036854775807'],['-1','18446744073709551615','LINT','-1'],
+    ['1','-1','WORD',null],['256','1','BYTE',null]
+  ]) {
+    const input={instruction:'SHR',values:{in:value,n},type};
+    const actual=JSON.parse(run(java('java'),[...javaOptions,'-cp',classpath,'SignalApiTest','assignment'],{input:JSON.stringify(input)}));
+    assert.deepEqual(actual,renderer.calculateAssignment('SHR',input.values,type));
+    if(expected===null)assert.notEqual(actual.status,'OK');else {assert.equal(actual.status,'OK');assert.equal(actual.value,expected);}
+  }
+});
+
+test('SHR backtrace resolves ordered local assignments and disabled shifts', () => {
+  const {input,net,constant}=localProgram();const n=net(1);
+  const shift=n.assign('shift','SHR',{IN:constant(128),N:constant(2),OUT:'counter'},'a');
+  shift.templateValues={SrcType:'WORD',DestType:'WORD'};n.check('final',32);
+  input.network=n.network;input.writerIds=['final'];
+  let result=compare(input).snapshot;assert.equal(result.localValues['#counter'].value,'32');assert.equal(result.nodes.final.expectedValue,'ON');
+  input.readings.a.actualValue='false';result=compare(input).snapshot;assert.equal(result.localValues['#counter'].value,'0');
+});
+
 test('Sp exported gate has cancelable S5 pulse behavior', () => {
   assert.match(run(java('java'),[...javaOptions,'-cp',classpath,'SignalApiTest','pulse-timer']),/Sp gate and pulse timer tests passed/);
 });

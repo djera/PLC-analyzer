@@ -431,3 +431,5 @@ Exported `Sd`/`Sf` gates (also `SD`/`SF`) and `NContact` are recognized. SD and 
 NContact renders as `--|N|--` and emits a pulse for a falling edge with incoming rung power. The Java runtime updates its explicit edge memory. One-shot snapshots do not mistake sampled edge-memory bits or provisional local initialization for a previous PLC scan. Optional `readings[address].previousValue` must represent the immediately preceding scan to resolve an edge; ordinary polling history does not establish this.
 
 Exported `S_Move` gates map to `S_MOVE` string assignment. Copies honor declared or address-book destination capacity (STRING defaults to 254), truncate longer inputs, and retain destination storage when disabled. Local STRING/WSTRING values provisionally start empty. STRING symbol binding includes destination maximum-length metadata.
+
+`Shr`/`SHR` shifts IN right by N bits. Unsigned and bit-string types use zero fill; signed integers use sign extension. Counts at or above the width are clamped to the type width, and 64-bit values retain exact precision. Disabled shifts retain the previous destination.

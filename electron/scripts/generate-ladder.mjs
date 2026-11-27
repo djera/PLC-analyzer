@@ -84,6 +84,18 @@ const orBits = (first, second, width) => {
 const localPattern = name => name.replace(/[|\\{}()[\]^$+*?.]/g, '\\$&') + '(?![A-Za-z0-9_])';
 const localToken = (value,name) => new RegExp(localPattern(name)).test(value);
 const replaceLocalToken = (value,name,replacement) => value.replace(new RegExp(localPattern(name),'g'), () => replacement);
+const shiftRight = (value, positions, type) => {
+  const name = normalized(type);
+  const width = {byte:8,sint:8,usint:8,word:16,int:16,uint:16,dword:32,dint:32,udint:32,lword:64,lint:64,ulint:64}[name];
+  if (!width) throw new Error('Unsupported SHR type: ' + type);
+  const raw = positions.trim().replace(/_/g,'').replace(/^(USINT|UINT|UDINT|ULINT)#/i,'');
+  if (!/^[+]?[0-9]+$/.test(raw)) throw new Error('SHR requires a nonnegative shift count');
+  const count = BigInt(raw);
+  if (count > 18446744073709551615n) throw new Error('SHR count outside ULINT range');
+  const distance = count > BigInt(width) ? BigInt(width) : count;
+  const input = ['byte','word','dword','lword'].includes(name) ? BigInt(orBits(value,'0',width)) : BigInt(integerOperation('ADD',[value],name));
+  return (input >> distance).toString();
+};
 const stringCapacity = type => {
   const match = /^(W?STRING)(?:\[([0-9]+)\])?$/.exec(type.trim().toUpperCase());
   if (!match) throw new Error('S_MOVE requires STRING or WSTRING');
