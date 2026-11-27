@@ -33,9 +33,37 @@ public class PackedValuesSmokeTest {
         }
         byte[] unsigned = new byte[8]; Arrays.fill(unsigned, (byte)255);
         if (!Session.decodePackedValues(new Cursor(unsigned), Arrays.asList(field(DBValueType.ULINT))).get(0).equals("18446744073709551615")) throw new AssertionError();
-        try { Session.decodePackedValues(new Cursor(new byte[10]), Arrays.asList(field(DBValueType.STRING))); throw new AssertionError(); }
-        catch (IllegalArgumentException expected) { }
-        System.out.println("Packed values: mixed types, BOOL boundaries/padding, truncation, ULINT, unsupported type passed");
+        testStrings();
+        expectRejected(new byte[10], field(DBValueType.STRUCT), "Unflattened STRUCT accepted");
+        System.out.println("Packed values: mixed types, BOOL boundaries/padding, truncation, ULINT, strings and unsupported type passed");
+    }
+
+    static void expectRejected(byte[] bytes, DBValue field, String message) {
+        try {
+            Session.decodePackedValues(new Cursor(bytes), Collections.singletonList(field));
+            throw new AssertionError(message);
+        } catch (IllegalArgumentException expected) { }
+    }
+
+    static void testStrings() {
+        Cursor empty = new Cursor(new byte[]{0, 0, 42});
+        if (!Session.decodePackedValues(empty, Collections.singletonList(field(DBValueType.STRING)))
+                .equals(Collections.singletonList("")) || empty.remaining() != 1 || empty.readU8() != 42)
+            throw new AssertionError("Empty STRING must consume only its header");
+
+        DBValue text = field(DBValueType.STRING);
+        text.stringMaxLength = 4;
+        // A STRING occupies its declared capacity, not just its current text length.
+        Cursor mixed = new Cursor(new byte[]{4, 2, 'O', 'K', 0, 0, 0, 42});
+        if (!Session.decodePackedValues(mixed, Arrays.asList(text, field(DBValueType.INT)))
+                .equals(Arrays.asList("OK", "42")) || mixed.remaining() != 0)
+            throw new AssertionError("STRING capacity padding misaligns the following INT");
+
+        expectRejected(new byte[]{4}, text, "Truncated STRING header accepted");
+        expectRejected(new byte[]{4, 2, 'O', 'K', 0}, text, "Truncated STRING capacity accepted");
+        expectRejected(new byte[]{4, 5, 'O', 'K', 0, 0}, text, "STRING length above capacity accepted");
+        expectRejected(new byte[]{3, 2, 'O', 'K', 0}, text, "STRING metadata capacity mismatch accepted");
+        expectRejected(new byte[]{(byte)255, 0}, field(DBValueType.STRING), "Invalid STRING capacity accepted");
     }
 
     static void testOptimizedDB2() {
