@@ -1317,8 +1317,11 @@ const integerComparison = (first, second, operator, type) => {
         }
         let left = array(); let right = array(); let types = array();
         let groups = array(); add(groups, "INPUT"); add(groups, "OUTPUT"); add(groups, "RETURN"); add(groups, "IN_OUT"); add(groups, "");
-        for (const group of groups) for (const key of keys(pins)) {
+        for (let priority = 0; priority < 2; priority++) for (const group of groups) for (const key of keys(pins)) {
             let pin = child(pins, key); if (!eq(text(pin, "direction"), string(group))) continue;
+            let name = pinName(text(pin, "name"));
+            let timerFlow = s5Timer(element) && (eq(name, "in") || eq(name, "out") || eq(name, "q"));
+            if ((priority == 0) != timerFlow) continue;
             let labels = array();
             for (const connection of list(pin, "connections")) add(labels, head(visible(string(connection))));
             let label = length(labels) == 0 ? "Not connected" : join(labels, "; "); let lines = wrapSignal(label);

@@ -1361,8 +1361,11 @@ public final class LadderRenderer {
         }
         JsonArray left = array(); JsonArray right = array(); JsonArray types = array();
         JsonArray groups = array(); add(groups, "INPUT"); add(groups, "OUTPUT"); add(groups, "RETURN"); add(groups, "IN_OUT"); add(groups, "");
-        for (JsonElement group : groups) for (String key : keys(pins)) {
+        for (int priority = 0; priority < 2; priority++) for (JsonElement group : groups) for (String key : keys(pins)) {
             JsonObject pin = child(pins, key); if (!eq(text(pin, "direction"), string(group))) continue;
+            String name = pinName(text(pin, "name"));
+            boolean timerFlow = s5Timer(element) && (eq(name, "in") || eq(name, "out") || eq(name, "q"));
+            if ((priority == 0) != timerFlow) continue;
             JsonArray labels = array();
             for (JsonElement connection : list(pin, "connections")) add(labels, head(visible(string(connection))));
             String label = length(labels) == 0 ? "Not connected" : join(labels, "; "); JsonArray lines = wrapSignal(label);
