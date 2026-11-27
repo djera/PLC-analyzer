@@ -271,6 +271,7 @@ const integerComparison = (first, second, operator, type) => {
         for (const ref of keys(child(program, "symbols"))) {
             let key = localKey(program, ref); if (!key.startsWith("local:") || has(memory, key)) continue;
             if (eq(text(child(child(program, "symbols"), ref), "scope"), "STL_STATE")
+                    || eq(text(child(child(program, "symbols"), ref), "scope"), "SCL_STATE")
                     || eq(text(child(child(program, "symbols"), ref), "runtimeValuePolicy"), "CPU_CAPTURE_ONLY")
                     || eq(text(child(child(program, "symbols"), ref), "runtimeValuePolicy"), "CALLER_LOCAL")
                     || eq(text(child(child(program, "symbols"), ref), "runtimeValuePolicy"), "PROJECTED_CALL_INPUT")) {
@@ -477,7 +478,7 @@ const integerComparison = (first, second, operator, type) => {
         let name = text(symbol, "name");
         let address = text(symbol, "memAddress");
         let member = text(symbol, "timerMember");
-        return name.startsWith("#") || eq(text(symbol, "scope"), "Local") || eq(text(symbol, "scope"), "STL_STATE") ? "local:" + name : !eq(address, "") ? "address:" + address + (eq(member, "") ? "" : ":timer:" + member) : "symbol:" + refId;
+        return name.startsWith("#") || eq(text(symbol, "scope"), "Local") || eq(text(symbol, "scope"), "STL_STATE") || eq(text(symbol, "scope"), "SCL_STATE") ? "local:" + name : !eq(address, "") ? "address:" + address + (eq(member, "") ? "" : ":timer:" + member) : "symbol:" + refId;
     }
 
     export function writesOperand(element, pin) {
@@ -1202,12 +1203,12 @@ const integerComparison = (first, second, operator, type) => {
     export function captureNetworkSnapshot(program, network, writerIds, readings, connected, capturedAt, memory) {
         if (eq(text(network, "executionModel"), "CONTROL_FLOW")) {
             let result = object(); let issues = array();
-            add(issues, "Indexed STL requires control-flow and accumulator-state evaluation; no output values are inferred by the linear LAD evaluator.");
+            add(issues, "Indexed STL/SCL requires control-flow and expression/state evaluation; no output values are inferred by the linear LAD evaluator.");
             for (const ref of keys(child(program, "symbols"))) {
                 let key = localKey(program, ref);
                 if (!key.startsWith("local:")) continue;
                 let unknown = object(); put(unknown, "value", "UNKNOWN"); put(unknown, "state", "UNKNOWN");
-                put(unknown, "assumed", false); put(unknown, "source", "STL execution not evaluated"); put(memory, key, unknown);
+                put(unknown, "assumed", false); put(unknown, "source", "STL/SCL execution not evaluated"); put(memory, key, unknown);
             }
             put(result, "capturedAt", capturedAt); put(result, "nodes", object()); put(result, "samples", object());
             put(result, "localValues", object()); put(result, "localWrites", array()); put(result, "executionOrder", array());

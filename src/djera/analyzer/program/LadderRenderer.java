@@ -315,6 +315,7 @@ public final class LadderRenderer {
         for (String ref : keys(child(program, "symbols"))) {
             String key = localKey(program, ref); if (!key.startsWith("local:") || has(memory, key)) continue;
             if (eq(text(child(child(program, "symbols"), ref), "scope"), "STL_STATE")
+                    || eq(text(child(child(program, "symbols"), ref), "scope"), "SCL_STATE")
                     || eq(text(child(child(program, "symbols"), ref), "runtimeValuePolicy"), "CPU_CAPTURE_ONLY")
                     || eq(text(child(child(program, "symbols"), ref), "runtimeValuePolicy"), "CALLER_LOCAL")
                     || eq(text(child(child(program, "symbols"), ref), "runtimeValuePolicy"), "PROJECTED_CALL_INPUT")) {
@@ -521,7 +522,7 @@ public final class LadderRenderer {
         String name = text(symbol, "name");
         String address = text(symbol, "memAddress");
         String member = text(symbol, "timerMember");
-        return name.startsWith("#") || eq(text(symbol, "scope"), "Local") || eq(text(symbol, "scope"), "STL_STATE") ? "local:" + name : !eq(address, "") ? "address:" + address + (eq(member, "") ? "" : ":timer:" + member) : "symbol:" + refId;
+        return name.startsWith("#") || eq(text(symbol, "scope"), "Local") || eq(text(symbol, "scope"), "STL_STATE") || eq(text(symbol, "scope"), "SCL_STATE") ? "local:" + name : !eq(address, "") ? "address:" + address + (eq(member, "") ? "" : ":timer:" + member) : "symbol:" + refId;
     }
 
     public static boolean writesOperand(JsonObject element, String pin) {
@@ -1246,12 +1247,12 @@ public final class LadderRenderer {
     public static JsonObject captureNetworkSnapshot(JsonObject program, JsonObject network, JsonArray writerIds, JsonObject readings, boolean connected, double capturedAt, JsonObject memory) {
         if (eq(text(network, "executionModel"), "CONTROL_FLOW")) {
             JsonObject result = object(); JsonArray issues = array();
-            add(issues, "Indexed STL requires control-flow and accumulator-state evaluation; no output values are inferred by the linear LAD evaluator.");
+            add(issues, "Indexed STL/SCL requires control-flow and expression/state evaluation; no output values are inferred by the linear LAD evaluator.");
             for (String ref : keys(child(program, "symbols"))) {
                 String key = localKey(program, ref);
                 if (!key.startsWith("local:")) continue;
                 JsonObject unknown = object(); put(unknown, "value", "UNKNOWN"); put(unknown, "state", "UNKNOWN");
-                put(unknown, "assumed", false); put(unknown, "source", "STL execution not evaluated"); put(memory, key, unknown);
+                put(unknown, "assumed", false); put(unknown, "source", "STL/SCL execution not evaluated"); put(memory, key, unknown);
             }
             put(result, "capturedAt", capturedAt); put(result, "nodes", object()); put(result, "samples", object());
             put(result, "localValues", object()); put(result, "localWrites", array()); put(result, "executionOrder", array());

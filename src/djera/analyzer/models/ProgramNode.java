@@ -67,10 +67,13 @@ public final class ProgramNode implements Serializable {
         public int position;
         public String language;
         public String sclText = "";
+        /** Original structured SCL syntax; operation source UIDs refer into this tree. */
+        public String sclSourceJson;
         public String stlText = "";
         /** DATA_FLOW for LAD; CONTROL_FLOW requires following controlFlowEdges. */
         public String executionModel;
         public int stlNormalizationVersion;
+        public int sclNormalizationVersion;
         public final ArrayList<ControlFlowEdge> controlFlowEdges = new ArrayList<>();
         public final LinkedHashMap<String, String> stlInstructionSupport = new LinkedHashMap<>();
         public final ArrayList<SclBlock> sclBlocks = new ArrayList<>();
@@ -108,6 +111,7 @@ public final class ProgramNode implements Serializable {
         public String unresolvedReason;
         public boolean effectsUnknown;
         public IoEffect ioEffect;
+        public StructuredAccess structuredAccess;
         public final ArrayList<CallBinding> callBindings = new ArrayList<>();
         public final ArrayList<MemoryAccess> resolvedMemoryAccesses = new ArrayList<>();
         public Condition executionCondition;
@@ -137,6 +141,21 @@ public final class ProgramNode implements Serializable {
         public final LinkedHashMap<String, String> operandRefs = new LinkedHashMap<>();
         public final ArrayList<Connection> incoming = new ArrayList<>();
         public final ArrayList<Connection> outgoing = new ArrayList<>();
+    }
+
+    public static final class StructuredAccess implements Serializable {
+        private static final long serialVersionUID = 1L;
+        public String rootSymbolRefId;
+        public String direction;
+        public final ArrayList<AccessSelector> selectors = new ArrayList<>();
+    }
+
+    public static final class AccessSelector implements Serializable {
+        private static final long serialVersionUID = 1L;
+        public String kind;
+        public String name;
+        public String symbolRef;
+        public String type;
     }
 
     public static final class InputProjection implements Serializable {

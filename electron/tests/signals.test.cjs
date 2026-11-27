@@ -50,7 +50,7 @@ test.before(async () => {
   renderer = await import(`data:text/javascript;base64,${Buffer.from(generated).toString('base64')}`);
   if (fs.existsSync(path.join(wiredIba, 'ladder.generated.js'))) installedRenderer = wiredModule('ladder.generated.js');
   run(java('javac'), ['-encoding', 'UTF-8', '-cp', classpath, '-d', output, '-sourcepath', output,
-    'src/djera/analyzer/program/LadderRenderer.java', 'src/djera/session/manager/SignalExplorer.java',
+    'src/djera/analyzer/program/LadderRenderer.java', 'src/djera/analyzer/program/SclNormalizer.java', 'src/djera/session/manager/SignalExplorer.java',
     'src/djera/session/manager/SignalNameResolver.java',
     'src/djera/session/manager/Session.java', 'src/djera/session/manager/ProgramCallContext.java', 'src/djera/session/manager/CallInputProjection.java', 'src/djera/control/http/ApiServlet.java',
     'src/djera/session/manager/SessionManager.java', 'src/djera/analyzer/models/DBValue.java',
@@ -1720,4 +1720,114 @@ test('FC complex inputs project caller rungs into separate networks and resolve 
 test('machine definition cache reuses exports, invalidates publications and shares concurrent builds', () => {
   assert.match(run(java('java'), [...javaOptions, '-cp', classpath, 'SignalApiTest', 'machine-cache']),
     /Machine definition cache reuse, invalidation and concurrent sharing passed/);
+});
+
+
+function sclFixture() {
+  let uid = 0;
+  const node = (kind, fields = {}) => ({ '@SI': kind, '@UId': String(++uid), ...fields });
+  const variable = id => node('ExprPrimD', { '@Result': id === 'enabled' ? 'Bool' : 'Real', SymVa: { '@SyId': id, '@ODN': '#' + id } });
+  const constant = value => node('ExprPrimC', { '@Result': 'Int', Const: { '@TE': String(value) } });
+  const binary = (kind, a, b) => node(kind, { '@Result': 'Real', Expression: [a, b] });
+  const assign = (name, value) => node('STAss', { Expression: [variable(name), value] });
+  const program = { name: 'SCL test', blockNumber: 44, blockType: 'FC', relationId: 1044,
+    symbols: Object.fromEntries(['raw','last','difference','enabled','counter'].map(name => [name,
+      { refId: name, name: '#' + name, type: name === 'enabled' ? 'Bool' : 'Real', scope: 'Local' }])),
+    networks: [{ refId: 'scl-network', position: 2, language: 'SCL', elements: {}, executionOrder: [] }] };
+  const source = { Symbols: { LocalTag: Object.keys(program.symbols).map(id => ({ '@SymID': id, '@RefId': id })) }, RootStatements: { Statement: [] } };
+  return { program, source, node, variable, constant, binary, assign };
+}
+function normalizeScl(input) {
+  return JSON.parse(run(java('java'), [...javaOptions, '-cp', classpath, 'SignalApiTest', 'scl-normalize'], { input: JSON.stringify(input) }));
+}
+
+test('SCL arithmetic and assignments use typed existing identities and retain exact source AST', () => {
+  const f = sclFixture();
+  f.source.RootStatements.Statement.push(f.assign('difference', f.binary('ExprSub', f.variable('raw'), f.variable('last'))));
+  const p = normalizeScl(f), n = p.networks[0], ops = Object.values(n.elements);
+  const sub = ops.find(e => e.instruction === 'SUB'), move = ops.find(e => e.instruction === 'MOVE');
+  assert.equal(sub.operandRefs.IN1, 'raw'); assert.equal(sub.operandRefs.IN2, 'last');
+  assert.equal(move.operandRefs.OUT, 'difference'); assert.equal(move.operandRefs.IN, sub.operandRefs.OUT);
+  assert.equal(sub.pinTypes.IN1, 'Real'); assert.equal(p.symbols.raw.name, '#raw');
+  assert.deepEqual(JSON.parse(n.sclSourceJson), f.source);
+  assert.equal(n.sclNormalizationVersion, 1); assert.equal(n.executionModel, 'CONTROL_FLOW');
+  for (const op of ops) { assert.equal(op.sourceStatements[0].blockNumber, 44); assert.equal(op.sourceStatements[0].networkPosition, 2); }
+  const snapshot = renderer.captureSnapshot(p, n, [move.id], {}, true, 10000);
+  assert.equal(snapshot.evaluationStatus, 'requires_control_flow_evaluation');
+  assert.equal(Object.keys(snapshot.nodes).length, 0, 'linear evaluator must not invent SCL runtime values');
+});
+
+test('SCL IF ELSE and ELSIF preserve guarded writes and false paths without zero assignments', () => {
+  const f = sclFixture();
+  f.source.RootStatements.Statement.push(f.node('IFE', { Fold: { Expression: f.variable('enabled'), Statements: [
+    { Statement: f.assign('difference', f.variable('raw')) }, { Statement: f.assign('difference', f.variable('last')) }
+  ] } }));
+  const n = normalizeScl(f).networks[0], ops = Object.values(n.elements);
+  const writes = ops.filter(e => e.instruction === 'MOVE');
+  assert.equal(writes.length, 2);
+  assert.ok(writes.every(e => e.executionCondition?.symbolRef));
+  assert.notEqual(writes[0].executionCondition.symbolRef, writes[1].executionCondition.symbolRef);
+  assert.ok(n.controlFlowEdges.some(e => e.condition?.requiredValue === true));
+  assert.ok(n.controlFlowEdges.some(e => e.condition?.requiredValue === false));
+  assert.ok(!ops.some(e => e.operandRefs?.IN1 === '0'));
+  f.source.RootStatements.Statement[0]['@SI'] = 'IFEI';
+  f.source.RootStatements.Statement[0].Fold.Expression = [f.variable('enabled'), f.variable('enabled')];
+  const elsif = normalizeScl(f).networks[0];
+  assert.equal(Object.values(elsif.elements).filter(e => e.instruction === 'BRANCH').length, 2);
+});
+
+test('SCL loops retain back edges and EXIT bypasses subsequent writes', () => {
+  const f = sclFixture();
+  f.source.RootStatements.Statement.push(f.node('STWHI', { Fold: { Expression: f.variable('enabled'), Statements: {
+    Statement: [f.assign('counter', f.binary('ExprAdd', f.variable('counter'), f.constant(1))), f.node('STEXI')]
+  } } }));
+  let n = normalizeScl(f).networks[0];
+  const exit = Object.values(n.elements).find(e => e.instruction === 'LOOP_EXIT');
+  assert.ok(n.controlFlowEdges.some(e => e.fromElementId === exit.id && e.toElementId.endsWith(':LOOP_END')));
+  f.source.RootStatements.Statement = [f.node('STFOR', { Fold: { Expression: [f.variable('counter'), f.constant(0), f.constant(3)], Statements: { Statement: f.assign('difference', f.variable('raw')) } } })];
+  n = normalizeScl(f).networks[0];
+  assert.ok(Object.values(n.elements).some(e => e.instruction === 'CMP <='));
+  assert.ok(n.controlFlowEdges.some(e => e.toElementId.endsWith(':LOOP_HEADER') && e.fromElementId.endsWith(':ADD')));
+});
+
+test('SCL unresolved calls retain exact parameters and unsupported accesses never invent addresses', () => {
+  const f = sclFixture();
+  f.source.RootStatements.Statement.push(f.node('STSub', { FctCa: { '@UId': 'call', Sub: { '@ODN': 'Mystery' }, Fold: { Param: [
+    { '@SI': 'ParaIn', SymPa: { '@FormalName': 'IN' }, Expression: f.variable('raw') },
+    { '@SI': 'ParaOut', SymPa: { '@FormalName': 'OUT' }, Expression: f.variable('difference') }
+  ] } } }));
+  const p = normalizeScl(f), call = Object.values(p.networks[0].elements).find(e => e.instruction === 'UNRESOLVED');
+  assert.equal(call.effectsUnknown, true); assert.equal(call.operandRefs.IN, 'raw'); assert.equal(call.operandRefs.OUT, 'difference');
+  assert.equal(call.callBindings[1].direction, 'OUTPUT');
+  const indexed = f.node('ExprInd', { '@Result': 'Real', Expression: [f.variable('raw'), f.variable('counter')], SymVa: { '@SyId': 'raw' } });
+  f.source.RootStatements.Statement = [f.node('STAss', { Expression: [indexed, f.variable('last')] })];
+  const n = normalizeScl(f).networks[0];
+  const write = Object.values(n.elements).find(e => e.instruction === 'STRUCT_WRITE');
+  assert.equal(write.structuredAccess.rootSymbolRefId, 'raw');
+  assert.equal(write.structuredAccess.selectors[0].symbolRef, 'counter');
+  assert.equal(write.operandRefs.IN, 'last');
+  assert.ok(!Object.values(n.elements).some(e => e.operandRefs.OUT === 'raw'));
+});
+
+
+test('SCL CASE arms stay mutually exclusive and known conversions reuse instruction metadata', () => {
+  const f = sclFixture();
+  f.source.RootStatements.Statement.push(f.node('STCAS', { Fold: { Expression: f.variable('counter'), CaseElem: [
+    { '@UId': 'arm1', CaseRange: { '@UId': 'range1', Expression: f.constant(1) }, Statements: { Statement: f.assign('difference', f.variable('raw')) } },
+    { '@UId': 'arm2', CaseRange: { '@UId': 'range2', Expression: f.constant(2) }, Statements: { Statement: f.assign('difference', f.variable('last')) } }
+  ] } }));
+  const n = normalizeScl(f).networks[0];
+  assert.equal(Object.values(n.elements).filter(e => e.instruction === 'CMP ==').length, 2);
+  assert.equal(Object.values(n.elements).filter(e => e.instruction === 'BRANCH').length, 2);
+  const writes = Object.values(n.elements).filter(e => e.instruction === 'MOVE' && e.operandRefs.OUT === 'difference');
+  assert.equal(writes.length, 2); assert.ok(writes.every(e => e.executionCondition?.symbolRef));
+  const expression = f.node('ExprPrimD', { '@Result': 'DWORD', FctCa: { '@UId': 'convert', Sub: { '@SI': 'Instruction', '@ODN': 'DINT_TO_DWORD' },
+    Fold: { Param: { '@SI': 'ParaIn', SymPa: { '@FormalName': 'IN' }, Expression: f.variable('raw') } } } });
+  f.source.RootStatements.Statement = [f.assign('difference', expression)];
+  const conversion = Object.values(normalizeScl(f).networks[0].elements).find(e => e.instruction === 'CONVERT');
+  assert.equal(conversion.templateValues.SrcType, 'DINT'); assert.equal(conversion.templateValues.DestType, 'DWORD');
+  f.source.RootStatements.Statement = [f.node('STFOR', { Fold: { Expression: [f.variable('counter'), f.constant(0), f.variable('last')],
+    Statements: { Statement: f.assign('difference', f.variable('raw')) } } })];
+  const unsupported = Object.values(normalizeScl(f).networks[0].elements).find(e => e.effectsUnknown);
+  assert.ok(Object.entries(unsupported.operandRefs).some(([pin, ref]) => pin.startsWith('$POSSIBLE_WRITE') && ref === 'difference'));
 });

@@ -26,6 +26,7 @@ import djera.analyzer.program.StlIndirectResolver;
 import djera.analyzer.models.DataBlock;
 import djera.analyzer.program.elements.ElementRegistry;
 import djera.analyzer.program.StlNormalizer;
+import djera.analyzer.program.SclNormalizer;
 import djera.analyzer.program.elements.PinDefinition;
 import djera.analyzer.program.elements.UnsupportedElement;
 import djera.analyzer.models.ProgramNode;
@@ -459,6 +460,8 @@ public final class ProgramNodeParser {
             rail.gate = "Powerrail";
             rail.kind = ElementKind.POWER_RAIL;
             network.elements.put(rail.id, rail);
+            SclNormalizer.normalize(program, network, source.path("SCLSource"));
+            indexSignalNames(program, network);
             return network;
         }
 //        System.out.printf("------------ RAW NETWORK BEGIN: FC=%d program=%s network=%d refId=%s ----------%n",

@@ -22,11 +22,11 @@ public final class SignalExplorer {
         long capturedAt = System.currentTimeMillis();
         for (ProgramNode source : programs) {
             JsonObject program = gson.toJsonTree(source).getAsJsonObject();
-            boolean hasStl = source.networks.stream().anyMatch(network -> "STL".equals(network.language));
+            boolean hasStl = source.networks.stream().anyMatch(network -> "STL".equals(network.language) || "SCL".equals(network.language));
             JsonObject memory = hasStl ? new JsonObject() : LadderRenderer.initialLocalMemory(program, capturedAt);
             JsonObject trace = new JsonObject();
             trace.addProperty("capturedAt", capturedAt);
-            trace.addProperty("localInitialization", hasStl ? "Not established for STL block/call" : "Assumed FALSE/0 at block entry");
+            trace.addProperty("localInitialization", hasStl ? "Not established for STL/SCL block/call" : "Assumed FALSE/0 at block entry");
             if (hasStl) trace.addProperty("evaluationStatus", "requires_control_flow_evaluation");
             trace.addProperty("readingSource", "Cached readings; no fresh PLC read");
             JsonArray networks = new JsonArray();

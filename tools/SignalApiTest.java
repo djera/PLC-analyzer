@@ -22,6 +22,7 @@ import djera.control.dbstorage.SessionStore;
 import djera.analyzer.helpers.ProgramRawDump;
 import djera.analyzer.program.LadderRenderer;
 import djera.analyzer.program.StlNormalizer;
+import djera.analyzer.program.SclNormalizer;
 import djera.analyzer.program.elements.ElementRegistry;
 import djera.analyzer.helpers.ProgramNodeParser;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -35,6 +36,14 @@ public final class SignalApiTest {
     private static void check(boolean condition, String message) { if (!condition) throw new AssertionError(message); }
 
     public static void main(String[] args) throws Exception {
+        if (args.length > 0 && args[0].equals("scl-normalize")) {
+            JsonObject input = JsonParser.parseReader(new InputStreamReader(System.in, StandardCharsets.UTF_8)).getAsJsonObject();
+            ProgramNode program = GSON.fromJson(input.get("program"), ProgramNode.class);
+            ProgramNode.Network network = program.networks.get(0);
+            SclNormalizer.normalize(program, network, new ObjectMapper().readTree(input.get("source").toString()));
+            System.out.print(GSON.toJson(program)); return;
+        }
+
         if (args.length > 0 && args[0].equals("machine-cache")) {
             Session session = new Session();
             ProgramNode program = new ProgramNode(); program.name = "Original";

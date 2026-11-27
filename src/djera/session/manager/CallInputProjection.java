@@ -53,6 +53,11 @@ final class CallInputProjection {
                 element.incoming.removeIf(edge -> !copy.elements.containsKey(edge.fromElementId));
                 element.outgoing.removeIf(edge -> !copy.elements.containsKey(edge.toElementId));
                 needed.addAll(element.operandRefs.values());
+                if (element.structuredAccess != null) {
+                    needed.add(element.structuredAccess.rootSymbolRefId);
+                    for (ProgramNode.AccessSelector selector : element.structuredAccess.selectors)
+                        if (selector.symbolRef != null) needed.add(selector.symbolRef);
+                }
                 for (ProgramNode.CallBinding binding : element.callBindings) if (binding.actualSymbolRefId != null) needed.add(binding.actualSymbolRefId);
                 for (ProgramNode.MemoryAccess access : element.resolvedMemoryAccesses) {
                     needed.addAll(access.memberRefs); needed.addAll(access.sourceMemberRefs);
@@ -70,7 +75,7 @@ final class CallInputProjection {
             for (String ref : needed) if (caller.symbols.containsKey(ref) && !refs.containsKey(ref)) {
                 Symbol imported = GSON.fromJson(GSON.toJson(caller.symbols.get(ref)), Symbol.class);
                 String mapped = prefix + ref; refs.put(ref, mapped); imported.refId = mapped;
-                if ((imported.name != null && imported.name.startsWith("#")) || "Local".equals(imported.scope) || "STL_STATE".equals(imported.scope)) {
+                if ((imported.name != null && imported.name.startsWith("#")) || "Local".equals(imported.scope) || "STL_STATE".equals(imported.scope) || "SCL_STATE".equals(imported.scope)) {
                     imported.contextKey = prefix + "local:" + caller.symbols.get(ref).name;
                     if (imported.runtimeValuePolicy == null) imported.runtimeValuePolicy = "CALLER_LOCAL";
                 }
@@ -78,6 +83,11 @@ final class CallInputProjection {
             }
             for (Element element : copy.elements.values()) {
                 element.operandRefs.replaceAll((pin, ref) -> refs.getOrDefault(ref, ref));
+                if (element.structuredAccess != null) {
+                    element.structuredAccess.rootSymbolRefId = refs.getOrDefault(element.structuredAccess.rootSymbolRefId, element.structuredAccess.rootSymbolRefId);
+                    for (ProgramNode.AccessSelector selector : element.structuredAccess.selectors)
+                        selector.symbolRef = refs.getOrDefault(selector.symbolRef, selector.symbolRef);
+                }
                 for (ProgramNode.CallBinding binding : element.callBindings)
                     binding.actualSymbolRefId = refs.getOrDefault(binding.actualSymbolRefId, binding.actualSymbolRefId);
                 for (ProgramNode.MemoryAccess access : element.resolvedMemoryAccesses) {
