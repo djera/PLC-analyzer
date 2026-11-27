@@ -471,7 +471,8 @@ const integerComparison = (first, second, operator, type) => {
         if (eq(text(symbol, "bindingStatus"), "Unresolved")) return "symbol:" + refId;
         let name = text(symbol, "name");
         let address = text(symbol, "memAddress");
-        return name.startsWith("#") || eq(text(symbol, "scope"), "Local") || eq(text(symbol, "scope"), "STL_STATE") ? "local:" + name : !eq(address, "") ? "address:" + address : "symbol:" + refId;
+        let member = text(symbol, "timerMember");
+        return name.startsWith("#") || eq(text(symbol, "scope"), "Local") || eq(text(symbol, "scope"), "STL_STATE") ? "local:" + name : !eq(address, "") ? "address:" + address + (eq(member, "") ? "" : ":timer:" + member) : "symbol:" + refId;
     }
 
     export function writesOperand(element, pin) {
@@ -704,6 +705,13 @@ const integerComparison = (first, second, operator, type) => {
         let symbol = child(child(program, "symbols"), refId);
         let address = text(symbol, "memAddress");
         let reading = child(readings, address);
+        let timerMember = text(symbol, "timerMember");
+        if (!eq(timerMember, "")) {
+            // The root actualValue is a packed payload, never a scalar member value.
+            reading = copy(reading);
+            let values = child(reading, "timerValues");
+            put(reading, "actualValue", values[timerMember]);
+        }
         let constant = eq(text(symbol, "scope"), "Constant");
         let fresh = has(readings, address) && has(reading, "actualValue");
         let raw = constant ? normalized(constantText(symbol)) : fresh ? normalized(text(reading, "actualValue")) : "";
@@ -715,6 +723,11 @@ const integerComparison = (first, second, operator, type) => {
         put(result, "memAddress", address); put(result, "available", !eq(state, "UNKNOWN"));
         put(result, "lastUpdateTime", reading["lastUpdateTime"]); put(result, "value", reading["actualValue"]);
         put(result, "source", constant ? "Constant" : fresh ? "Actual values" : "Unavailable");
+        if (!eq(timerMember, "")) {
+            put(result, "timerMember", timerMember); put(result, "timerMemAddress", address);
+            put(result, "provisional", true);
+            put(result, "source", fresh ? "Provisional packed IEC_TIMER member" : "Unavailable packed IEC_TIMER member");
+        }
         if (constant) put(result, "value", constantText(symbol));
         let literal = normalized(text(symbol, "name"));
         if (eq(address, "") && eq(text(symbol, "address"), "") && (eq(literal, "1") || eq(literal, "0"))) {
@@ -1718,6 +1731,7 @@ const integerComparison = (first, second, operator, type) => {
             let sourceElement = text(child(node, "operand"), "sourceElementId");
             let externalWriter = !eq(sourceNetwork, "") && !eq(sourceNetwork, text(network, "refId")) && !eq(sourceElement, "");
             let blockCall = eq(kind, "CALL");
+            let timerContact = eq(kind, "CONTACT") && eq(normalized(text(symbol, "type")), "timer");
             let pContact = negativeContact(element) || eq(text(element, "instruction"), "--|P|--") || eq(text(element, "gate"), "PContact");
             let displayState = has(node, "operand") ? text(child(node, "operand"), "state") : "UNKNOWN";
             if (coil) displayState = has(node, "expectedValue") ? text(node, "expectedValue") : "UNKNOWN";
@@ -1727,7 +1741,8 @@ const integerComparison = (first, second, operator, type) => {
             svg += "<g data-element-id=\"" + escape(id) + "\" transform=\"translate(" + numeric(number(point, "x")) + "," + numeric(number(point, "y")) + ")\"";
             if (externalWriter) svg += " data-writer-network=\"" + escape(sourceNetwork) + "\" data-writer-element=\"" + escape(sourceElement) + "\"";
             if (blockCall) svg += " data-program-call=\"" + escape(id) + "\"";
-            if (coil || latch || externalWriter || blockCall) svg += " role=\"button\" tabindex=\"0\" aria-label=\"" + (blockCall ? "Open " + callBlockType(program, element) + numeric(number(element, "calleeBlockNumber")) : "Explain " + escape(label)) + "\" style=\"cursor:pointer\"";
+            if (timerContact) svg += " data-s5-timer-contact=\"true\"";
+            if (coil || latch || externalWriter || blockCall || timerContact || s5Timer(element)) svg += " role=\"button\" tabindex=\"0\" aria-label=\"" + (blockCall ? "Open " + callBlockType(program, element) + numeric(number(element, "calleeBlockNumber")) : "Explain " + escape(label)) + "\" style=\"cursor:pointer\"";
             svg += "><title>" + escape(text(symbol, "address") + " " + label) + "</title>";
             if (coil) svg += "<rect x=\"-30\" y=\"-65\" width=\"60\" height=\"85\" fill=\"transparent\"/>";
             if (contains(list(snapshot, "blockingContactIds"), id)) svg += "<rect x=\"-30\" y=\"-18\" width=\"60\" height=\"36\" rx=\"5\" fill=\"#edf0f3\" stroke=\"#2455ff\"/>";

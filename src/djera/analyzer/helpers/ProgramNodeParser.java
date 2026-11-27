@@ -888,6 +888,25 @@ public final class ProgramNodeParser {
         Map<String, Integer> stringLengths = new LinkedHashMap<>();
         for (DBValue value : values) if (value.stringMaxLength != null) stringLengths.put(value.memAddress, value.stringMaxLength);
         for (Symbol symbol : program.symbols.values()) symbol.stringMaxLength = stringLengths.get(symbol.memAddress);
+        for (Symbol symbol : program.symbols.values()) {
+            symbol.timerMemAddress = null; symbol.timerMember = null;
+            String name = bindingName(symbol.name);
+            for (DataBlock block : blocks) {
+                if (!block.systemDb || block.memAddress == null || block.values.size() != 4
+                        || block.values.stream().anyMatch(value -> !value.packedOnly
+                            || !Arrays.asList("IN", "PT", "Q", "ET").contains(value.name))) continue;
+                String prefix = bindingName(block.name) + ".";
+                if (!name.startsWith(prefix) || symbol.dbNumber == null || symbol.dbNumber != block.dbNumber) continue;
+                String member = name.substring(prefix.length());
+                if (!Arrays.asList("IN", "PT", "Q", "ET").contains(member)) continue;
+                String expectedType = member.equals("IN") || member.equals("Q") ? "Bool" : "Time";
+                if (!expectedType.equalsIgnoreCase(symbol.type)) continue;
+                symbol.memAddress = block.memAddress; symbol.timerMemAddress = block.memAddress;
+                symbol.timerMember = member;
+                symbol.bindingStatus = "Packed IEC_TIMER member; read the whole DB and select timerValues." + member;
+                break;
+            }
+        }
     }
 
     private static String bindingName(String name) {

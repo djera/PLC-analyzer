@@ -329,7 +329,8 @@ public class Session extends RealtimeSerializable implements Serializable, WebSt
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("ip", ip); result.put("memAddress", value.memAddress);
         List<SignalExplorer.Reference> writers = signalWriters == null ? null : signalWriters.get(value.memAddress);
-        List<SignalExplorer.Reference> capturedWriters = writers == null ? Collections.emptyList() : new ArrayList<>(writers);
+        List<SignalExplorer.Reference> capturedWriters = writers == null ? Collections.emptyList()
+                : SignalExplorer.withTimerWriters(new ArrayList<>(writers), signalWriters);
         result.put("writers", capturedWriters);
         Set<String> addresses = SignalExplorer.dependencies(capturedWriters);
         addresses.add(value.memAddress);

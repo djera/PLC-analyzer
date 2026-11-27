@@ -24,7 +24,9 @@ const libraries = [
 ].flatMap(group => jars(path.join(repository, group))).filter(file => !file.includes(`${path.sep}jetty${path.sep}`) || file.includes('9.4.15.v20190215'));
 const classpath = [output, path.join(root, 'target/classes'), ...libraries].join(path.delimiter);
 function run(executable, args, options = {}) {
-  const result = spawnSync(executable, args, { cwd: root, encoding: 'utf8', timeout: 60000, ...options });
+  const { onStderr, ...spawnOptions } = options;
+  const result = spawnSync(executable, args, { cwd: root, encoding: 'utf8', timeout: 60000, ...spawnOptions });
+  if (onStderr) onStderr(result.stderr);
   if (result.error) throw result.error;
   assert.equal(result.status, 0, result.stderr || result.stdout);
   return result.stdout;
@@ -578,16 +580,73 @@ test('multiSignalTrace names mode resolves qualified paths, escaped quotes and g
   assert.match(run(java('java'),[...javaOptions,'-cp',classpath,'SignalApiTest','named-batch']),/Named multi-trace lookup, readings, aliases, validation and cancellation passed/);
 });
 
-function normalizeStl(statements, identities, position=1) {
+function normalizeStl(statements, identities, position=1, onStderr) {
   const documents=[{IdentContainer:{Ident:Object.entries(identities).map(([ref,value])=>({
     '@RefId':ref,'@Name':value.name,'@Scope':value.scope||'Local',Access:{InterfaceAccess:{'@Type':value.type,AccessObject:{'@Name':value.name.replace(/^#/,'')}}}
   }))}},{Network:{'@Lang':'STL','@RefID':'net','@NetPos':String(position),Statements:{Statement:statements.map((statement,index)=>({
     '@UId':String(index+1),Token:{'@DispName':statement[0]},...(statement[1]?{OpdAccess:{'@RefId':statement[1]}}:{}),
-    ...(statement[2]?{Label:{OpdAccess:{'@RefId':statement[2]}}}:{})
+    ...(statement[2]?{Label:{OpdAccess:{'@RefId':statement[2]}}}:{}),
+    ...(statement[3]!==undefined?{UserToken:{'@DispName':String(statement[3])}}:{})
   }))}}}];
   return JSON.parse(run(java('java'),[...javaOptions,'-cp',classpath,'SignalApiTest','stl-normalize'],
-    {input:JSON.stringify({documents,name:'FC test',blockNumber:83,relationId:2316501075})}));
+    {input:JSON.stringify({documents,name:'FC test',blockNumber:83,relationId:2316501075}),onStderr}));
 }
+
+test('STL conversions retain typed accumulator views, rounding and overflow contracts', () => {
+  const opcodes=['BTI','ITB','BTD','ITD','DTB','DTR','INVI','INVD','NEGI','NEGD','NEGR','CAW','CAD','RND','TRUNC','RND+','RND-'];
+  const p=normalizeStl(opcodes.map(op=>[op]),{}), n=p.networks[0];
+  for (let i=0;i<opcodes.length;i++) {
+    const e=n.elements[`stl:${i+1}`];assert.equal(e.resolutionStatus,'normalized',opcodes[i]);
+    assert.equal(e.operandRefs.IN,'$stl-state:ACCU1');assert.equal(e.operandRefs.OUT,'$stl-state:ACCU1');
+    assert.equal(e.semantics.ACCU2,'unchanged');assert.equal(e.semantics.opcode,opcodes[i]);
+  }
+  assert.equal(n.elements['stl:4'].templateValues.SrcType,'INT');assert.equal(n.elements['stl:4'].templateValues.DestType,'DINT');
+  assert.equal(n.elements['stl:6'].templateValues.SrcType,'DINT');assert.equal(n.elements['stl:6'].templateValues.DestType,'REAL');
+  assert.match(n.elements['stl:1'].semantics.resultStorage,/preserve ACCU1 high16/);
+  assert.equal(n.elements['stl:1'].semantics.bcdSignBit,'15');assert.equal(n.elements['stl:3'].semantics.bcdDigits,'7');
+  assert.match(n.elements['stl:14'].semantics.invalidInput,/retain ACCU1/);
+  assert.deepEqual([14,15,16,17].map(i=>n.elements[`stl:${i}`].semantics.rounding),['nearest-ties-to-even','toward-zero','ceiling','floor']);
+  const invalid=normalizeStl([['DTR','tag']],{tag:{name:'#Tag',type:'DInt'}}).networks[0];
+  assert.equal(invalid.elements['stl:1'].resolutionStatus,'unresolved');
+});
+
+test('STL word logic distinguishes accumulator and constant operands and preserves high words', () => {
+  const opcodes=['AW','OW','XOW','AD','OD','XOD'];
+  const n=normalizeStl([...opcodes.map(op=>[op]),['AW',null,null,'W#16#0FFF']],{}).networks[0];
+  assert.deepEqual(opcodes.map((op,i)=>n.elements[`stl:${i+1}`].instruction),['AND','OR','XOR','AND','OR','XOR']);
+  assert.equal(n.elements['stl:1'].operandRefs.IN2,'$stl-state:ACCU2');
+  assert.match(n.elements['stl:1'].semantics.resultStorage,/preserve/);assert.equal(n.elements['stl:4'].semantics.resultStorage,'full32');
+  const literal=n.elements['stl:7'].operandRefs.IN2;
+  assert.equal(literal,'$stl-literal:net:7');assert.equal(n.elements['stl:7'].pinTypes.IN2,'WORD');
+  assert.equal(normalizeStl([['AW','tag']],{tag:{name:'#NotConstant',type:'Word'}}).networks[0].elements['stl:1'].resolutionStatus,'unresolved');
+});
+
+test('STL shifts retain signed mode, count source, carry and invalid count uncertainty', () => {
+  const opcodes=['SSI','SSD','SLW','SRW','SLD','SRD','RLD','RRD','RLDA','RRDA'];
+  const n=normalizeStl([...opcodes.map(op=>[op]),['SLW',null,null,5],['SLD',null,null,32],['SLW',null,null,16],['RLDA',null,null,1]],{}).networks[0];
+  assert.equal(n.elements['stl:1'].semantics.mode,'arithmetic-right');assert.equal(n.elements['stl:1'].pinTypes.IN,'WORD');
+  assert.equal(n.elements['stl:2'].pinTypes.IN,'DWORD');assert.equal(n.elements['stl:3'].instruction,'SHL');
+  assert.equal(n.elements['stl:4'].instruction,'SHR');assert.equal(n.elements['stl:7'].instruction,'ROL');
+  assert.equal(n.elements['stl:8'].instruction,'ROR');
+  assert.equal(n.elements['stl:3'].operandRefs.N,'$stl-state:ACCU2');assert.equal(n.elements['stl:3'].semantics.countSource,'ACCU2-low8');
+  assert.equal(n.elements['stl:9'].semantics.countSource,'one');assert.equal(n.elements['stl:9'].operandRefs.N,undefined);
+  assert.match(n.elements['stl:9'].semantics.countSemantics,/old CC1/);
+  assert.equal(n.elements['stl:11'].semantics.count,'5');assert.equal(n.elements['stl:12'].semantics.count,'32');
+  assert.equal(n.elements['stl:13'].effectsUnknown,true);assert.equal(n.elements['stl:14'].effectsUnknown,true);
+});
+
+test('STL network exit is a state-preserving terminal and unknown diagnostics name block and network', () => {
+  let diagnostics='';const n=normalizeStl([['MYSTERY'],['$exit'],['NOP']],{},7,text=>diagnostics=text).networks[0];
+  assert.match(diagnostics,/UNRESOLVED STL instruction: program=FC test block=83 network=7/);
+  assert.match(diagnostics,/element=stl:1 opcode=MYSTERY/);assert.ok(!diagnostics.includes('opcode=$exit'));
+  assert.equal(n.elements.$exit.instruction,'NETWORK_EXIT');assert.deepEqual(n.elements.$exit.operandRefs,{});
+  assert.equal(n.elements.$exit.outgoing.length,0);assert.ok(!n.executionOrder.includes('$exit'));
+  assert.deepEqual(n.controlFlowEdges.filter(e=>e.fromElementId==='stl:2').map(e=>e.toElementId),['$exit']);
+  const empty=normalizeStl([],{}).networks[0];
+  assert.ok(empty.controlFlowEdges.some(e=>e.fromElementId==='$entry'&&e.toElementId==='$exit'));
+  const ret=normalizeStl([['BE']],{}).networks[0];
+  assert.equal(ret.controlFlowEdges.find(e=>e.fromElementId==='stl:1').toElementId,'$return');
+});
 
 test('STL normalization preserves instance identities, writer indexing and logic/value separation', () => {
   assert.match(run(java('java'),[...javaOptions,'-cp',classpath,'SignalApiTest','stl-identities']),/STL identity, instance binding, indexing and value separation tests passed/);
@@ -669,6 +728,76 @@ test('STL networks render exported text with operands, labels and escaped commen
 
 test('dump S Q and pre pins form a continuous timer and edge-contact branch', () => {
   assert.match(run(java('java'),[...javaOptions,'-cp',classpath,'SignalApiTest','timer-pin-wiring']),/Timer S Q and NContact pre wiring tests passed/);
+});
+
+test('packed IEC timer member symbols select IN PT Q ET from one root reading without aliasing their identities', async () => {
+  assert.match(run(java('java'),[...javaOptions,'-cp',classpath,'SignalApiTest','packed-timer-symbols']),/Packed timer member root export and writer binding passed/);
+  const program={symbols:{}};const readings={root:{actualValue:'opaque packed bytes',timerValues:{IN:'true',PT:'10000',Q:'false',ET:'2500'},lastUpdateTime:10000}};
+  const samples={};
+  for (const [member,type] of Object.entries({IN:'Bool',PT:'Time',Q:'Bool',ET:'Time'})) {
+    program.symbols[member]={name:`"IEC_Timer_0_DB_69".${member}`,type,memAddress:'root',timerMemAddress:'root',timerMember:member};
+    const sample=renderer.sample(member,program,readings,true,10000,samples);
+    assert.equal(sample.value,readings.root.timerValues[member]);assert.equal(sample.timerMember,member);
+    assert.equal(sample.provisional,true);
+  }
+  assert.equal(samples.Q.state,'OFF');assert.equal(samples.IN.state,'ON');
+  assert.notEqual(renderer.localKey(program,'IN'),renderer.localKey(program,'Q'));
+  const missing=renderer.sample('Q',program,{root:{actualValue:'true'}},true,10000,{});
+  assert.equal(missing.state,'UNKNOWN');assert.equal(missing.value,null,'root value cannot stand in for missing Q');
+  const input=fixture();input.program.symbols.a=program.symbols.Q;
+  input.network.elements['20'].negatedPins=['operand'];input.readings=readings;
+  const result=compare(input);assert.equal(result.snapshot.nodes['20'].condition,'ON');
+  input.program.symbols.out.memAddress=null;
+  for (const directory of [path.join(root,'electron/src/iba'),wiredIba]) {
+    const code=require('esbuild').buildSync({entryPoints:[path.join(directory,'captureProgramSnapshot.js')],bundle:true,platform:'node',format:'cjs',write:false}).outputFiles[0].text;
+    const module={exports:{}};new Function('module','exports','require',code)(module,module.exports,require);
+    const calls=[];
+    const snapshot=await module.exports.captureProgramSnapshot({program:input.program,network:input.network,coilId:'10',connected:true,readSymbol:()=>null,
+      post:async(endpoint,body)=>{calls.push({endpoint,body});return {data:{readings:{...readings,b:{actualValue:'false'}}}};}});
+    assert.equal(calls.length,1);assert.equal(calls[0].endpoint,'multiSignalTrace');
+    assert.equal(calls[0].body.memAddresses.filter(address=>address==='root').length,1);
+    assert.equal(snapshot.nodes['20'].operand.state,'OFF');assert.equal(snapshot.nodes['20'].condition,'ON');
+  }
+});
+
+test('S5 timer contact backtrace includes cross-block SD and SF definitions and start conditions', () => {
+  const producer=fixture(), consumer=fixture();
+  producer.program.relationId=35;producer.program.blockNumber=35;producer.network.refId='timer-net';
+  consumer.program.relationId=100;consumer.network.refId='consumer-net';
+  producer.program.networks=[producer.network];consumer.program.networks=[consumer.network];
+  producer.program.symbols.a.type='Bool';producer.program.symbols.a.memAddress='start-A';
+  producer.program.symbols.b.type='Bool';producer.program.symbols.b.memAddress='start-B';
+  producer.program.symbols.t={name:'ton-hydraulic-not-ready',type:'Timer',scope:'Global',memAddress:'timer-288'};
+  producer.program.symbols.pt={name:'S5T#8s',type:'S5Time',scope:'Constant',constantValue:'S5T#8s'};
+  const timer=producer.network.elements['10'];Object.assign(timer,{kind:'FUNCTION',gate:'Sd',instruction:'SD',
+    operandRefs:{'<Operand2>':'t','<Operand1>':'pt'},pinDirections:{'<Operand2>':'IN_OUT','<Operand1>':'INPUT',in:'INPUT',Q:'OUTPUT'},
+    powerInputs:['in'],powerOutputs:['Q']});
+  consumer.program.symbols.a.type='Timer';consumer.program.symbols.a.memAddress='timer-288';
+  consumer.program.symbols.out.memAddress='target-output';
+  for (const instruction of ['SD','SF']) {
+    timer.instruction=instruction;timer.gate=instruction==='SD'?'Sd':'Sf';
+    const result=JSON.parse(run(java('java'),[...javaOptions,'-cp',classpath,'SignalApiTest','s5-backtrace'],{
+      input:JSON.stringify({programs:[consumer.program,producer.program],address:'target-output'})}));
+    assert.ok(result.dependencies.includes('start-A'));assert.ok(result.dependencies.includes('start-B'));
+    assert.ok(result.dependencies.includes('timer-288'));
+    const image=result.trace.images.find(i=>i.relationId===35);assert.ok(image);
+    assert.ok(image.snapshot.nodes['20']);assert.ok(image.snapshot.nodes['3']);
+    assert.ok(image.svg.includes(`>${instruction}</text>`));
+    assert.ok(image.svg.includes('ton-hydraulic-not-ready'));
+  }
+  const svg=renderer.renderSvg(consumer.program,consumer.network,renderer.captureSnapshot(consumer.program,consumer.network,['10'],{},false,10000));
+  assert.ok(svg.includes('data-s5-timer-contact="true"'));
+  const source=fs.readFileSync(path.join(root,'electron/src/iba/s5TimerNavigation.js'),'utf8')
+    .replace(/import .*?;\r?\n/,'').replace('export function','function');
+  const find=new Function('s5Timer','canonicalPin',`${source}; return findS5TimerWriters;`)(renderer.s5Timer,renderer.canonicalPin);
+  assert.equal(find([consumer.program,producer.program],consumer.program.symbols.a)[0].elementId,'10');
+  assert.deepEqual(find([producer.program],{type:'Bool',memAddress:'timer-288'}),[]);
+  assert.deepEqual(find([producer.program],{type:'Timer',memAddress:'another-timer'}),[]);
+  // A timer status used in its own start branch must terminate expansion.
+  producer.program.symbols.a.type='Timer';producer.program.symbols.a.memAddress='timer-288';
+  const cycle=JSON.parse(run(java('java'),[...javaOptions,'-cp',classpath,'SignalApiTest','s5-backtrace'],{
+    input:JSON.stringify({programs:[consumer.program,producer.program],address:'target-output'})}));
+  assert.equal(cycle.trace.images.length,2);
 });
 
 test('S5 Q power is separate from start and reset overrides the timer status', () => {

@@ -76,6 +76,21 @@ public final class SignalApiTest {
             ProgramNode program = ProgramNodeParser.parse(documents, "STL test", 83, 83);
             System.out.print(GSON.toJson(program)); return;
         }
+        if (args.length > 0 && args[0].equals("packed-timer-symbols")) {
+            timerInspection(); System.out.println("Packed timer member root export and writer binding passed"); return;
+        }
+        if (args.length > 0 && args[0].equals("s5-backtrace")) {
+            JsonObject input = JsonParser.parseReader(new InputStreamReader(System.in, StandardCharsets.UTF_8)).getAsJsonObject();
+            List<ProgramNode> programs = new ArrayList<>();
+            for (JsonElement item : input.getAsJsonArray("programs")) programs.add(GSON.fromJson(item, ProgramNode.class));
+            Map<String, List<SignalExplorer.Reference>> index = SignalExplorer.index(programs);
+            List<SignalExplorer.Reference> expanded = SignalExplorer.withTimerWriters(index.get(input.get("address").getAsString()), index);
+            Map<String, Object> payload = new LinkedHashMap<>();
+            payload.put("writers", expanded); payload.put("ip", "test"); payload.put("memAddress", input.get("address").getAsString());
+            payload.put("readings", new JsonObject()); payload.put("connected", false); payload.put("capturedAt", 10000L);
+            JsonObject result = new JsonObject(); result.add("dependencies", GSON.toJsonTree(SignalExplorer.dependencies(expanded)));
+            result.add("trace", SignalExplorer.render(payload)); System.out.print(result); return;
+        }
         if (args.length > 0 && args[0].equals("timer-pin-wiring")) {
             String json = "{\"Network\":{\"@Lang\":\"LAD_CLASSIC\",\"FlgNet\":{\"Parts\":{\"Part\":[{\"@Gate\":\"Contact\",\"@UId\":\"1\"},{\"@Gate\":\"Sd\",\"@UId\":\"2\"},{\"@Gate\":\"NContact\",\"@UId\":\"3\"},{\"@Gate\":\"Coil\",\"@UId\":\"4\"}]},\"Wires\":{\"Wire\":[{\"@UId\":\"p\",\"Powerrail\":\"\",\"PCon\":{\"@UId\":\"1\",\"@PinName\":\"in\"}},{\"@UId\":\"s\",\"PCon\":[{\"@UId\":\"1\",\"@PinName\":\"out\"},{\"@UId\":\"2\",\"@PinName\":\"s\"}]},{\"@UId\":\"q\",\"PCon\":[{\"@UId\":\"2\",\"@PinName\":\"q\"},{\"@UId\":\"3\",\"@PinName\":\"pre\"}]},{\"@UId\":\"n\",\"PCon\":[{\"@UId\":\"3\",\"@PinName\":\"out\"},{\"@UId\":\"4\",\"@PinName\":\"in\"}]}]}}}}";
             ProgramNode program = ProgramNodeParser.parse(Collections.singletonList(new ObjectMapper().readTree(json)), "wiring", 1, 1);
@@ -904,8 +919,20 @@ public final class SignalApiTest {
         ProgramNode.Element timerGate = new ProgramNode.Element(); timerGate.id = "timer";
         timerGate.kind = ProgramNode.ElementKind.FUNCTION; timerGate.instruction = "TON"; timerGate.instanceDbNumber = 127;
         timerNetwork.elements.put(timerGate.id, timerGate); timerProgram.networks.add(timerNetwork);
+        for (String member : Arrays.asList("IN", "PT", "Q", "ET")) {
+            ProgramNode.Symbol symbol = new ProgramNode.Symbol(); symbol.refId = member;
+            symbol.name = "\"" + block.name + "\"." + member; symbol.dbNumber = block.dbNumber;
+            symbol.type = member.equals("IN") || member.equals("Q") ? "Bool" : "Time";
+            timerProgram.symbols.put(member, symbol);
+        }
         ProgramNodeParser.bindAddresses(timerProgram, flat.values(), Arrays.asList(block));
         check(timerGate.timerMemAddress.equals(block.memAddress) && timerGate.logicImplemented, "TON binds to its packed instance DB");
+        for (String member : Arrays.asList("IN", "PT", "Q", "ET")) {
+            ProgramNode.Symbol symbol = timerProgram.symbols.get(member);
+            check(block.memAddress.equals(symbol.memAddress) && block.memAddress.equals(symbol.timerMemAddress)
+                && member.equals(symbol.timerMember), "timer member exports packed DB root: " + member);
+        }
+        check(SignalExplorer.index(Arrays.asList(timerProgram)).get(block.memAddress).get(0).elementId.equals("timer"), "unwired IEC outputs resolve to timer instance writer");
         ProgramNode.Symbol timerOutput = new ProgramNode.Symbol(); timerOutput.memAddress = "target";
         timerProgram.symbols.put("out", timerOutput); timerGate.operandRefs.put("Q", "out"); timerGate.pinDirections.put("Q", "OUTPUT");
         check(djera.session.manager.SignalExplorer.dependencies(djera.session.manager.SignalExplorer.index(Arrays.asList(timerProgram)).get("target")).contains(block.memAddress), "timer packed instance is included in snapshot dependencies");

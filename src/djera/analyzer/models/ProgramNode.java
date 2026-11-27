@@ -43,6 +43,9 @@ public final class ProgramNode implements Serializable {
         public Integer bitNumber;
         public String address = "";
         public String memAddress;
+        /** Packed IEC timer member: read the root once, then select timerMember from timerValues. */
+        public String timerMemAddress;
+        public String timerMember;
         public Integer calleeBlockNumber;
         public String calleeBlockType;
         public Long calleeBlockRid;

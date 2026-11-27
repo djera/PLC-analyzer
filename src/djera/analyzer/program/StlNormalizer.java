@@ -24,6 +24,11 @@ import djera.analyzer.models.ProgramNode.Symbol;
 public final class StlNormalizer {
     private StlNormalizer() { }
 
+    private static final Set<String> CONVERSIONS = Set.of("BTI", "ITB", "BTD", "ITD", "DTB", "DTR",
+        "INVI", "INVD", "NEGI", "NEGD", "NEGR", "CAW", "CAD", "RND", "TRUNC", "RND+", "RND-");
+    private static final Set<String> WORD_LOGIC = Set.of("AW", "OW", "XOW", "AD", "OD", "XOD");
+    private static final Set<String> SHIFTS = Set.of("SSI", "SSD", "SLW", "SRW", "SLD", "SRD", "RLD", "RRD", "RLDA", "RRDA");
+
     private static String attr(JsonNode node, String key) { return node.path("@" + key).asText(""); }
     private static String type(Map<String, Symbol> symbols, String ref) {
         Symbol symbol = symbols.get(ref);
@@ -93,7 +98,7 @@ public final class StlNormalizer {
     }
 
     public static void normalize(ProgramNode program, Network network, JsonNode statements) {
-        network.executionModel = "CONTROL_FLOW"; network.stlNormalizationVersion = 1;
+        network.executionModel = "CONTROL_FLOW"; network.stlNormalizationVersion = 2;
         ArrayList<JsonNode> raw = new ArrayList<>();
         JsonNode list = statements.path("Statement");
         if (list.isArray()) list.forEach(raw::add); else if (list.isObject()) raw.add(list);
@@ -174,7 +179,14 @@ public final class StlNormalizer {
             network.elements.put(element.id, element); network.executionOrder.add(element.id);
             operations.add(element); ends.put(element.id, end); index = end;
         }
-        if (operations.isEmpty()) return;
+        // A network exit preserves call-scoped state and continues with the next network.
+        // It is a concrete terminal so consumers never need to resolve it as a PLC instruction.
+        Element exit = new Element(); exit.id = "$exit"; exit.gate = "STL";
+        exit.kind = ElementKind.FUNCTION; exit.instruction = "NETWORK_EXIT"; exit.resolutionStatus = "normalized";
+        exit.semantics.put("synthetic", "true"); exit.semantics.put("controlFlow", "next-network");
+        exit.semantics.put("state", "preserve accumulator, status and local state; no assignments");
+        network.elements.put(exit.id, exit);
+        if (operations.isEmpty()) { edge(network, "$entry", "$exit", null, false); return; }
         edge(network, "$entry", operations.get(0).id, null, false);
         for (int index = 0; index < operations.size(); index++) {
             Element element = operations.get(index); int end = ends.get(element.id);
@@ -189,12 +201,16 @@ public final class StlNormalizer {
                 } else edge(network, element.id, destination.id, opcode.equals("JU") ? null : condition(element.operandRefs.get("OUT"), opcode.equals("JC")), false);
                 if (!opcode.equals("JU")) edge(network, element.id, next, condition(element.operandRefs.get("OUT"), opcode.equals("JCN")), destination == null);
             } else if (opcode.equals("BE") || opcode.equals("BEU")) edge(network, element.id, "$return", null, false);
+            else if (opcode.equals("$exit")) edge(network, element.id, "$exit", null, false);
             else {
                 edge(network, element.id, next, null, element.effectsUnknown);
                 if ("unknown".equals(element.semantics.get("controlFlow"))) edge(network, element.id, "$unknown", null, true);
             }
             if (element.resolutionStatus.equals("unresolved")) {
                 network.issues.add("Unresolved STL operation " + element.id + ": " + element.unresolvedReason);
+                System.err.printf("UNRESOLVED STL instruction: program=%s block=%d network=%d networkRef=%s element=%s opcode=%s text=%s reason=%s%n",
+                    program.name, program.blockNumber, network.position, network.refId, element.id,
+                    source.opcode, source.text, element.unresolvedReason);
                 for (SourceStatement original : element.sourceStatements)
                     if (!original.opcode.isEmpty()) network.stlInstructionSupport.put(original.opcode, "unresolved");
             }
@@ -215,6 +231,16 @@ public final class StlNormalizer {
             String a1, String a2, String rlo, String status) {
         String opcode = source.opcode, ref = source.operandRef, operandType = type(program.symbols, ref);
         String arithmetic = arithmetic(opcode);
+        if (CONVERSIONS.contains(opcode)) {
+            conversion(element, opcode, a1, status);
+            if (!ref.isEmpty() || !attr(raw.path("UserToken"), "DispName").isEmpty()) {
+                pin(element, "operand", explicitOperand(program, source, raw), operandType, "UNKNOWN");
+                unresolved(element, "Unexpected operand for accumulator conversion " + opcode);
+            }
+            return;
+        }
+        if (WORD_LOGIC.contains(opcode)) { wordLogic(program, element, source, raw, a1, a2, status); return; }
+        if (SHIFTS.contains(opcode)) { shift(program, element, source, raw, a1, a2, status); return; }
         if ((opcode.equals("L") || opcode.equals("T")) && width(operandType) < 0) {
             pin(element, "operand", ref, operandType, opcode.equals("T") ? "OUTPUT" : "INPUT");
             unresolved(element, "Unsupported accumulator operand type " + operandType + " for " + opcode); return;
@@ -294,6 +320,9 @@ public final class StlNormalizer {
             element.semantics.put("timing", "S5 timer state/history required; do not decode as IEC_TIMER");
         } else if (opcode.equals("SAVE")) {
             element.instruction = "MOVE"; pin(element, "IN", rlo, "BOOL", "INPUT"); pin(element, "OUT", state(program.symbols, "BR", "BOOL"), "BOOL", "OUTPUT");
+        } else if (opcode.equals("$exit")) {
+            element.instruction = "NETWORK_EXIT"; element.semantics.put("controlFlow", "next-network");
+            element.semantics.put("state", "preserve accumulator, status and local state; no assignments");
         } else if (opcode.equals("BE") || opcode.equals("BEU")) element.instruction = "RETURN";
         else if (opcode.equals("NOP") || opcode.isEmpty()) element.instruction = "NOP";
         else if (opcode.equals("CALL")) {
@@ -311,6 +340,112 @@ public final class StlNormalizer {
         } else {
             pin(element, "operand", ref, operandType, "UNKNOWN"); unresolved(element, "Unsupported STL opcode " + opcode);
             element.semantics.put("controlFlow", "unknown");
+        }
+    }
+
+    private static void conversion(Element element, String opcode, String a1, String status) {
+        String input = "DWORD", output = "DWORD", operation = opcode;
+        switch (opcode) {
+            case "BTI": input = "WORD"; output = "INT"; operation = "BCD_TO_INT"; break;
+            case "ITB": input = "INT"; output = "WORD"; operation = "INT_TO_BCD"; break;
+            case "BTD": input = "DWORD"; output = "DINT"; operation = "BCD_TO_INT"; break;
+            case "DTB": input = "DINT"; output = "DWORD"; operation = "INT_TO_BCD"; break;
+            case "ITD": input = "INT"; output = "DINT"; operation = "SIGN_EXTEND"; break;
+            case "DTR": input = "DINT"; output = "REAL"; operation = "INT_TO_REAL"; break;
+            case "INVI": input = output = "WORD"; operation = "INV"; break;
+            case "INVD": operation = "INV"; break;
+            case "NEGI": input = output = "INT"; operation = "NEG"; break;
+            case "NEGD": input = output = "DINT"; operation = "NEG"; break;
+            case "NEGR": input = output = "REAL"; operation = "NEG"; break;
+            case "CAW": input = output = "WORD"; operation = "SWAP_BYTES"; break;
+            case "CAD": operation = "SWAP_BYTES"; break;
+            default: input = "REAL"; output = "DINT"; operation = "REAL_TO_INT"; break;
+        }
+        element.instruction = operation.equals("INV") || operation.equals("NEG") || operation.equals("SWAP_BYTES") ? operation : "CONV";
+        pin(element, "IN", a1, input, "INPUT"); pin(element, "OUT", a1, output, "OUTPUT");
+        element.templateValues.put("SrcType", input); element.templateValues.put("DestType", output);
+        element.semantics.put("opcode", opcode); element.semantics.put("operation", operation);
+        element.semantics.put("operandView", "ACCU1 raw bits interpreted as SrcType; snapshot before writing OUT");
+        element.semantics.put("resultStorage", width(output) == 16 ? "low16; preserve ACCU1 high16" : "full32");
+        element.semantics.put("ACCU2", "unchanged"); element.semantics.put("RLO", "unchanged");
+        if (opcode.startsWith("RND") || opcode.equals("TRUNC")) {
+            element.semantics.put("rounding", opcode.equals("RND") ? "nearest-ties-to-even" : opcode.equals("RND+") ? "ceiling" : opcode.equals("RND-") ? "floor" : "toward-zero");
+            element.semantics.put("invalidInput", "NaN, infinity or rounded result outside DINT: retain ACCU1 bits; set OV and OS");
+        }
+        if (opcode.equals("DTR")) element.semantics.put("rounding", "IEEE754-binary32 nearest-ties-to-even");
+        if (opcode.equals("BTI") || opcode.equals("BTD") || opcode.equals("ITB") || opcode.equals("DTB")) {
+            boolean word = width(input) == 16;
+            element.semantics.put("bcdDigits", word ? "3" : "7"); element.semantics.put("bcdSignBit", word ? "15" : "31");
+            boolean decode = opcode.equals("BTI") || opcode.equals("BTD");
+            if (decode) element.semantics.put("bcdUnusedBits", word ? "12..14" : "28..30");
+            else element.semantics.put("bcdSignEncoding", "top nibble 0 for nonnegative, F for negative");
+            element.semantics.put("invalidInput", decode
+                ? "BCD digit >9: set OV/OS; no established converted value; CPU-specific error behavior"
+                : "integer magnitude exceeds BCD range: retain ACCU1 bits; set OV/OS");
+        }
+        boolean changesStatus = Set.of("BTI", "ITB", "BTD", "DTB", "NEGI", "NEGD", "RND", "TRUNC", "RND+", "RND-").contains(opcode);
+        if (changesStatus) {
+            pin(element, "$STATUS", status, "STL_STATUS", "IN_OUT");
+            element.semantics.put("status", opcode.startsWith("NEG") ? "set CC0/CC1/OV; OS sticky on signed minimum overflow" : "apply source conversion OV/OS; preserve other status bits");
+        } else element.semantics.put("status", "unchanged");
+    }
+
+    // UserToken literals are retained as constants, separate from captured or assumed values.
+    private static String explicitOperand(ProgramNode program, SourceStatement source, JsonNode raw) {
+        if (!source.operandRef.isEmpty()) return source.operandRef;
+        String literal = attr(raw.path("UserToken"), "DispName");
+        if (literal.isEmpty()) return "";
+        String ref = "$stl-literal:" + source.networkRefId + ":" + source.id;
+        Symbol symbol = new Symbol(); symbol.refId = ref; symbol.name = literal; symbol.constantValue = literal;
+        symbol.scope = "Constant"; symbol.type = "DWORD"; program.symbols.put(ref, symbol); return ref;
+    }
+
+    private static void wordLogic(ProgramNode program, Element element, SourceStatement source, JsonNode raw,
+            String a1, String a2, String status) {
+        String opcode = source.opcode, selected = opcode.endsWith("W") ? "WORD" : "DWORD";
+        String operand = explicitOperand(program, source, raw);
+        element.instruction = opcode.startsWith("X") ? "XOR" : opcode.startsWith("A") ? "AND" : "OR";
+        pin(element, "IN1", a1, selected, "INPUT"); pin(element, "IN2", operand.isEmpty() ? a2 : operand, selected, "INPUT");
+        pin(element, "OUT", a1, selected, "OUTPUT"); pin(element, "$STATUS", status, "STL_STATUS", "IN_OUT");
+        element.templateValues.put("SrcType", selected); element.semantics.put("opcode", opcode);
+        element.semantics.put("resultStorage", selected.equals("WORD") ? "low16; preserve ACCU1 high16" : "full32");
+        element.semantics.put("status", "CC0=0; CC1=(result!=0); OV=0; other status bits unchanged");
+        element.semantics.put("ACCU2", "unchanged"); element.semantics.put("RLO", "unchanged");
+        if (!operand.isEmpty() && (!program.symbols.containsKey(operand) || program.symbols.get(operand).constantValue == null
+                || program.symbols.get(operand).constantValue.isEmpty()))
+            unresolved(element, "Word-logic explicit operand must be a constant");
+    }
+
+    private static void shift(ProgramNode program, Element element, SourceStatement source, JsonNode raw,
+            String a1, String a2, String status) {
+        String opcode = source.opcode;
+        boolean carry = opcode.equals("RLDA") || opcode.equals("RRDA"), rotate = opcode.startsWith("RL") || opcode.startsWith("RR");
+        boolean signed = opcode.equals("SSI") || opcode.equals("SSD"), word = opcode.equals("SSI") || opcode.endsWith("W");
+        String selected = word ? "WORD" : "DWORD", operand = explicitOperand(program, source, raw);
+        element.instruction = rotate ? (opcode.startsWith("RL") ? "ROL" : "ROR") : (opcode.startsWith("SL") ? "SHL" : "SHR");
+        pin(element, "IN", a1, selected, "INPUT"); pin(element, "OUT", a1, selected, "OUTPUT");
+        pin(element, "$STATUS", status, "STL_STATUS", "IN_OUT");
+        if (!carry) pin(element, "N", operand.isEmpty() ? a2 : operand, "USINT", "INPUT");
+        element.templateValues.put("SrcType", selected); element.semantics.put("opcode", opcode);
+        element.semantics.put("mode", carry ? "rotate-through-CC1" : rotate ? "rotate" : signed ? "arithmetic-right" : "logical");
+        element.semantics.put("countSource", carry ? "one" : operand.isEmpty() ? "ACCU2-low8" : "explicit-constant");
+        element.semantics.put("resultStorage", word ? "low16; preserve ACCU1 high16" : "full32");
+        element.semantics.put("ACCU2", "unchanged"); element.semantics.put("RLO", "unchanged");
+        element.semantics.put("countSemantics", carry ? "single step; old CC1 fills vacated bit; shifted-out bit becomes CC1"
+            : rotate ? "count>32 uses modulo32; count32 preserves value but updates carry from full rotation; count0 preserves value"
+                : "do not mask count to width; excessive count saturates to zero or sign fill");
+        element.semantics.put("status", carry ? "CC1=shifted-out bit; CC0=0; other status unchanged"
+            : "CC1=last shifted-out bit (zero count: CC1=0 on S7-1500); positive count resets CC0/OV; OS and RLO unchanged");
+        if (carry && !operand.isEmpty()) unresolved(element, "Rotate-through-CC1 takes no count operand");
+        else if (!operand.isEmpty()) {
+            Symbol symbol = program.symbols.get(operand);
+            String literal = symbol == null ? "" : symbol.constantValue;
+            try {
+                int count = Integer.parseInt(literal);
+                int maximum = word ? 15 : 32;
+                if (count < 0 || count > maximum) throw new NumberFormatException();
+                element.semantics.put("count", Integer.toString(count));
+            } catch (NumberFormatException exception) { unresolved(element, "Invalid or nonconstant shift count"); }
         }
     }
 }

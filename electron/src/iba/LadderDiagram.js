@@ -6,7 +6,7 @@ import DownloadIcon from '@mui/icons-material/Download';
 import { layoutNetwork } from './programGraph';
 import LadderSvg from './LadderSvg';
 
-export default function LadderDiagram({ program, network, snapshot, onSelectCoil }) {
+export default function LadderDiagram({ program, network, snapshot, onSelectCoil, onSelectTimer }) {
   const svgRef = useRef(null);
   const layout = useMemo(() => layoutNetwork(network), [network]);
   const saveImage = () => {
@@ -35,7 +35,7 @@ export default function LadderDiagram({ program, network, snapshot, onSelectCoil
         </Typography>
       )}
       <Box sx={{ overflowX: 'auto', bgcolor: '#fff' }}>
-        <LadderSvg program={program} network={network} snapshot={snapshot} onSelectCoil={onSelectCoil} svgRef={svgRef} />
+        <LadderSvg program={program} network={network} snapshot={snapshot} onSelectCoil={onSelectCoil} onSelectTimer={onSelectTimer} svgRef={svgRef} />
       </Box>
     </Box>
   );

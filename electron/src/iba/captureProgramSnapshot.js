@@ -22,7 +22,7 @@ export async function captureProgramSnapshot({ program, network, coilId, readSym
   ];
   const readings = {};
   if (Object.values(initial.nodes).some(node => node.timer)
-      || Object.values(initial.samples).some(sample => sample.source === 'Provisional packed IEC_TIMER')) {
+      || Object.values(initial.samples).some(sample => sample.timerMember || sample.source === 'Provisional packed IEC_TIMER')) {
     const { data } = await post('multiSignalTrace', { memAddresses: addresses });
     for (const address of addresses) if (!data.readings?.[address]) throw new Error('Missing timer snapshot reading: ' + address);
     return captureCoilSnapshot(program, network, coilId, address => data.readings[address], true);

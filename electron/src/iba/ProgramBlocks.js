@@ -20,6 +20,7 @@ import LadderDiagram from './LadderDiagram';
 import { captureProgramSnapshot } from './captureProgramSnapshot';
 import { getIbaApiUrl } from './ibaApi';
 import { programBlockType } from './ladder.generated';
+import { findS5TimerWriters } from './s5TimerNavigation';
 
 function SnapshotDetails({ snapshot, onRefresh, onClear, connected }) {
   const target = snapshot.nodes[snapshot.coilId];
@@ -91,6 +92,7 @@ export default function ProgramBlocks({ ip, schemaHash, responses, connected, pl
   const [error, setError] = useState('');
   const [selectedId, setSelectedId] = useState(null);
   const [snapshot, setSnapshot] = useState(null);
+  const [pendingTimer, setPendingTimer] = useState(null);
   const response = responses[ip];
   const programs = response?.items || [];
   const selected = programs.find((program) => program.relationId === selectedId);
@@ -134,6 +136,17 @@ export default function ProgramBlocks({ ip, schemaHash, responses, connected, pl
     }
   };
   const query = filter.trim().toLowerCase();
+  const openTimer = (network, id) => {
+    const symbol = selected.symbols?.[network.elements[id].operandRefs?.operand];
+    const writers = findS5TimerWriters(programs, symbol);
+    if (writers.length !== 1) { setError(writers.length ? 'Multiple S5 timer definitions found; inspect their writer networks.' : 'No S5 timer definition found in the loaded programs.'); return; }
+    setPendingTimer(writers[0]); setSnapshot(null); setSelectedId(writers[0].program.relationId);
+  };
+  useEffect(() => {
+    const target = pendingTimer;
+    if (!target || selected?.relationId !== target.program.relationId) return;
+    setPendingTimer(null); capture(target.network, target.elementId);
+  }, [selected, pendingTimer]);
   const visible = programs.filter((program) => !query || [program.name, program.blockNumber, programBlockType(program) + program.blockNumber].some((value) => String(value).toLowerCase().includes(query)));
   if (!ip) return <Box sx={{ p: 3, color: 'text.secondary' }}>Select an open session to view its program blocks.</Box>;
   return (
@@ -216,7 +229,7 @@ export default function ProgramBlocks({ ip, schemaHash, responses, connected, pl
             />
           )}
           {selected?.networks.map((network) => (
-            <LadderDiagram key={network.refId} program={selected} network={network} snapshot={snapshot?.networkRefId === network.refId ? snapshot : null} onSelectCoil={capture} />
+            <LadderDiagram key={network.refId} program={selected} network={network} snapshot={snapshot?.networkRefId === network.refId ? snapshot : null} onSelectCoil={capture} onSelectTimer={openTimer} />
           ))}
           {selected && !selected.networks.length && <Typography color="text.secondary">No ladder networks were decoded for this block.</Typography>}
         </DialogContent>

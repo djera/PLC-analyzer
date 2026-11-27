@@ -97,13 +97,31 @@ public final class SignalExplorer {
                         result.computeIfAbsent(symbol.memAddress, key -> new ArrayList<>())
                             .add(new Reference(program, network, element.id, operand.getKey()));
                 }
+        // IEC Q/ET may have no wire operand: the packed instance still has a defining timer block.
+        for (ProgramNode program : programs) for (ProgramNode.Network network : program.networks)
+            for (ProgramNode.Element element : network.elements.values()) if (element.timerMemAddress != null) {
+                List<Reference> references = result.computeIfAbsent(element.timerMemAddress, key -> new ArrayList<>());
+                if (references.stream().noneMatch(reference -> reference.program == program && reference.network == network && reference.elementId.equals(element.id)))
+                    references.add(new Reference(program, network, element.id, "$timer"));
+            }
         return result;
     }
 
     private static List<Reference> expandLocalWriters(List<Reference> writers) {
+        List<ProgramNode> programs = new ArrayList<>();
+        for (Reference writer : writers) if (!programs.contains(writer.program)) programs.add(writer.program);
+        return withTimerWriters(writers, index(programs));
+    }
+
+    /** Include S5 timer definitions behind contacts, preserving every writer and stopping cycles. */
+    public static List<Reference> withTimerWriters(List<Reference> writers, Map<String, List<Reference>> timerWriters) {
         Map<String, Reference> expanded = new LinkedHashMap<>();
+        List<Reference> pending = new ArrayList<>(writers);
         Gson gson = new Gson();
-        for (Reference writer : writers) {
+        Set<String> visited = new HashSet<>();
+        for (int cursor = 0; cursor < pending.size(); cursor++) {
+            Reference writer = pending.get(cursor);
+            if (!visited.add(writer.program.relationId + "|" + writer.network.refId + "|" + writer.elementId)) continue;
             JsonObject program = gson.toJsonTree(writer.program).getAsJsonObject();
             JsonArray ids = new JsonArray(); ids.add(writer.elementId);
             JsonArray plan = LadderRenderer.explorationPlan(program, gson.toJsonTree(writer.network).getAsJsonObject(), ids);
@@ -115,10 +133,25 @@ public final class SignalExplorer {
                     Reference reference = network == writer.network && elementId.equals(writer.elementId)
                             ? writer : new Reference(writer.program, network, elementId, "operand");
                     expanded.putIfAbsent(writer.program.relationId + "|" + network.refId + "|" + elementId + "|" + reference.pin, reference);
+                    JsonObject required = LadderRenderer.requiredElements(program, gson.toJsonTree(network).getAsJsonObject(), singletonId(elementId));
+                    for (String requiredId : required.keySet()) {
+                        ProgramNode.Element element = network.elements.get(requiredId);
+                        if (element == null || element.kind != ProgramNode.ElementKind.CONTACT) continue;
+                        ProgramNode.Symbol symbol = writer.program.symbols.get(element.operandRefs.get("operand"));
+                        if (symbol == null || symbol.memAddress == null
+                                || (!"Timer".equalsIgnoreCase(symbol.type) && symbol.timerMember == null)) continue;
+                        for (Reference producer : timerWriters.getOrDefault(symbol.memAddress, Collections.emptyList()))
+                            if (LadderRenderer.s5Timer(gson.toJsonTree(producer.network.elements.get(producer.elementId)).getAsJsonObject())
+                                    || producer.network.elements.get(producer.elementId).timerMemAddress != null) pending.add(producer);
+                    }
                 }
             }
         }
         return new ArrayList<>(expanded.values());
+    }
+
+    private static JsonArray singletonId(String id) {
+        JsonArray ids = new JsonArray(); ids.add(id); return ids;
     }
 
     public static Set<String> dependencies(List<Reference> writers) {

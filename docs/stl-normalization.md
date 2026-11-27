@@ -69,6 +69,30 @@ as established results. Captured readings remain separate from indexed logic.
 
 ## Unresolved operations and coverage
 
+Normalization version 2 adds all 17 classic conversion/representation mnemonics,
+the six word/double-word logic mnemonics, and the ten shift/rotate mnemonics.
+Conversions export `CONV`, `INV`, `NEG` or `SWAP_BYTES` with typed accumulator
+views, the original opcode and conversion mode. Rounding modes, BCD sign/digit
+layout, invalid conversion behavior and preserved accumulator halves are explicit.
+Word logic exports typed `AND`/`OR`/`XOR`. Shifts export `SHL`/`SHR`/`ROL`/`ROR`
+with logical, arithmetic or carry mode, count source, width and status effects.
+An absent count reads ACCU2's low byte; a literal count is a constant symbol,
+never a captured value. Invalid/nonconstant count forms remain unresolved.
+These are exported execution contracts for the backend, not a new local STL VM.
+
+`network.elements["$exit"]` is now an explicit synthetic `NETWORK_EXIT` terminal.
+It has no operand writes or outgoing edge and is excluded from source execution
+order. Reaching it continues to the next network, preserving call-scoped state.
+An empty network connects `$entry` directly to `$exit`. An explicit `$exit` token
+also ends the network rather than falling through to a following source operation.
+Block returns still target `$return`.
+
+Unresolved STL operations also print one stderr diagnostic during normalization,
+including program name, block number, network position/reference, element ID,
+source opcode/text and reason. This includes recognized but unresolved calls;
+synthetic exit terminals do not produce warnings. Search logs for
+`UNRESOLVED STL instruction`.
+
 Unknown instructions and unsupported operand representations export an explicit
 `UNRESOLVED` operation, known operand references, source provenance and unknown
 effects. Unverified calls retain their `CALL` identity and raw CallInfo reference,
