@@ -41,7 +41,7 @@ public class Line implements Runnable {
 	private void initLine() {
 		try {
 			this.sessionManager.updateSessions(true);
-			this.sessionManager.cleanupDBList(true);			
+//			this.sessionManager.cleanupDBList(true);			
 		} catch (Exception e) {
 			e.printStackTrace();
 		}
