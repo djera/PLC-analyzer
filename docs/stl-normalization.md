@@ -2,7 +2,7 @@
 
 STL networks keep their original language and `stlText`, and export operations in
 the existing `programNodes[].networks[].elements` map. Their `executionModel` is
-`CONTROL_FLOW` and `stlNormalizationVersion` is `1`. `executionOrder` is stable source order, **not** an assertion that
+`CONTROL_FLOW` and `stlNormalizationVersion` is `2`. `executionOrder` is stable source order, **not** an assertion that
 every element executes. Follow `controlFlowEdges` to determine actual execution.
 
 Each operation includes typed `operandRefs`, its source statement UIDs, 1-based
@@ -66,6 +66,70 @@ deliberately does not simulate a CONTROL_FLOW network. Its snapshot reports
 `evaluationStatus=requires_control_flow_evaluation`. Machine-data `localTrace`
 also leaves values empty for mixed/STL blocks rather than exporting assumed zeros
 as established results. Captured readings remain separate from indexed logic.
+
+## Additional observed instructions and call bindings
+
+Version 2 also exports direct `OPN` as `OPEN_DB` with the exact DB symbol/number
+and a write to call-scoped DB_REGISTER state. It preserves the DI register,
+accumulators and status. Indirect DB selection remains unresolved. Compound
+memory operands such as `L DBW [#address]` and `T DBB [#address]` use the bounded
+resolver described below. Unsupported address/control-flow cases retain their
+address operand, DB-register dependency and raw statement as unresolved operations;
+they must never become scalar reads/writes of the address variable.
+
+`FP`/`FN` export `STL_EDGE` with the original edge-memory symbol, input/output RLO
+and atomic history-update semantics. No initial history is assumed. `INC` exports
+an ADD restricted to ACCU1's low byte, modulo 256, preserving upper bytes and all
+status bits. `JCB` snapshots the original RLO for its edges and BR before setting
+RLO to one on both paths. `HW_ANY` load/transfer views are 16-bit raw values.
+
+STL CALL elements export `callBindings` for available ParaExpression entries:
+formal name/number, actual symbol reference/type, declared type, direction, source
+UID and original expression JSON. Verified single-symbol expressions also populate
+the existing operandRefs/pinTypes/pinDirections fields. Formal template types are
+resolved from the exact call-site usage metadata where present. Composite,
+duplicate or missing-symbol expressions remain unresolved; no parameter order or
+name is guessed. An explicit Instance reference populates instanceSymbolRefId,
+instanceName and instanceDbNumber where the existing symbol establishes them.
+An absent instance is recorded as not specified, rather than invented. These
+bindings do not establish callee effects: CALL remains unresolved/effectsUnknown.
+
+## Resolved indirect DB accesses
+
+The address-only resolver starts with no known locals, accumulator values or DB
+register. It follows explicit integer assignments, `+D`, `<=D`, `OPN`, `JC`/`JCN`/
+`JU`, labels and block/network exits. Only verified DBB/DBW/DBD DWORD-pointer
+forms are accepted. It interprets byte-aligned pointers as bit addresses, and
+requires every branch decision and address to be known. CPU memory contents stay
+opaque; loading a DB value records provenance, not an invented value. Unknown
+control flow, unsupported effects, bad pointers or bounds abort the entire
+network analysis without publishing a partially explored set. Limits are 20,000
+execution steps and 4,096 memory accesses per network.
+
+Resolved source elements become `STL_MEMORY_READ` / `STL_MEMORY_WRITE`, retaining
+their original stable element IDs, source statements and control-flow edges.
+Each `resolvedMemoryAccesses` entry records a unique execution occurrence ID,
+execution step, direction, DB number, byte offset, bit width and display address.
+Writes additionally retain sourceAccessId, sourceDbNumber, sourceByteOffset,
+sourceWidthBits and valueBitOffset when the accumulator came from a DB read.
+Transfers preserve low-bit truncation: WORD-to-BYTE copies the WORD's low byte,
+which occupies the later byte in standard big-endian DB memory. Constants remain
+explicit constants and are never labelled captured readings.
+
+At address-book binding, memberRefs/sourceMemberRefs reference real readable
+catalogue symbols overlapping the accessed/copied ranges. Their memAddress values
+come from the existing catalogue; no member LIDs are synthesized from offsets.
+Partial-field overlaps remain explicit ranges. The copied source refs account
+for truncation, so WORD-to-BYTE follows the low byte rather than the high byte.
+Optimized DBs and missing/ambiguous catalogue entries are not assigned speculative
+physical bindings. Binding status distinguishes resolved ranges from readable
+member bindings. Bound read/write pins feed the existing writer index/dependency
+collection; consumers can use the per-occurrence mappings for exact target-range
+backtracing. The linear LAD evaluator still defers CONTROL_FLOW execution.
+
+FC95 Zoller_ext network 24 in the saved 10.10.11.10 dump resolves 264 WORD reads
+and 264 BYTE writes across eleven 24-iteration loops. The source WORD offsets
+are 406,408,...,452 in DB705..DB714 and DB703; the destination is DB702.
 
 ## Unresolved operations and coverage
 

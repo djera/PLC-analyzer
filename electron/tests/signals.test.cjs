@@ -582,15 +582,109 @@ test('multiSignalTrace names mode resolves qualified paths, escaped quotes and g
 
 function normalizeStl(statements, identities, position=1, onStderr) {
   const documents=[{IdentContainer:{Ident:Object.entries(identities).map(([ref,value])=>({
-    '@RefId':ref,'@Name':value.name,'@Scope':value.scope||'Local',Access:{InterfaceAccess:{'@Type':value.type,AccessObject:{'@Name':value.name.replace(/^#/,'')}}}
+    '@RefId':ref,'@Name':value.name,'@Scope':value.scope||'Local',Access:value.access||{InterfaceAccess:{'@Type':value.type,AccessObject:{'@Name':value.name.replace(/^#/,'')}}}
   }))}},{Network:{'@Lang':'STL','@RefID':'net','@NetPos':String(position),Statements:{Statement:statements.map((statement,index)=>({
     '@UId':String(index+1),Token:{'@DispName':statement[0]},...(statement[1]?{OpdAccess:{'@RefId':statement[1]}}:{}),
     ...(statement[2]?{Label:{OpdAccess:{'@RefId':statement[2]}}}:{}),
-    ...(statement[3]!==undefined?{UserToken:{'@DispName':String(statement[3])}}:{})
+    ...(statement[3]!==undefined?{UserToken:{'@DispName':String(statement[3])}}:{}),...(statement[4]||{})
   }))}}}];
   return JSON.parse(run(java('java'),[...javaOptions,'-cp',classpath,'SignalApiTest','stl-normalize'],
     {input:JSON.stringify({documents,name:'FC test',blockNumber:83,relationId:2316501075}),onStderr}));
 }
+
+test('STL observed OPN FP INC JCB and HW_ANY boundaries have explicit state effects', () => {
+  const p=normalizeStl([['OPN','db'],['FP','edge'],['INC',null,null,1],['JCB','label'],['T','hw'],['NOP',null,'label']],{
+    db:{name:'Zoller_rec_1',scope:'Global',access:{AufDBBlock:{'@BlockNumber':'705','@BlockType':'DB','@RId':'-1845493055'}}},
+    edge:{name:'eu-gap-bridge-1',type:'Bool'},hw:{name:'#E_Adr_PZD_word',type:'HW_ANY'},label:{name:'m002',scope:'Label',type:'Label'}
+  });const n=p.networks[0];
+  assert.equal(n.elements['stl:1'].instruction,'OPEN_DB');assert.equal(n.elements['stl:1'].semantics.dbNumber,'705');
+  assert.equal(n.elements['stl:1'].operandRefs.OUT,'$stl-state:DB_REGISTER');
+  assert.equal(n.elements['stl:2'].instruction,'STL_EDGE');assert.equal(n.elements['stl:2'].operandRefs.MEMORY,'edge');
+  assert.match(n.elements['stl:2'].semantics.history,/never assume zero/);
+  assert.equal(n.elements['stl:3'].semantics.increment,'1');assert.match(n.elements['stl:3'].semantics.resultStorage,/low8 modulo256/);
+  assert.equal(n.elements['stl:4'].operandRefs.BR,'$stl-state:BR');
+  const edges=n.controlFlowEdges.filter(e=>e.fromElementId==='stl:4');
+  assert.ok(edges.some(e=>e.toElementId==='stl:6'&&e.condition.requiredValue));
+  assert.ok(edges.some(e=>e.toElementId==='stl:5'&&!e.condition.requiredValue));
+  assert.notEqual(edges[0].condition.symbolRef,'$stl-state:RLO');
+  assert.equal(n.elements['stl:5'].instruction,'MOVE');assert.equal(n.elements['stl:5'].semantics.transferWidthBits,'16');
+  for(const opcode of ['OPN','FP','INC','JCB','T'])assert.equal(n.stlInstructionSupport[opcode],'normalized');
+  const invalid=normalizeStl([['INC',null,null,256],['FP','hw'],['OPN','hw']],{hw:{name:'#HW',type:'HW_ANY'}}).networks[0];
+  for (const id of ['stl:1','stl:2','stl:3'])assert.equal(invalid.elements[id].resolutionStatus,'unresolved');
+});
+
+test('FC95 indirect addresses resolve all bounded loop occurrences and bind real source/destination members', () => {
+  const documents=JSON.parse(fs.readFileSync(path.join(__dirname,'fixtures/fc95-indirect-offsets.json'),'utf8'));
+  const normalize=docs=>JSON.parse(run(java('java'),[...javaOptions,'-cp',classpath,'SignalApiTest','stl-normalize'],{input:JSON.stringify({documents:docs,name:'Zoller_ext',blockNumber:95,relationId:95})}));
+  const program=normalize(documents),n=program.networks[0];
+  const elements=Object.values(n.elements).filter(e=>e.resolvedMemoryAccesses?.length);
+  assert.equal(elements.length,22);assert.ok(elements.every(e=>e.resolutionStatus==='normalized'&&!e.effectsUnknown));
+  const accesses=elements.flatMap(e=>e.resolvedMemoryAccesses),reads=accesses.filter(a=>a.direction==='READ'),writes=accesses.filter(a=>a.direction==='WRITE');
+  assert.equal(reads.length,264);assert.equal(writes.length,264);
+  const sources=[705,706,707,708,709,710,711,712,713,714,703];
+  for(let group=0;group<sources.length;group++) {
+    const r=reads.filter(a=>a.dbNumber===sources[group]);assert.deepEqual(r.map(a=>a.byteOffset),Array.from({length:24},(_,k)=>406+2*k));
+    const start=group===10?4:28+24*group;
+    const w=writes.filter(a=>a.sourceDbNumber===sources[group]);assert.deepEqual(w.map(a=>a.byteOffset),Array.from({length:24},(_,k)=>start+k));
+    for(let k=0;k<24;k++){assert.equal(w[k].dbNumber,702);assert.equal(w[k].widthBits,8);assert.equal(w[k].sourceWidthBits,16);assert.equal(w[k].sourceByteOffset,406+2*k);assert.equal(w[k].sourceAccessId,r[k].id);}
+  }
+  const blocks=[{dbNumber:705,name:'Zoller_rec_1',optimized:false,values:[{name:'word406',type:'WORD',offset:'DB705.DBW406',memAddress:'existing-source-lid',readable:true}]},
+    {dbNumber:702,name:'Zoller_intern_SPS',optimized:false,values:[{name:'byte28',type:'BYTE',offset:'DB702.DBB28',memAddress:'existing-target-lid',readable:true}]}];
+  const bound=JSON.parse(run(java('java'),[...javaOptions,'-cp',classpath,'SignalApiTest','indirect-bind'],{input:JSON.stringify({program,blocks,target:'existing-target-lid'})}));
+  assert.ok(bound.dependencies.includes('existing-source-lid'));assert.ok(bound.dependencies.includes('existing-target-lid'));
+  const store=bound.program.networks[0].elements['stl:50'].resolvedMemoryAccesses[0];assert.equal(store.sourceMemberRefs.length,1);
+  assert.equal(bound.program.symbols[store.sourceMemberRefs[0]].memAddress,'existing-source-lid');
+  const byteBlocks=structuredClone(blocks);byteBlocks[0].values=[
+    {name:'high',type:'BYTE',offset:'DB705.DBB406',memAddress:'high-byte',readable:true},
+    {name:'low',type:'BYTE',offset:'DB705.DBB407',memAddress:'low-byte',readable:true}];
+  const bytes=JSON.parse(run(java('java'),[...javaOptions,'-cp',classpath,'SignalApiTest','indirect-bind'],{input:JSON.stringify({program,blocks:byteBlocks,target:'existing-target-lid'})}));
+  const copied=bytes.program.networks[0].elements['stl:50'].resolvedMemoryAccesses[0];
+  assert.deepEqual(copied.sourceMemberRefs.map(ref=>bytes.program.symbols[ref].memAddress),['low-byte'],'WORD to BYTE transfer follows only low 8 bits');
+  const optimized=structuredClone(blocks);optimized[0].optimized=true;
+  const guarded=JSON.parse(run(java('java'),[...javaOptions,'-cp',classpath,'SignalApiTest','indirect-bind'],{input:JSON.stringify({program,blocks:optimized,target:'existing-target-lid'})}));
+  assert.ok(!guarded.dependencies.includes('existing-source-lid'),'OPN byte offsets cannot bind optimized DB member layouts');
+  assert.ok(!Object.values(program.symbols).some(s=>s.memAddress),'address resolution invents no PLC member IDs');
+  const unknown=structuredClone(documents);const statements=unknown[1].Network.Statements.Statement;
+  statements.find(s=>s['@UId']==='40').OpdAccess['@RefId']='604';
+  assert.ok(Object.values(normalize(unknown).networks[0].elements).every(e=>!e.resolvedMemoryAccesses.length),'unknown initial addresses must not be guessed');
+  const endless=structuredClone(documents);const ids=endless[0].IdentContainer.Ident;
+  const limit=ids.find(s=>s.Access?.Constant?.['@ValueString']==='408');limit.Access.Constant['@ValueString']='2147483647';
+  const stopped=normalize(endless).networks[0];assert.ok(stopped.issues.some(i=>i.includes('bound exceeded')));
+  assert.ok(Object.values(stopped.elements).every(e=>!e.resolvedMemoryAccesses.length),'bounded failure publishes no incomplete range');
+});
+
+test('STL compound indirect DB accesses remain explicit unresolved operations rather than scalar moves', () => {
+  const load={Token:[{'@DispName':'L'},{'@DispName':'DBW'},{'@Kw':'['},{'@Kw':']'}]};
+  const store={Token:[{'@DispName':'T'},{'@DispName':'DBB'},{'@Kw':'['},{'@Kw':']'}]};
+  const p=normalizeStl([['L','index',null,undefined,load],['T','index',null,undefined,store]],{index:{name:'#address',type:'Int'}});
+  const n=p.networks[0];assert.deepEqual(n.executionOrder,['stl:1','stl:2']);
+  for(const id of n.executionOrder){
+    const e=n.elements[id];assert.equal(e.instruction,'UNRESOLVED');assert.equal(e.operandRefs.addressOperand,'index');
+    assert.equal(e.operandRefs.DB_REGISTER,'$stl-state:DB_REGISTER');assert.ok(e.semantics.rawStatement);
+    assert.equal(e.effectsUnknown,true);assert.equal(e.sourceStatements.length,1);
+  }
+});
+
+test('STL calls export exact parameters and explicit instances while keeping effects unresolved', () => {
+  const callee={name:'DPRD_DAT',scope:'Instruction',access:{Instruction:{Parameter:[
+    {'@Name':'LADDR','@Section':'Input','@Type':'Undef','@TemplateReference':'laddr_type'},
+    {'@Name':'RET_VAL','@Section':'Return','@Type':'Int'},
+    {'@Name':'RECORD','@Section':'Output','@Type':'Variant'}],
+    InstructionUsages:{InstructionUsage:{Location:{'@NetId':'net','@UId':'callinfo'},TemplateValue:{'@Name':'laddr_type','@Value':'HW_IO'}}}}}};
+  const bindings=[['LADDR','hw'],['RET_VAL','ret'],['RECORD','record']].map(([formal,ref],i)=>({'@DispName':formal,'@FPNum':String(i+1),'@UId':`param${i}`,OpdAccess:{'@RefId':ref}}));
+  const p=normalizeStl([['CALL','call',null,undefined,{CallInfo:{'@RefId':'call','@UId':'callinfo',ParaExpression:bindings},Instance:{'@RefId':'instance'}}]],{
+    call:callee,hw:{name:'#E_Adr_PZD_word',type:'HW_ANY'},ret:{name:'#ret',type:'Int'},record:{name:'#record',type:'Struct'},
+    instance:{name:'Instance_DB',scope:'Global',access:{AufDBBlock:{'@BlockNumber':'7','@BlockType':'DB','@RId':'-1845493753'}}}
+  });const e=p.networks[0].elements['stl:1'];
+  assert.equal(e.instruction,'CALL');assert.equal(e.resolutionStatus,'unresolved');assert.equal(e.effectsUnknown,true);
+  assert.equal(e.operandRefs.LADDR,'hw');assert.equal(e.pinTypes.LADDR,'HW_IO');assert.equal(e.pinDirections.RET_VAL,'RETURN');
+  assert.equal(e.operandRefs.RECORD,'record');assert.equal(e.callBindings[0].actualType,'HW_ANY');
+  assert.equal(e.callBindings[0].sourceId,'param0');assert.equal(e.callBindings[0].resolutionStatus,'exact-symbol-reference');
+  assert.equal(e.instanceSymbolRefId,'instance');assert.equal(e.instanceDbNumber,7);
+  assert.equal(p.symbols.record.name,'#record');
+  const unknown=normalizeStl([['CALL','call',null,undefined,{CallInfo:{'@RefId':'call',ParaExpression:{'@DispName':'LADDR',Token:{'@DispName':'+'},OpdAccess:{'@RefId':'hw'}}}}]],{call:callee,hw:{name:'#HW',type:'HW_ANY'}}).networks[0].elements['stl:1'];
+  assert.equal(unknown.callBindings[0].resolutionStatus,'unresolved-expression');assert.equal(unknown.operandRefs.LADDR,undefined);
+});
 
 test('STL conversions retain typed accumulator views, rounding and overflow contracts', () => {
   const opcodes=['BTI','ITB','BTD','ITD','DTB','DTR','INVI','INVD','NEGI','NEGD','NEGR','CAW','CAD','RND','TRUNC','RND+','RND-'];
@@ -760,6 +854,39 @@ test('packed IEC timer member symbols select IN PT Q ET from one root reading wi
   }
 });
 
+test('IEC DB675 Q contact backtrace resolves unwired TOF output and follows its IN prerequisites', () => {
+  const elements={};
+  const node=(id,kind,operandRefs={})=>elements[id]={id,kind,operandRefs,incoming:[],outgoing:[],negatedPins:[]};
+  const wire=(from,to,toPin='in',fromPin='out')=>{const edge={wireId:`${from}-${to}`,fromElementId:from,toElementId:to,fromPin,toPin};elements[from].outgoing.push(edge);elements[to].incoming.push(edge);};
+  node('$power','POWER_RAIL');node('26','CONTACT',{operand:'pre'});node('50','CONTACT',{operand:'problem'});
+  Object.assign(node('78','FUNCTION',{PT:'preset'}),{gate:'TOF',instruction:'TOF',timerMemAddress:'8A0E02A3',instanceDbNumber:675,
+    pinDirections:{IN:'INPUT',PT:'INPUT',Q:'OUTPUT',ET:'OUTPUT'},powerInputs:['IN'],powerOutputs:['Q']});
+  node('108','CONTACT',{operand:'enable'});node('109','CONTACT',{operand:'timerQ'}).negatedPins=['operand'];node('110','COIL',{operand:'out'});
+  wire('$power','26');wire('26','50');wire('50','78','IN');wire('$power','108');wire('108','109');wire('109','110');
+  const network={refId:'662',position:6,elements,executionOrder:['$power','26','50','78','108','109','110'],rungs:[{elementIds:['26','50','78']},{elementIds:['108','109','110']}]};
+  const program={relationId:32,blockNumber:32,name:'Powerfeed',networks:[network],symbols:{
+    pre:{name:'upstream prerequisite',type:'Bool',memAddress:'precondition'},problem:{name:'pf-problem',type:'Bool',memAddress:'M798.7'},
+    preset:{name:'T#10s',scope:'Constant',type:'Time',constantValue:'T#10s'},enable:{name:'enable',type:'Bool',memAddress:'enable'},
+    out:{name:'output',type:'Bool',memAddress:'output'},timerQ:{name:'"IEC_Timer_0_DB_69".Q',type:'Bool',memAddress:'8A0E02A3',timerMemAddress:'8A0E02A3',timerMember:'Q'}}};
+  const result=JSON.parse(run(java('java'),[...javaOptions,'-cp',classpath,'SignalApiTest','s5-backtrace'],{input:JSON.stringify({programs:[program],address:'output'})}));
+  for (const address of ['8A0E02A3','M798.7','precondition']) assert.ok(result.dependencies.includes(address),address);
+  const image=result.trace.images[0];assert.ok(image.writers.some(writer=>writer.elementId==='78'));
+  for (const id of ['26','50','78','109']) assert.ok(image.snapshot.nodes[id],id);
+  assert.ok(image.svg.includes('>TOF</text>'));assert.ok(image.svg.includes('data-timer-contact="true"'));
+  const source=fs.readFileSync(path.join(root,'electron/src/iba/timerNavigation.js'),'utf8').replace(/import .*?;\r?\n/,'').replace('export function','function');
+  const find=new Function('s5Timer','packedTimer','canonicalPin',`${source}; return findTimerWriters;`)(renderer.s5Timer,renderer.packedTimer,renderer.canonicalPin);
+  assert.equal(find([program],program.symbols.timerQ)[0].elementId,'78');
+  assert.deepEqual(find([program],{...program.symbols.timerQ,timerMemAddress:'other-instance'}),[]);
+  const snapshot=renderer.captureSnapshot(program,network,['110'],{'8A0E02A3':{timerValues:{IN:'false',Q:'false',PT:'10000',ET:'0'}},enable:{actualValue:'true'}},true,10000);
+  for (const id of ['26','50','78']) assert.ok(snapshot.nodes[id],`portable renderer follows ${id}`);
+  assert.equal(snapshot.nodes['109'].operand.state,'OFF');assert.equal(snapshot.nodes['109'].condition,'ON');
+  const timerNetwork={...network,refId:'timer-network',position:5,elements:Object.fromEntries(['$power','26','50','78'].map(id=>[id,elements[id]])),executionOrder:['$power','26','50','78']};
+  const readerNetwork={...network,elements:Object.fromEntries(['$power','108','109','110'].map(id=>[id,elements[id]])),executionOrder:['$power','108','109','110']};
+  program.networks=[timerNetwork,readerNetwork];
+  const plan=renderer.explorationPlan(program,readerNetwork,['110']);
+  assert.ok(plan.some(step=>step.networkRefId==='timer-network'&&step.writerIds.includes('78')),'portable renderer follows an IEC timer in another network');
+});
+
 test('S5 timer contact backtrace includes cross-block SD and SF definitions and start conditions', () => {
   const producer=fixture(), consumer=fixture();
   producer.program.relationId=35;producer.program.blockNumber=35;producer.network.refId='timer-net';
@@ -786,10 +913,10 @@ test('S5 timer contact backtrace includes cross-block SD and SF definitions and 
     assert.ok(image.svg.includes('ton-hydraulic-not-ready'));
   }
   const svg=renderer.renderSvg(consumer.program,consumer.network,renderer.captureSnapshot(consumer.program,consumer.network,['10'],{},false,10000));
-  assert.ok(svg.includes('data-s5-timer-contact="true"'));
-  const source=fs.readFileSync(path.join(root,'electron/src/iba/s5TimerNavigation.js'),'utf8')
+  assert.ok(svg.includes('data-timer-contact="true"'));
+  const source=fs.readFileSync(path.join(root,'electron/src/iba/timerNavigation.js'),'utf8')
     .replace(/import .*?;\r?\n/,'').replace('export function','function');
-  const find=new Function('s5Timer','canonicalPin',`${source}; return findS5TimerWriters;`)(renderer.s5Timer,renderer.canonicalPin);
+  const find=new Function('s5Timer','packedTimer','canonicalPin',`${source}; return findTimerWriters;`)(renderer.s5Timer,renderer.packedTimer,renderer.canonicalPin);
   assert.equal(find([consumer.program,producer.program],consumer.program.symbols.a)[0].elementId,'10');
   assert.deepEqual(find([producer.program],{type:'Bool',memAddress:'timer-288'}),[]);
   assert.deepEqual(find([producer.program],{type:'Timer',memAddress:'another-timer'}),[]);
@@ -901,6 +1028,12 @@ test('machine data export releases the session monitor during local trace evalua
   const n=net(1);n.assign('set','MOVE',{IN:constant(2),OUT1:'counter'});n.check('final',2);
   assert.match(run(java('java'),[...javaOptions,'-cp',classpath,'SignalApiTest','machine-export-concurrency'],
     {input:JSON.stringify(input)}),/Machine export concurrency tests passed/);
+});
+
+test('machine data restores a missing transient writer index instead of returning HTTP 500', () => {
+  const input=fixture();input.program.networks=[input.network];
+  const result=JSON.parse(run(java('java'),[...javaOptions,'-cp',classpath,'SignalApiTest','restored-writers'],{input:JSON.stringify(input)}));
+  assert.equal(result.signalWriters.out[0].elementId,'10');assert.equal(result.programNodes.length,1);
 });
 
 test('machine data embeds ordered local traces in each block definition', () => {

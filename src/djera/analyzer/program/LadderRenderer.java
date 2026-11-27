@@ -542,6 +542,15 @@ public final class LadderRenderer {
         put(required, id, true);
         JsonObject element = child(child(network, "elements"), id);
         for (JsonElement entry : list(element, "incoming")) requireElement(text(object(entry), "fromElementId"), program, network, required);
+        JsonObject timerSymbol = child(child(program, "symbols"), text(child(element, "operandRefs"), "operand"));
+        String timerRoot = text(timerSymbol, "timerMemAddress");
+        if (eq(text(element, "kind"), "CONTACT") && !eq(timerRoot, "")) {
+            for (String candidateId : keys(child(network, "elements"))) {
+                JsonObject candidate = child(child(network, "elements"), candidateId);
+                if (packedTimer(candidate) && eq(text(candidate, "timerMemAddress"), timerRoot))
+                    requireElement(candidateId, program, network, required);
+            }
+        }
         for (String pin : keys(child(element, "operandRefs"))) {
           for (JsonElement keyEntry : operandReadKeys(program, element, pin)) {
             String key = string(keyEntry);
@@ -574,6 +583,20 @@ public final class LadderRenderer {
         JsonObject required = requiredElements(program, network, added);
         for (String id : keys(required)) {
             JsonObject element = child(child(network, "elements"), id);
+            JsonObject timerSymbol = child(child(program, "symbols"), text(child(element, "operandRefs"), "operand"));
+            String timerRoot = text(timerSymbol, "timerMemAddress");
+            if (eq(text(element, "kind"), "CONTACT") && !eq(timerRoot, "")) {
+                for (JsonElement candidateEntry : list(program, "networks")) {
+                    JsonObject candidate = object(candidateEntry);
+                    if (eq(text(candidate, "refId"), networkId)) continue;
+                    JsonArray timers = array();
+                    for (String candidateId : keys(child(candidate, "elements"))) {
+                        JsonObject producer = child(child(candidate, "elements"), candidateId);
+                        if (packedTimer(producer) && eq(text(producer, "timerMemAddress"), timerRoot)) add(timers, candidateId);
+                    }
+                    if (length(timers) > 0) planNetwork(program, candidate, timers, plan, planned);
+                }
+            }
             for (String pin : keys(child(element, "operandRefs"))) {
               for (JsonElement keyEntry : operandReadKeys(program, element, pin)) {
                 String key = string(keyEntry);
@@ -904,7 +927,7 @@ public final class LadderRenderer {
         if (!eq(refId, "")) operand = copy(localKey(program, refId).startsWith("local:")
             ? memorySample(refId, program, readings, connected, capturedAt, samples, memory) : sample(refId, program, readings, connected, capturedAt, samples));
         String key = localKey(program, refId);
-        if (eq(kind, "CONTACT") && has(memory, key)) {
+        if (eq(kind, "CONTACT") && eq(text(child(child(program, "symbols"), refId), "timerMember"), "") && has(memory, key)) {
             JsonObject stored = child(memory, key);
             put(operand, "state", text(stored, "state")); put(operand, "value", stored.get("value"));
             put(operand, "reason", eq(text(stored, "state"), "UNKNOWN") ? "Earlier assignment is unknown" : ""); put(operand, "sourceElementId", text(stored, "sourceElementId"));
@@ -1775,7 +1798,8 @@ public final class LadderRenderer {
             String sourceElement = text(child(node, "operand"), "sourceElementId");
             boolean externalWriter = !eq(sourceNetwork, "") && !eq(sourceNetwork, text(network, "refId")) && !eq(sourceElement, "");
             boolean blockCall = eq(kind, "CALL");
-            boolean timerContact = eq(kind, "CONTACT") && eq(normalized(text(symbol, "type")), "timer");
+            boolean timerContact = eq(kind, "CONTACT") && (eq(normalized(text(symbol, "type")), "timer")
+                || (!eq(text(symbol, "timerMemAddress"), "") && !eq(text(symbol, "timerMember"), "")));
             boolean pContact = negativeContact(element) || eq(text(element, "instruction"), "--|P|--") || eq(text(element, "gate"), "PContact");
             String displayState = has(node, "operand") ? text(child(node, "operand"), "state") : "UNKNOWN";
             if (coil) displayState = has(node, "expectedValue") ? text(node, "expectedValue") : "UNKNOWN";
@@ -1785,8 +1809,8 @@ public final class LadderRenderer {
             svg += "<g data-element-id=\"" + escape(id) + "\" transform=\"translate(" + numeric(number(point, "x")) + "," + numeric(number(point, "y")) + ")\"";
             if (externalWriter) svg += " data-writer-network=\"" + escape(sourceNetwork) + "\" data-writer-element=\"" + escape(sourceElement) + "\"";
             if (blockCall) svg += " data-program-call=\"" + escape(id) + "\"";
-            if (timerContact) svg += " data-s5-timer-contact=\"true\"";
-            if (coil || latch || externalWriter || blockCall || timerContact || s5Timer(element)) svg += " role=\"button\" tabindex=\"0\" aria-label=\"" + (blockCall ? "Open " + callBlockType(program, element) + numeric(number(element, "calleeBlockNumber")) : "Explain " + escape(label)) + "\" style=\"cursor:pointer\"";
+            if (timerContact) svg += " data-timer-contact=\"true\"";
+            if (coil || latch || externalWriter || blockCall || timerContact || s5Timer(element) || packedTimer(element)) svg += " role=\"button\" tabindex=\"0\" aria-label=\"" + (blockCall ? "Open " + callBlockType(program, element) + numeric(number(element, "calleeBlockNumber")) : "Explain " + escape(label)) + "\" style=\"cursor:pointer\"";
             svg += "><title>" + escape(text(symbol, "address") + " " + label) + "</title>";
             if (coil) svg += "<rect x=\"-30\" y=\"-65\" width=\"60\" height=\"85\" fill=\"transparent\"/>";
             if (contains(list(snapshot, "blockingContactIds"), id)) svg += "<rect x=\"-30\" y=\"-18\" width=\"60\" height=\"36\" rx=\"5\" fill=\"#edf0f3\" stroke=\"#2455ff\"/>";

@@ -4,19 +4,23 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.Locale;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import djera.analyzer.models.ProgramNode;
 import djera.analyzer.models.ProgramNode.Condition;
+import djera.analyzer.models.ProgramNode.CallBinding;
 import djera.analyzer.models.ProgramNode.Connection;
 import djera.analyzer.models.ProgramNode.ControlFlowEdge;
 import djera.analyzer.models.ProgramNode.Element;
 import djera.analyzer.models.ProgramNode.ElementKind;
 import djera.analyzer.models.ProgramNode.Network;
+import djera.analyzer.models.ProgramNode.MemoryAccess;
 import djera.analyzer.models.ProgramNode.SourceStatement;
 import djera.analyzer.models.ProgramNode.Symbol;
 
@@ -74,20 +78,22 @@ public final class StlNormalizer {
     }
     private static int width(String type) {
         return Arrays.asList("BYTE", "USINT", "SINT", "CHAR").contains(type) ? 8
-            : Arrays.asList("INT", "UINT", "WORD", "S5TIME", "TIMER").contains(type) ? 16
+            : Arrays.asList("INT", "UINT", "WORD", "S5TIME", "TIMER", "HW_ANY").contains(type) ? 16
             : Arrays.asList("DINT", "UDINT", "DWORD", "REAL", "TIME").contains(type) ? 32 : -1;
     }
     private static SourceStatement source(ProgramNode program, Network network, JsonNode statement, int position) {
         SourceStatement source = new SourceStatement();
         source.id = attr(statement, "UId"); if (source.id.isEmpty()) source.id = "position-" + position;
-        source.position = position; source.opcode = attr(statement.path("Token"), "DispName");
-        if (source.opcode.isEmpty() && !attr(statement.path("Token"), "Kw").isEmpty()) source.opcode = "KW:" + attr(statement.path("Token"), "Kw");
+        JsonNode token = statement.path("Token"); if (token.isArray()) token = token.path(0);
+        source.position = position; source.opcode = attr(token, "DispName");
+        if (source.opcode.isEmpty() && !attr(token, "Kw").isEmpty()) source.opcode = "KW:" + attr(token, "Kw");
         source.operandRef = attr(statement.path("OpdAccess"), "RefId");
         source.labelRef = attr(statement.path("Label").path("OpdAccess"), "RefId");
         source.blockRelationId = program.relationId; source.blockNumber = program.blockNumber;
         source.networkRefId = network.refId; source.networkPosition = network.position;
         String label = name(program.symbols, source.labelRef), operand = name(program.symbols, source.operandRef);
         source.text = (label.isEmpty() ? "" : label + ": ") + source.opcode + (operand.isEmpty() ? "" : " " + operand);
+        if (statement.path("Token").isArray()) source.text += " [compound tokens: " + statement.path("Token") + "]";
         String immediate = attr(statement.path("UserToken"), "DispName");
         if (!immediate.isEmpty()) source.text += " " + immediate;
         return source;
@@ -102,6 +108,7 @@ public final class StlNormalizer {
         ArrayList<JsonNode> raw = new ArrayList<>();
         JsonNode list = statements.path("Statement");
         if (list.isArray()) list.forEach(raw::add); else if (list.isObject()) raw.add(list);
+        Map<String, List<MemoryAccess>> resolvedMemory = StlIndirectResolver.resolve(program, network, raw);
         ArrayList<SourceStatement> sources = new ArrayList<>();
         for (int index = 0; index < raw.size(); index++) sources.add(source(program, network, raw.get(index), index + 1));
         Map<String, Integer> labels = new LinkedHashMap<>(); Set<String> ambiguousLabels = new HashSet<>();
@@ -127,7 +134,8 @@ public final class StlNormalizer {
             // Retain explicit accumulator effects because following instructions can still read them.
             if (index + 3 < sources.size() && opcode.equals("L") && sources.get(index + 1).opcode.equals("L")
                     && arithmetic(sources.get(index + 2).opcode) != null && sources.get(index + 3).opcode.equals("T")
-                    && sources.subList(index + 1, index + 4).stream().allMatch(s -> s.labelRef.isEmpty())) {
+                    && sources.subList(index + 1, index + 4).stream().allMatch(s -> s.labelRef.isEmpty())
+                    && raw.subList(index, index + 4).stream().noneMatch(s -> s.path("Token").isArray())) {
                 String operation = sources.get(index + 2).opcode, selected = view(operation);
                 String first = source.operandRef, second = sources.get(index + 1).operandRef, target = sources.get(index + 3).operandRef;
                 if (selected.equals(type(program.symbols, first)) && selected.equals(type(program.symbols, second))
@@ -146,7 +154,8 @@ public final class StlNormalizer {
                 }
             }
             if (end == index && index + 1 < sources.size() && opcode.equals("L") && sources.get(index + 1).opcode.equals("T")
-                    && sources.get(index + 1).labelRef.isEmpty() && !type(program.symbols, source.operandRef).equals("UNKNOWN")
+                    && sources.get(index + 1).labelRef.isEmpty() && !raw.get(index).path("Token").isArray()
+                    && !raw.get(index + 1).path("Token").isArray() && !type(program.symbols, source.operandRef).equals("UNKNOWN")
                     && width(type(program.symbols, source.operandRef)) > 0
                     && type(program.symbols, source.operandRef).equals(type(program.symbols, sources.get(index + 1).operandRef))) {
                 String selected = type(program.symbols, source.operandRef);
@@ -160,11 +169,28 @@ public final class StlNormalizer {
                 element.semantics.put("atomic", "snapshot inputs before any output/register writes");
                 end = index + 1;
             }
-            if (end == index) lower(program, element, source, raw.get(index), accu1, accu2, rlo, status);
+            if (end == index && resolvedMemory.containsKey(source.id)) {
+                element.resolvedMemoryAccesses.addAll(resolvedMemory.get(source.id));
+                boolean read = source.opcode.equals("L");
+                element.instruction = read ? "STL_MEMORY_READ" : "STL_MEMORY_WRITE";
+                pin(element, "ADDRESS", source.operandRef, "DWORD", "INPUT");
+                pin(element, "DB_REGISTER", state(program.symbols, "DB_REGISTER", "UINT"), "UINT", "INPUT");
+                pin(element, "ACCU1", accu1, "DWORD", read ? "IN_OUT" : "INPUT");
+                if (read) pin(element, "ACCU2", accu2, "DWORD", "OUTPUT");
+                element.semantics.put("addressResolution", "bounded constant/loop analysis; all executed access occurrences retained");
+                element.semantics.put("pointerUnit", "bits; byteOffset=pointer/8; byte alignment verified");
+                element.semantics.put("operation", read ? "load raw DB bits into ACCU1, zero-extend; old ACCU1 moves to ACCU2"
+                    : "store ACCU1 low widthBits into DB; preserve accumulators and status");
+                element.semantics.put("dataValues", "not evaluated; sourceAccessId tracks stored value provenance");
+                element.semantics.put("byteOrder", "BIG_ENDIAN standard DB memory");
+                element.semantics.put("rawStatement", raw.get(index).toString());
+            } else if (end == index) lower(program, element, source, raw.get(index), accu1, accu2, rlo, status);
             if (element.effectsUnknown) {
                 pin(element, "$ACCU1", accu1, "DWORD", "IN_OUT"); pin(element, "$ACCU2", accu2, "DWORD", "IN_OUT");
                 pin(element, "$RLO", rlo, "BOOL", "IN_OUT"); pin(element, "$STATUS", status, "STL_STATUS", "IN_OUT");
                 pin(element, "$BR", state(program.symbols, "BR", "BOOL"), "BOOL", "IN_OUT");
+                pin(element, "$DB_REGISTER", state(program.symbols, "DB_REGISTER", "UINT"), "UINT", "IN_OUT");
+                pin(element, "$DI_REGISTER", state(program.symbols, "DI_REGISTER", "UINT"), "UINT", "IN_OUT");
                 element.semantics.put("unknownEffects", "invalidate accumulator/status state; call-visible memory effects are uncertain");
             }
             for (int position = index; position <= end; position++) {
@@ -192,14 +218,15 @@ public final class StlNormalizer {
             Element element = operations.get(index); int end = ends.get(element.id);
             SourceStatement source = sources.get(end); String opcode = source.opcode;
             String next = index + 1 < operations.size() ? operations.get(index + 1).id : "$exit";
-            if (Arrays.asList("JC", "JCN", "JU").contains(opcode)) {
+            if (Arrays.asList("JC", "JCN", "JCB", "JU").contains(opcode)) {
+                boolean taken = !opcode.equals("JCN");
                 Integer target = ambiguousLabels.contains(source.operandRef) ? null : labels.get(source.operandRef);
                 Element destination = target == null ? null : positions.get(target);
                 if (destination == null) {
                     unresolved(element, "Missing or ambiguous jump label " + source.operandRef);
-                    edge(network, element.id, "$unknown", opcode.equals("JU") ? null : condition(element.operandRefs.get("OUT"), opcode.equals("JC")), true);
-                } else edge(network, element.id, destination.id, opcode.equals("JU") ? null : condition(element.operandRefs.get("OUT"), opcode.equals("JC")), false);
-                if (!opcode.equals("JU")) edge(network, element.id, next, condition(element.operandRefs.get("OUT"), opcode.equals("JCN")), destination == null);
+                    edge(network, element.id, "$unknown", opcode.equals("JU") ? null : condition(element.operandRefs.get("OUT"), taken), true);
+                } else edge(network, element.id, destination.id, opcode.equals("JU") ? null : condition(element.operandRefs.get("OUT"), taken), false);
+                if (!opcode.equals("JU")) edge(network, element.id, next, condition(element.operandRefs.get("OUT"), !taken), destination == null);
             } else if (opcode.equals("BE") || opcode.equals("BEU")) edge(network, element.id, "$return", null, false);
             else if (opcode.equals("$exit")) edge(network, element.id, "$exit", null, false);
             else {
@@ -231,6 +258,13 @@ public final class StlNormalizer {
             String a1, String a2, String rlo, String status) {
         String opcode = source.opcode, ref = source.operandRef, operandType = type(program.symbols, ref);
         String arithmetic = arithmetic(opcode);
+        if (raw.path("Token").isArray()) {
+            pin(element, "addressOperand", ref, operandType, "INPUT");
+            pin(element, "DB_REGISTER", state(program.symbols, "DB_REGISTER", "UINT"), "UINT", "INPUT");
+            element.semantics.put("rawStatement", raw.toString());
+            unresolved(element, "Compound/indirect operand addressing is not modeled; address operand is not the loaded/stored value");
+            return;
+        }
         if (CONVERSIONS.contains(opcode)) {
             conversion(element, opcode, a1, status);
             if (!ref.isEmpty() || !attr(raw.path("UserToken"), "DispName").isEmpty()) {
@@ -241,6 +275,44 @@ public final class StlNormalizer {
         }
         if (WORD_LOGIC.contains(opcode)) { wordLogic(program, element, source, raw, a1, a2, status); return; }
         if (SHIFTS.contains(opcode)) { shift(program, element, source, raw, a1, a2, status); return; }
+        if (opcode.equals("OPN")) {
+            element.instruction = "OPEN_DB"; pin(element, "DB", ref, "BLOCK_DB", "INPUT");
+            pin(element, "OUT", state(program.symbols, "DB_REGISTER", "UINT"), "UINT", "OUTPUT");
+            Symbol block = program.symbols.get(ref);
+            if (block == null || !"DB".equals(block.calleeBlockType) || block.calleeBlockNumber == null)
+                unresolved(element, "OPN requires a verified direct DB reference; indirect DB selection is not established");
+            else {
+                element.semantics.put("dbNumber", Integer.toString(block.calleeBlockNumber));
+                element.semantics.put("operation", "set DB register to the referenced DB number; subsequent unqualified DB accesses use this context");
+                element.semantics.put("preservedState", "ACCU1, ACCU2, DI register, RLO and status unchanged");
+                element.semantics.put("addressing", "non-optimized DB context only; do not invent member addresses");
+            }
+            return;
+        }
+        if (opcode.equals("FP") || opcode.equals("FN")) {
+            element.instruction = "STL_EDGE"; element.semantics.put("opcode", opcode);
+            pin(element, "IN", rlo, "BOOL", "INPUT"); pin(element, "OUT", rlo, "BOOL", "OUTPUT");
+            pin(element, "MEMORY", ref, "BOOL", "IN_OUT");
+            element.semantics.put("operation", opcode.equals("FP") ? "OUT = IN and not old MEMORY; MEMORY = IN atomically" : "OUT = not IN and old MEMORY; MEMORY = IN atomically");
+            element.semantics.put("history", "previous edge-memory value must be established; never assume zero at block entry");
+            element.semantics.put("preservedState", "accumulators and status bits other than RLO unchanged");
+            if (!operandType.equals("BOOL")) unresolved(element, "Edge memory operand must be BOOL");
+            return;
+        }
+        if (opcode.equals("INC")) {
+            element.instruction = "ADD"; pin(element, "IN1", a1, "USINT", "INPUT");
+            String operand = explicitOperand(program, source, raw); pin(element, "IN2", operand, "USINT", "INPUT");
+            pin(element, "OUT", a1, "USINT", "OUTPUT"); element.semantics.put("opcode", opcode);
+            element.semantics.put("resultStorage", "low8 modulo256; preserve ACCU1 bits8..31; no carry into upper bytes");
+            element.semantics.put("preservedState", "ACCU2, RLO and all status bits unchanged");
+            Symbol amount = program.symbols.get(operand);
+            try {
+                int value = Integer.parseInt(amount == null ? "" : amount.constantValue);
+                if (value < 0 || value > 255) throw new NumberFormatException();
+                element.semantics.put("increment", Integer.toString(value));
+            } catch (NumberFormatException error) { unresolved(element, "INC requires a constant in 0..255"); }
+            return;
+        }
         if ((opcode.equals("L") || opcode.equals("T")) && width(operandType) < 0) {
             pin(element, "operand", ref, operandType, opcode.equals("T") ? "OUTPUT" : "INPUT");
             unresolved(element, "Unsupported accumulator operand type " + operandType + " for " + opcode); return;
@@ -299,7 +371,7 @@ public final class StlNormalizer {
             pin(element, "IN", ref, "BOOL", "INPUT"); pin(element, "RLO", rlo, "BOOL", "IN_OUT");
             pin(element, "STATUS", status, "STL_STATUS", "IN_OUT");
             element.semantics.put("operation", "STL first-check, AND-before-OR and nesting-stack semantics; not a flat unconditional AND/OR");
-        } else if (Arrays.asList("JC", "JCN", "JU").contains(opcode)) {
+        } else if (Arrays.asList("JC", "JCN", "JCB", "JU").contains(opcode)) {
             element.instruction = opcode.equals("JU") ? "JUMP" : "BRANCH";
             if (!opcode.equals("JU")) {
                 pin(element, "IN", rlo, "BOOL", "INPUT");
@@ -309,6 +381,11 @@ public final class StlNormalizer {
             element.semantics.put("targetLabelRef", ref); element.semantics.put("opcode", opcode);
             element.semantics.put("conditionTiming", "evaluate branch condition before applying jump status effects");
             pin(element, "STATUS", status, "STL_STATUS", "IN_OUT");
+            if (opcode.equals("JCB")) {
+                pin(element, "BR", state(program.symbols, "BR", "BOOL"), "BOOL", "OUTPUT");
+                pin(element, "$RLO", rlo, "BOOL", "OUTPUT");
+                element.semantics.put("status", "copy original IN to BR and branch snapshot; set RLO=1, OR=0, first-check=0 on both paths; preserve other flags");
+            }
         } else if (opcode.equals("TAK")) {
             element.instruction = "SWAP"; pin(element, "IN_OUT1", a1, "DWORD", "IN_OUT"); pin(element, "IN_OUT2", a2, "DWORD", "IN_OUT");
         } else if (opcode.equals("EXP")) {
@@ -335,11 +412,69 @@ public final class StlNormalizer {
                 element.calleeBlockType = callee.calleeBlockType;
             }
             pin(element, "callee", ref, "BLOCK", "INPUT");
-            element.resolutionStatus = "unresolved"; element.unresolvedReason = "Call effects require the callee and exact parameter/instance binding";
+            bindCall(program, element, source, raw, callee);
+            element.resolutionStatus = "unresolved"; element.unresolvedReason = "Call effects are not evaluated; available parameter and instance bindings are retained";
             element.effectsUnknown = true;
         } else {
             pin(element, "operand", ref, operandType, "UNKNOWN"); unresolved(element, "Unsupported STL opcode " + opcode);
             element.semantics.put("controlFlow", "unknown");
+        }
+    }
+
+    private static void bindCall(ProgramNode program, Element element, SourceStatement source, JsonNode raw, Symbol callee) {
+        JsonNode info = raw.path("CallInfo");
+        Symbol declaration = program.symbols.get(element.interfaceSymbolRefId);
+        if (declaration == null) declaration = callee;
+        if (declaration != null) {
+            element.pinDirections.putAll(declaration.parameterDirections);
+            element.pinTypes.putAll(declaration.parameterTypes);
+            Map<String, String> templates = declaration.instructionTemplates.get(source.networkRefId + ":" + attr(info, "UId"));
+            if (templates == null) templates = declaration.instructionTemplates.get(source.networkRefId + ":" + attr(raw.path("OpdAccess"), "UId"));
+            if (templates != null) {
+                element.templateValues.putAll(templates);
+                for (Map.Entry<String, String> parameter : declaration.parameterTemplates.entrySet())
+                    if (templates.containsKey(parameter.getValue())) element.pinTypes.put(parameter.getKey(), templates.get(parameter.getValue()));
+            }
+        }
+        JsonNode instance = raw.has("Instance") ? raw.path("Instance") : info.path("Instance");
+        String instanceRef = attr(instance, "RefId");
+        if (!instanceRef.isEmpty()) {
+            element.instanceSymbolRefId = instanceRef;
+            Symbol symbol = program.symbols.get(instanceRef);
+            if (symbol != null) {
+                element.instanceName = symbol.name;
+                element.instanceDbNumber = symbol.dbNumber != null ? symbol.dbNumber
+                    : "DB".equals(symbol.calleeBlockType) ? symbol.calleeBlockNumber : null;
+                element.semantics.put("instanceBinding", "explicit-symbol-reference");
+            } else element.semantics.put("instanceBinding", "unresolved-symbol-reference");
+        } else element.semantics.put("instanceBinding", "not-specified");
+        JsonNode expressions = info.path("ParaExpression");
+        ArrayList<JsonNode> parameters = new ArrayList<>();
+        if (expressions.isArray()) expressions.forEach(parameters::add); else if (expressions.isObject()) parameters.add(expressions);
+        Map<String, Integer> names = new HashMap<>();
+        for (JsonNode expression : parameters) names.merge(attr(expression, "DispName"), 1, Integer::sum);
+        for (JsonNode expression : parameters) {
+            CallBinding binding = new CallBinding();
+            binding.formalName = attr(expression, "DispName"); binding.formalNumber = attr(expression, "FPNum");
+            binding.sourceId = attr(expression, "UId"); binding.expressionJson = expression.toString();
+            binding.actualSymbolRefId = attr(expression.path("OpdAccess"), "RefId");
+            Symbol actual = program.symbols.get(binding.actualSymbolRefId);
+            binding.actualType = actual == null ? null : actual.type;
+            binding.declaredType = element.pinTypes.get(binding.formalName);
+            binding.direction = element.pinDirections.get(binding.formalName);
+            boolean direct = expression.path("OpdAccess").isObject();
+            for (Iterator<String> fields = expression.fieldNames(); fields.hasNext();) {
+                String field = fields.next();
+                if (!field.startsWith("@") && !field.equals("OpdAccess") && !field.equals("LC")) direct = false;
+            }
+            boolean exact = direct && actual != null && !binding.formalName.isEmpty() && names.get(binding.formalName) == 1;
+            binding.resolutionStatus = exact ? "exact-symbol-reference" : "unresolved-expression";
+            element.callBindings.add(binding);
+            if (exact) {
+                pin(element, binding.formalName, binding.actualSymbolRefId,
+                    binding.declaredType == null ? type(program.symbols, binding.actualSymbolRefId) : binding.declaredType,
+                    binding.direction == null ? "UNKNOWN" : binding.direction);
+            }
         }
     }
 

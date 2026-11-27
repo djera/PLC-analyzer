@@ -113,7 +113,7 @@ public final class SignalExplorer {
         return withTimerWriters(writers, index(programs));
     }
 
-    /** Include S5 timer definitions behind contacts, preserving every writer and stopping cycles. */
+    /** Include S5/IEC timer definitions behind contacts, preserving every writer and stopping cycles. */
     public static List<Reference> withTimerWriters(List<Reference> writers, Map<String, List<Reference>> timerWriters) {
         Map<String, Reference> expanded = new LinkedHashMap<>();
         List<Reference> pending = new ArrayList<>(writers);

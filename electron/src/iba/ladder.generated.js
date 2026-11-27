@@ -498,6 +498,15 @@ const integerComparison = (first, second, operator, type) => {
         put(required, id, true);
         let element = child(child(network, "elements"), id);
         for (const entry of list(element, "incoming")) requireElement(text(object(entry), "fromElementId"), program, network, required);
+        let timerSymbol = child(child(program, "symbols"), text(child(element, "operandRefs"), "operand"));
+        let timerRoot = text(timerSymbol, "timerMemAddress");
+        if (eq(text(element, "kind"), "CONTACT") && !eq(timerRoot, "")) {
+            for (const candidateId of keys(child(network, "elements"))) {
+                let candidate = child(child(network, "elements"), candidateId);
+                if (packedTimer(candidate) && eq(text(candidate, "timerMemAddress"), timerRoot))
+                    requireElement(candidateId, program, network, required);
+            }
+        }
         for (const pin of keys(child(element, "operandRefs"))) {
           for (const keyEntry of operandReadKeys(program, element, pin)) {
             let key = string(keyEntry);
@@ -530,6 +539,20 @@ const integerComparison = (first, second, operator, type) => {
         let required = requiredElements(program, network, added);
         for (const id of keys(required)) {
             let element = child(child(network, "elements"), id);
+            let timerSymbol = child(child(program, "symbols"), text(child(element, "operandRefs"), "operand"));
+            let timerRoot = text(timerSymbol, "timerMemAddress");
+            if (eq(text(element, "kind"), "CONTACT") && !eq(timerRoot, "")) {
+                for (const candidateEntry of list(program, "networks")) {
+                    let candidate = object(candidateEntry);
+                    if (eq(text(candidate, "refId"), networkId)) continue;
+                    let timers = array();
+                    for (const candidateId of keys(child(candidate, "elements"))) {
+                        let producer = child(child(candidate, "elements"), candidateId);
+                        if (packedTimer(producer) && eq(text(producer, "timerMemAddress"), timerRoot)) add(timers, candidateId);
+                    }
+                    if (length(timers) > 0) planNetwork(program, candidate, timers, plan, planned);
+                }
+            }
             for (const pin of keys(child(element, "operandRefs"))) {
               for (const keyEntry of operandReadKeys(program, element, pin)) {
                 let key = string(keyEntry);
@@ -860,7 +883,7 @@ const integerComparison = (first, second, operator, type) => {
         if (!eq(refId, "")) operand = copy(localKey(program, refId).startsWith("local:")
             ? memorySample(refId, program, readings, connected, capturedAt, samples, memory) : sample(refId, program, readings, connected, capturedAt, samples));
         let key = localKey(program, refId);
-        if (eq(kind, "CONTACT") && has(memory, key)) {
+        if (eq(kind, "CONTACT") && eq(text(child(child(program, "symbols"), refId), "timerMember"), "") && has(memory, key)) {
             let stored = child(memory, key);
             put(operand, "state", text(stored, "state")); put(operand, "value", stored["value"]);
             put(operand, "reason", eq(text(stored, "state"), "UNKNOWN") ? "Earlier assignment is unknown" : ""); put(operand, "sourceElementId", text(stored, "sourceElementId"));
@@ -1731,7 +1754,8 @@ const integerComparison = (first, second, operator, type) => {
             let sourceElement = text(child(node, "operand"), "sourceElementId");
             let externalWriter = !eq(sourceNetwork, "") && !eq(sourceNetwork, text(network, "refId")) && !eq(sourceElement, "");
             let blockCall = eq(kind, "CALL");
-            let timerContact = eq(kind, "CONTACT") && eq(normalized(text(symbol, "type")), "timer");
+            let timerContact = eq(kind, "CONTACT") && (eq(normalized(text(symbol, "type")), "timer")
+                || (!eq(text(symbol, "timerMemAddress"), "") && !eq(text(symbol, "timerMember"), "")));
             let pContact = negativeContact(element) || eq(text(element, "instruction"), "--|P|--") || eq(text(element, "gate"), "PContact");
             let displayState = has(node, "operand") ? text(child(node, "operand"), "state") : "UNKNOWN";
             if (coil) displayState = has(node, "expectedValue") ? text(node, "expectedValue") : "UNKNOWN";
@@ -1741,8 +1765,8 @@ const integerComparison = (first, second, operator, type) => {
             svg += "<g data-element-id=\"" + escape(id) + "\" transform=\"translate(" + numeric(number(point, "x")) + "," + numeric(number(point, "y")) + ")\"";
             if (externalWriter) svg += " data-writer-network=\"" + escape(sourceNetwork) + "\" data-writer-element=\"" + escape(sourceElement) + "\"";
             if (blockCall) svg += " data-program-call=\"" + escape(id) + "\"";
-            if (timerContact) svg += " data-s5-timer-contact=\"true\"";
-            if (coil || latch || externalWriter || blockCall || timerContact || s5Timer(element)) svg += " role=\"button\" tabindex=\"0\" aria-label=\"" + (blockCall ? "Open " + callBlockType(program, element) + numeric(number(element, "calleeBlockNumber")) : "Explain " + escape(label)) + "\" style=\"cursor:pointer\"";
+            if (timerContact) svg += " data-timer-contact=\"true\"";
+            if (coil || latch || externalWriter || blockCall || timerContact || s5Timer(element) || packedTimer(element)) svg += " role=\"button\" tabindex=\"0\" aria-label=\"" + (blockCall ? "Open " + callBlockType(program, element) + numeric(number(element, "calleeBlockNumber")) : "Explain " + escape(label)) + "\" style=\"cursor:pointer\"";
             svg += "><title>" + escape(text(symbol, "address") + " " + label) + "</title>";
             if (coil) svg += "<rect x=\"-30\" y=\"-65\" width=\"60\" height=\"85\" fill=\"transparent\"/>";
             if (contains(list(snapshot, "blockingContactIds"), id)) svg += "<rect x=\"-30\" y=\"-18\" width=\"60\" height=\"36\" rx=\"5\" fill=\"#edf0f3\" stroke=\"#2455ff\"/>";

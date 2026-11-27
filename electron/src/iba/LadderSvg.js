@@ -1,5 +1,5 @@
 import { useMemo } from 'react';
-import { captureSnapshot, renderSvg, s5Timer } from './ladder.generated';
+import { captureSnapshot, renderSvg, s5Timer, packedTimer } from './ladder.generated';
 
 export default function LadderSvg({ program, network, snapshot, onSelectCoil = () => {}, onSelectTimer = () => {}, svgRef }) {
   const markup = useMemo(() => {
@@ -9,8 +9,8 @@ export default function LadderSvg({ program, network, snapshot, onSelectCoil = (
   const select = event => {
     const element = event.target.closest('[data-element-id]');
     const id = element?.getAttribute('data-element-id');
-    if (element?.hasAttribute('data-s5-timer-contact')) { onSelectTimer(network, id); return; }
-    if (network.elements?.[id]?.kind === 'COIL' || s5Timer(network.elements?.[id] || {})) onSelectCoil(network, id);
+    if (element?.hasAttribute('data-timer-contact')) { onSelectTimer(network, id); return; }
+    if (network.elements?.[id]?.kind === 'COIL' || s5Timer(network.elements?.[id] || {}) || packedTimer(network.elements?.[id] || {})) onSelectCoil(network, id);
   };
   return <div ref={svgRef} dangerouslySetInnerHTML={{ __html: markup }} onClick={select}
     onKeyDown={event => {

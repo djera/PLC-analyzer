@@ -102,6 +102,8 @@ public final class ProgramNode implements Serializable {
         public String resolutionStatus;
         public String unresolvedReason;
         public boolean effectsUnknown;
+        public final ArrayList<CallBinding> callBindings = new ArrayList<>();
+        public final ArrayList<MemoryAccess> resolvedMemoryAccesses = new ArrayList<>();
         public Condition executionCondition;
         public final LinkedHashMap<String, String> semantics = new LinkedHashMap<>();
         public final ArrayList<SourceStatement> sourceStatements = new ArrayList<>();
@@ -129,6 +131,40 @@ public final class ProgramNode implements Serializable {
         public final LinkedHashMap<String, String> operandRefs = new LinkedHashMap<>();
         public final ArrayList<Connection> incoming = new ArrayList<>();
         public final ArrayList<Connection> outgoing = new ArrayList<>();
+    }
+
+    public static final class MemoryAccess implements Serializable {
+        private static final long serialVersionUID = 1L;
+        public String id;
+        public String elementId;
+        public String direction;
+        public int executionStep;
+        public int dbNumber;
+        public long byteOffset;
+        public int widthBits;
+        public String address;
+        public String sourceAccessId;
+        public Integer sourceDbNumber;
+        public Long sourceByteOffset;
+        public Integer sourceWidthBits;
+        public Integer valueBitOffset;
+        public Long constantValue;
+        public String bindingStatus;
+        public final ArrayList<String> memberRefs = new ArrayList<>();
+        public final ArrayList<String> sourceMemberRefs = new ArrayList<>();
+    }
+
+    public static final class CallBinding implements Serializable {
+        private static final long serialVersionUID = 1L;
+        public String formalName;
+        public String formalNumber;
+        public String actualSymbolRefId;
+        public String declaredType;
+        public String actualType;
+        public String direction;
+        public String sourceId;
+        public String expressionJson;
+        public String resolutionStatus;
     }
 
     public static final class Condition implements Serializable {

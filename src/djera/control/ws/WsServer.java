@@ -277,6 +277,7 @@ public final class WsServer implements Runnable, AutoCloseable {
             response.addProperty("ip", request.ip);
             response.addProperty("clientUUID", message.clientUUID);
             if ("programs".equals(request.type)) {
+                response.addProperty("addressBookReady", requestedSession.isAddressBookReady());
                 response.add("data", gson.toJsonTree(snapshot));
             } else if ("session".equals(request.type)) {
                 response.addProperty("encoding", "gzip-base64");

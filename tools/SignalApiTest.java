@@ -76,6 +76,23 @@ public final class SignalApiTest {
             ProgramNode program = ProgramNodeParser.parse(documents, "STL test", 83, 83);
             System.out.print(GSON.toJson(program)); return;
         }
+        if (args.length > 0 && args[0].equals("indirect-bind")) {
+            JsonObject input = JsonParser.parseReader(new InputStreamReader(System.in, StandardCharsets.UTF_8)).getAsJsonObject();
+            ProgramNode program = GSON.fromJson(input.get("program"), ProgramNode.class);
+            List<DataBlock> blocks = new ArrayList<>(); List<DBValue> values = new ArrayList<>();
+            for (JsonElement item : input.getAsJsonArray("blocks")) {
+                DataBlock block = GSON.fromJson(item, DataBlock.class); blocks.add(block);
+                DBValue root = new DBValue(); root.children = block.values; values.addAll(DBValue.flattenChildren(root));
+            }
+            ProgramNodeParser.bindAddresses(program, values, blocks);
+            String first = GSON.toJson(program);
+            ProgramNodeParser.bindAddresses(program, values, blocks);
+            check(first.equals(GSON.toJson(program)), "indirect binding is idempotent");
+            JsonObject result = new JsonObject(); result.add("program", GSON.toJsonTree(program));
+            List<SignalExplorer.Reference> writers = SignalExplorer.index(Arrays.asList(program)).get(input.get("target").getAsString());
+            result.add("dependencies", GSON.toJsonTree(writers == null ? Collections.emptyList() : SignalExplorer.dependencies(writers)));
+            System.out.print(result); return;
+        }
         if (args.length > 0 && args[0].equals("packed-timer-symbols")) {
             timerInspection(); System.out.println("Packed timer member root export and writer binding passed"); return;
         }
@@ -215,6 +232,15 @@ public final class SignalApiTest {
             wait.setAccessible(true);
             check((Boolean) wait.invoke(new ApiServlet(() -> null), ready, 100L), "readiness polling bypasses full export");
             System.out.println("Machine export concurrency tests passed"); return;
+        }
+        if (args.length > 0 && args[0].equals("restored-writers")) {
+            JsonObject input = JsonParser.parseReader(new InputStreamReader(System.in, StandardCharsets.UTF_8)).getAsJsonObject();
+            Session session = new Session();
+            session.programNodes.add(GSON.fromJson(input.get("program"), ProgramNode.class));
+            Field field = Session.class.getDeclaredField("signalWriters"); field.setAccessible(true); field.set(session, null);
+            Map<String, Object> result = session.getMachineData();
+            check(field.get(session) != null, "restored transient writer index rebuilt");
+            System.out.print(GSON.toJson(result)); return;
         }
         if (args.length > 0 && args[0].equals("machine-locals")) {
             JsonObject input = JsonParser.parseReader(new InputStreamReader(System.in, StandardCharsets.UTF_8)).getAsJsonObject();

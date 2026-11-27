@@ -69,12 +69,15 @@ def main():
                 statements = network.get("Statements", {}).get("Statement", [])
                 for statement in statements if isinstance(statements, list) else [statements]:
                     token = statement.get("Token", {})
+                    if isinstance(token, list):
+                        token = token[0] if token else {}
                     opcode = token.get("@DispName") or ("KW:" + token["@Kw"] if token.get("@Kw") else None)
                     if opcode:
                         counts[opcode] += 1
             request = {"documents": documents, "name": name, "blockNumber": int(number), "relationId": 0}
             process = subprocess.run(
-                [args.java, "-cp", classpath, "SignalApiTest", "stl-normalize"],
+                [args.java, "-Dfile.encoding=UTF-8", "-Dstdout.encoding=UTF-8", "-Dstderr.encoding=UTF-8",
+                 "-cp", classpath, "SignalApiTest", "stl-normalize"],
                 input=json.dumps(request), text=True, encoding="utf-8", capture_output=True, check=True,
             )
             program = json.loads(process.stdout)

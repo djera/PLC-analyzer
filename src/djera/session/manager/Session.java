@@ -128,6 +128,7 @@ public class Session extends RealtimeSerializable implements Serializable, WebSt
             programs = new ArrayList<>(programNodes);
             values = new LinkedHashMap<>(flatList);
             deviceSnapshot = devices == null ? new ArrayList<>() : new ArrayList<>(devices);
+            if (signalWriters == null) signalWriters = SignalExplorer.index(programNodes);
             writerSnapshot = new LinkedHashMap<>(signalWriters);
         }
         Map<String, Object> result = new LinkedHashMap<>();
@@ -328,7 +329,8 @@ public class Session extends RealtimeSerializable implements Serializable, WebSt
     public synchronized CompletableFuture<Object> exploreSignal(DBValue value) {
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("ip", ip); result.put("memAddress", value.memAddress);
-        List<SignalExplorer.Reference> writers = signalWriters == null ? null : signalWriters.get(value.memAddress);
+        if (signalWriters == null) signalWriters = SignalExplorer.index(programNodes);
+        List<SignalExplorer.Reference> writers = signalWriters.get(value.memAddress);
         List<SignalExplorer.Reference> capturedWriters = writers == null ? Collections.emptyList()
                 : SignalExplorer.withTimerWriters(new ArrayList<>(writers), signalWriters);
         result.put("writers", capturedWriters);

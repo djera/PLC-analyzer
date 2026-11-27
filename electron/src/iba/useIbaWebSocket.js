@@ -250,7 +250,7 @@ export default function useIbaWebSocket() {
           if (message.clientUUID !== clientUUID || typeof message.ip !== 'string' || !message.ip.trim()) return;
           const { ip, data, dataType } = message;
           if (dataType === 'programs' && Array.isArray(data)) {
-            setProgramResponses((current) => ({ ...current, [ip]: { items: data, receivedAt: Date.now() } }));
+            setProgramResponses((current) => ({ ...current, [ip]: { items: data, receivedAt: Date.now(), addressBookReady: message.addressBookReady } }));
           } else if (dataType === 'session') {
             try {
               const session = decodeSessionData(data);

@@ -22,6 +22,7 @@ import java.util.regex.Pattern;
 import com.fasterxml.jackson.databind.JsonNode;
 
 import djera.analyzer.models.DBValue;
+import djera.analyzer.program.StlIndirectResolver;
 import djera.analyzer.models.DataBlock;
 import djera.analyzer.program.elements.ElementRegistry;
 import djera.analyzer.program.StlNormalizer;
@@ -166,6 +167,13 @@ public final class ProgramNodeParser {
                     element.pinDirections.putIfAbsent(pin.getKey(), pin.getValue());
                 for (Map.Entry<String, String> pin : callee.parameterTypes.entrySet())
                     element.pinTypes.putIfAbsent(pin.getKey(), pin.getValue());
+                for (ProgramNode.CallBinding binding : element.callBindings) {
+                    if (binding.direction == null) binding.direction = callee.parameterDirections.get(binding.formalName);
+                    if (binding.declaredType == null) binding.declaredType = callee.parameterTypes.get(binding.formalName);
+                    if (!"exact-symbol-reference".equals(binding.resolutionStatus)) continue;
+                    if (binding.direction != null) element.pinDirections.put(binding.formalName, binding.direction);
+                    if (binding.declaredType != null) element.pinTypes.put(binding.formalName, binding.declaredType);
+                }
             }
             if ("STL".equals(network.language)) {
                 indexSignalNames(program, network);
@@ -907,6 +915,7 @@ public final class ProgramNodeParser {
                 break;
             }
         }
+        StlIndirectResolver.bindAddresses(program, blocks);
     }
 
     private static String bindingName(String name) {

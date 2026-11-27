@@ -20,7 +20,7 @@ import LadderDiagram from './LadderDiagram';
 import { captureProgramSnapshot } from './captureProgramSnapshot';
 import { getIbaApiUrl } from './ibaApi';
 import { programBlockType } from './ladder.generated';
-import { findS5TimerWriters } from './s5TimerNavigation';
+import { findTimerWriters } from './timerNavigation';
 
 function SnapshotDetails({ snapshot, onRefresh, onClear, connected }) {
   const target = snapshot.nodes[snapshot.coilId];
@@ -113,6 +113,11 @@ export default function ProgramBlocks({ ip, schemaHash, responses, connected, pl
     }
   }, [response]);
   useEffect(() => {
+    if (!connected || pending || !response || programs.length || response.addressBookReady !== false) return undefined;
+    const retry = setTimeout(request, 3000);
+    return () => clearTimeout(retry);
+  }, [connected, pending, response, programs.length, request]);
+  useEffect(() => {
     if (!pending) return undefined;
     const timeout = setTimeout(() => {
       setPending(false);
@@ -138,8 +143,8 @@ export default function ProgramBlocks({ ip, schemaHash, responses, connected, pl
   const query = filter.trim().toLowerCase();
   const openTimer = (network, id) => {
     const symbol = selected.symbols?.[network.elements[id].operandRefs?.operand];
-    const writers = findS5TimerWriters(programs, symbol);
-    if (writers.length !== 1) { setError(writers.length ? 'Multiple S5 timer definitions found; inspect their writer networks.' : 'No S5 timer definition found in the loaded programs.'); return; }
+    const writers = findTimerWriters(programs, symbol);
+    if (writers.length !== 1) { setError(writers.length ? 'Multiple timer definitions found; inspect their writer networks.' : 'No timer definition found in the loaded programs.'); return; }
     setPendingTimer(writers[0]); setSnapshot(null); setSelectedId(writers[0].program.relationId);
   };
   useEffect(() => {
@@ -198,7 +203,7 @@ export default function ProgramBlocks({ ip, schemaHash, responses, connected, pl
           {!pending && !visible.length && (
             <TableRow>
               <TableCell colSpan={4} sx={{ py: 3, color: 'text.secondary' }}>
-                {query ? 'No matching program blocks.' : 'No program blocks loaded. Read the PLC address book, then refresh.'}
+                {query ? 'No matching program blocks.' : response?.addressBookReady === false ? 'Reading the PLC address book. Program blocks will refresh automatically.' : 'No decoded program blocks were returned. Refresh after reading the PLC address book.'}
               </TableCell>
             </TableRow>
           )}
