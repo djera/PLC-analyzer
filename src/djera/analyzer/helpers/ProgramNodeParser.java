@@ -638,13 +638,14 @@ public final class ProgramNodeParser {
             switch (type) {
                 case BOOL: case BYTE: case WORD: case DWORD:
                 case INT: case DINT: case LINT: case USINT: case UINT: case UDINT: case ULINT:
-                case REAL: case LREAL: return type;
+                case REAL: case LREAL: case STRING: return type;
                 default: return null;
             }
         } catch (IllegalArgumentException e) { return null; }
     }
 
     private static String sizePrefix(DBValue.DBValueType type) {
+        if (type == DBValue.DBValueType.STRING) return "B";
         int size = type.getSizeInBytes();
         return size == 1 ? "B" : size == 2 ? "W" : size == 4 ? "D" : "U";
     }
@@ -830,6 +831,9 @@ public final class ProgramNodeParser {
             symbol.memAddress = address.isEmpty() || ambiguous.contains(key) ? null : addresses.get(key);
             if (optimizedAddresses.containsKey(symbol.memAddress)) symbol.address = optimizedAddresses.get(symbol.memAddress);
         }
+        Map<String, Integer> stringLengths = new LinkedHashMap<>();
+        for (DBValue value : values) if (value.stringMaxLength != null) stringLengths.put(value.memAddress, value.stringMaxLength);
+        for (Symbol symbol : program.symbols.values()) symbol.stringMaxLength = stringLengths.get(symbol.memAddress);
     }
 
     private static String bindingName(String name) {

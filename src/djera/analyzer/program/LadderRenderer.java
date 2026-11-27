@@ -8,6 +8,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.regex.Pattern;
 import java.util.regex.Matcher;
+import djera.analyzer.program.elements.instructions.SMoveElement;
 
 import com.google.gson.*;
 
@@ -143,9 +144,11 @@ public final class LadderRenderer {
         return value.replaceAll(Pattern.quote(name) + "(?![A-Za-z0-9_])", Matcher.quoteReplacement(replacement));
     }
 
+    private static int stringCapacity(String type) { return SMoveElement.capacity(type); }
+
     // @js-begin
     public static boolean assignmentInstruction(String instruction) {
-        return eq(instruction, "MOVE") || eq(instruction, "ADD") || eq(instruction, "SUB") || eq(instruction, "MUL")
+        return eq(instruction, "S_MOVE") || eq(instruction, "MOVE") || eq(instruction, "ADD") || eq(instruction, "SUB") || eq(instruction, "MUL")
             || eq(instruction, "DIV") || eq(instruction, "ABS") || eq(instruction, "FLOOR") || eq(instruction, "INC") || eq(instruction, "DEC")
             || eq(instruction, "LIMIT");
     }
@@ -159,7 +162,7 @@ public final class LadderRenderer {
         JsonObject result = object(); String name = normalized(type);
         try {
             JsonArray operands = array();
-            if (eq(instruction, "MOVE") || eq(instruction, "ABS") || eq(instruction, "FLOOR")) {
+            if (eq(instruction, "S_MOVE") || eq(instruction, "MOVE") || eq(instruction, "ABS") || eq(instruction, "FLOOR")) {
                 if (!has(values, "in") || eq(text(values, "in"), "UNKNOWN")) fail("Input is unavailable");
                 add(operands, text(values, "in"));
             } else if (eq(instruction, "INC") || eq(instruction, "DEC")) {
@@ -180,7 +183,10 @@ public final class LadderRenderer {
                 }
                 if (length(operands) < 2) fail("Two numeric inputs are required");
             }
-            if (eq(instruction, "MOVE")) {
+            if (eq(instruction, "S_MOVE")) {
+                String value = string(operands.get(0));
+                put(result, "value", slice(value, 0, stringCapacity(type)));
+            } else if (eq(instruction, "MOVE")) {
                 String value = string(operands.get(0));
                 if (eq(name, "bool")) {
                     if (eq(valueState(value), "UNKNOWN")) fail("Boolean input is unavailable");
@@ -231,6 +237,15 @@ public final class LadderRenderer {
     }
 
     public static String assignmentType(JsonObject program, JsonObject element) {
+        if (eq(text(element, "instruction"), "S_MOVE")) {
+            for (String pin : keys(child(element, "operandRefs"))) if (writesOperand(element, pin)) {
+                JsonObject symbol = child(child(program, "symbols"), text(child(element, "operandRefs"), pin));
+                String type = text(symbol, "type"); if (eq(type, "")) type = "STRING";
+                if (has(symbol, "stringMaxLength")) return "STRING[" + numeric(number(symbol, "stringMaxLength")) + "]";
+                return type;
+            }
+            return "STRING";
+        }
         for (String key : parts("DestType|SrcType|Type", "|")) if (!eq(text(child(element, "templateValues"), key), "")) return text(child(element, "templateValues"), key);
         for (String pin : keys(child(element, "operandRefs"))) {
             if (!writesOperand(element, pin)) continue;
@@ -284,7 +299,9 @@ public final class LadderRenderer {
                     && (eq(text(element, "kind"), "CONTACT") || eq(text(element, "kind"), "COIL") || eq(normalized(text(child(element, "pinTypes"), pin)), "bool"))) bool = true;
             }
             JsonObject stored = object(); put(stored, "state", "OFF");
-            if (bool) put(stored, "value", false); else put(stored, "value", "0");
+            String localType = normalized(text(child(child(program, "symbols"), ref), "type"));
+            if (localType.startsWith("string") || localType.startsWith("wstring")) { put(stored, "value", ""); put(stored, "state", "UNKNOWN"); }
+            else if (bool) put(stored, "value", false); else put(stored, "value", "0");
             put(stored, "assumed", true); put(stored, "source", "Assumed local initialization (FALSE/0)");
             put(stored, "sourceElementId", ""); put(stored, "sourceNetworkRefId", ""); put(stored, "lastUpdateTime", capturedAt);
             put(memory, key, stored);

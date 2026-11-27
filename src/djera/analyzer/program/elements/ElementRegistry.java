@@ -124,6 +124,8 @@ public final class ElementRegistry {
         FACTORIES.put("FRAC", FracElement::new);
         FACTORIES.put("EXPT", ExptElement::new);
         FACTORIES.put("MOVE", MoveElement::new);
+        FACTORIES.put("S_Move", SMoveElement::new);
+        FACTORIES.put("S_MOVE", SMoveElement::new);
         FACTORIES.put("Deserialize", DeserializeElement::new);
         FACTORIES.put("Serialize", SerializeElement::new);
         FACTORIES.put("MOVE_BLK", MoveBlkElement::new);

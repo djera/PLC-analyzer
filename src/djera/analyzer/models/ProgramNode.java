@@ -30,6 +30,7 @@ public final class ProgramNode implements Serializable {
         public boolean failSafe;
         public String type;
         public String typeRid;
+        public Integer stringMaxLength;
         public String accessKind;
         public String declaredName;
         public String constantValue;

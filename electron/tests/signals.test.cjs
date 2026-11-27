@@ -578,6 +578,24 @@ test('multiSignalTrace names mode resolves qualified paths, escaped quotes and g
   assert.match(run(java('java'),[...javaOptions,'-cp',classpath,'SignalApiTest','named-batch']),/Named multi-trace lookup, readings, aliases, validation and cancellation passed/);
 });
 
+test('S_Move alias copies strings and binds destination capacity', () => {
+  assert.match(run(java('java'),[...javaOptions,'-cp',classpath,'SignalApiTest','string-move']),/S_Move parser, binding and runtime tests passed/);
+});
+
+test('S_MOVE Java and browser snapshots copy strings and preserve disabled destinations', () => {
+  const input=fixture();input.program.networks=[input.network];
+  input.program.symbols.text={name:'#text',scope:'Local',type:'STRING',stringMaxLength:5};
+  input.program.symbols.literal={name:'source',scope:'Constant',type:'STRING',constantValue:'Hello <world>'};
+  const move=input.network.elements['20'];move.kind='FUNCTION';move.gate='S_Move';move.instruction='S_MOVE';
+  move.operandRefs={IN:'literal',OUT:'text'};move.pinDirections={IN:'INPUT',OUT:'OUTPUT',EN:'INPUT',ENO:'OUTPUT'};
+  move.powerInputs=['EN'];move.powerOutputs=['ENO'];move.incoming[0].toPin='EN';move.outgoing[0].fromPin='ENO';
+  let result=compare(input).snapshot;assert.equal(result.localValues['#text'].value,'Hello');
+  assert.equal(result.nodes['20'].dataOutputs.OUT,'Hello');
+  input.program.symbols.literal.constantValue='';result=compare(input).snapshot;assert.equal(result.localValues['#text'].value,'');
+  move.incoming=[];move.operandRefs.EN='b';input.program.symbols.literal.constantValue='new';result=compare(input).snapshot;
+  assert.equal(result.localValues['#text'].value,'');assert.equal(result.nodes['20'].output,'OFF');
+});
+
 test('SD SF and NContact exported aliases and native semantics', () => {
   assert.match(run(java('java'),[...javaOptions,'-cp',classpath,'SignalApiTest','legacy-instructions']),/SD SF NContact parser and runtime tests passed/);
 });

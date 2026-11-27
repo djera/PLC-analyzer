@@ -62,6 +62,14 @@ const orBits = (first, second, width) => {
 const localPattern = name => name.replace(/[|\\{}()[\]^$+*?.]/g, '\\$&') + '(?![A-Za-z0-9_])';
 const localToken = (value,name) => new RegExp(localPattern(name)).test(value);
 const replaceLocalToken = (value,name,replacement) => value.replace(new RegExp(localPattern(name),'g'), () => replacement);
+const stringCapacity = type => {
+  const match = /^(W?STRING)(?:\[([0-9]+)\])?$/.exec(type.trim().toUpperCase());
+  if (!match) throw new Error('S_MOVE requires STRING or WSTRING');
+  const maximum = match[1] === 'WSTRING' ? 65534 : 254;
+  const length = match[2] === undefined ? maximum : Number(match[2]);
+  if (length < 1 || length > maximum) throw new Error('Invalid string capacity');
+  return length;
+};
 const orderedNetworks = program => [...list(program, 'networks')].sort((a,b) => number(a,'position') - number(b,'position'));
 const integerOperation = (operation, values, type) => {
   const name = normalized(type);
@@ -102,7 +110,7 @@ const integerComparison = (first, second, operator, type) => {
 };
 
     export function assignmentInstruction(instruction) {
-        return eq(instruction, "MOVE") || eq(instruction, "ADD") || eq(instruction, "SUB") || eq(instruction, "MUL")
+        return eq(instruction, "S_MOVE") || eq(instruction, "MOVE") || eq(instruction, "ADD") || eq(instruction, "SUB") || eq(instruction, "MUL")
             || eq(instruction, "DIV") || eq(instruction, "ABS") || eq(instruction, "FLOOR") || eq(instruction, "INC") || eq(instruction, "DEC")
             || eq(instruction, "LIMIT");
     }
@@ -116,7 +124,7 @@ const integerComparison = (first, second, operator, type) => {
         let result = object(); let name = normalized(type);
         try {
             let operands = array();
-            if (eq(instruction, "MOVE") || eq(instruction, "ABS") || eq(instruction, "FLOOR")) {
+            if (eq(instruction, "S_MOVE") || eq(instruction, "MOVE") || eq(instruction, "ABS") || eq(instruction, "FLOOR")) {
                 if (!has(values, "in") || eq(text(values, "in"), "UNKNOWN")) fail("Input is unavailable");
                 add(operands, text(values, "in"));
             } else if (eq(instruction, "INC") || eq(instruction, "DEC")) {
@@ -137,7 +145,10 @@ const integerComparison = (first, second, operator, type) => {
                 }
                 if (length(operands) < 2) fail("Two numeric inputs are required");
             }
-            if (eq(instruction, "MOVE")) {
+            if (eq(instruction, "S_MOVE")) {
+                let value = string(operands[0]);
+                put(result, "value", slice(value, 0, stringCapacity(type)));
+            } else if (eq(instruction, "MOVE")) {
                 let value = string(operands[0]);
                 if (eq(name, "bool")) {
                     if (eq(valueState(value), "UNKNOWN")) fail("Boolean input is unavailable");
@@ -188,6 +199,15 @@ const integerComparison = (first, second, operator, type) => {
     }
 
     export function assignmentType(program, element) {
+        if (eq(text(element, "instruction"), "S_MOVE")) {
+            for (const pin of keys(child(element, "operandRefs"))) if (writesOperand(element, pin)) {
+                let symbol = child(child(program, "symbols"), text(child(element, "operandRefs"), pin));
+                let type = text(symbol, "type"); if (eq(type, "")) type = "STRING";
+                if (has(symbol, "stringMaxLength")) return "STRING[" + numeric(number(symbol, "stringMaxLength")) + "]";
+                return type;
+            }
+            return "STRING";
+        }
         for (const key of parts("DestType|SrcType|Type", "|")) if (!eq(text(child(element, "templateValues"), key), "")) return text(child(element, "templateValues"), key);
         for (const pin of keys(child(element, "operandRefs"))) {
             if (!writesOperand(element, pin)) continue;
@@ -241,7 +261,9 @@ const integerComparison = (first, second, operator, type) => {
                     && (eq(text(element, "kind"), "CONTACT") || eq(text(element, "kind"), "COIL") || eq(normalized(text(child(element, "pinTypes"), pin)), "bool"))) bool = true;
             }
             let stored = object(); put(stored, "state", "OFF");
-            if (bool) put(stored, "value", false); else put(stored, "value", "0");
+            let localType = normalized(text(child(child(program, "symbols"), ref), "type"));
+            if (localType.startsWith("string") || localType.startsWith("wstring")) { put(stored, "value", ""); put(stored, "state", "UNKNOWN"); }
+            else if (bool) put(stored, "value", false); else put(stored, "value", "0");
             put(stored, "assumed", true); put(stored, "source", "Assumed local initialization (FALSE/0)");
             put(stored, "sourceElementId", ""); put(stored, "sourceNetworkRefId", ""); put(stored, "lastUpdateTime", capturedAt);
             put(memory, key, stored);

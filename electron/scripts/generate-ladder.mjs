@@ -84,6 +84,14 @@ const orBits = (first, second, width) => {
 const localPattern = name => name.replace(/[|\\{}()[\]^$+*?.]/g, '\\$&') + '(?![A-Za-z0-9_])';
 const localToken = (value,name) => new RegExp(localPattern(name)).test(value);
 const replaceLocalToken = (value,name,replacement) => value.replace(new RegExp(localPattern(name),'g'), () => replacement);
+const stringCapacity = type => {
+  const match = /^(W?STRING)(?:\[([0-9]+)\])?$/.exec(type.trim().toUpperCase());
+  if (!match) throw new Error('S_MOVE requires STRING or WSTRING');
+  const maximum = match[1] === 'WSTRING' ? 65534 : 254;
+  const length = match[2] === undefined ? maximum : Number(match[2]);
+  if (length < 1 || length > maximum) throw new Error('Invalid string capacity');
+  return length;
+};
 const orderedNetworks = program => [...list(program, 'networks')].sort((a,b) => number(a,'position') - number(b,'position'));
 const integerOperation = (operation, values, type) => {
   const name = normalized(type);

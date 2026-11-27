@@ -36,6 +36,9 @@ public final class SignalApiTest {
         if (args.length > 0 && args[0].equals("retained-db")) {
             retainedDb(); System.out.println("DB97 HW_IO discovery, retained and volatile member routing, inheritance and standard/direct regressions passed"); return;
         }
+        if (args.length > 0 && args[0].equals("string-move")) {
+            stringMove(); System.out.println("S_Move parser, binding and runtime tests passed"); return;
+        }
         if (args.length > 0 && args[0].equals("legacy-instructions")) {
             legacyInstructions(); System.out.println("SD SF NContact parser and runtime tests passed"); return;
         }
@@ -192,6 +195,29 @@ public final class SignalApiTest {
         packet.write(new byte[]{0x72,3,(byte)(length>>>8),(byte)length,0});
         packet.write(body);
         return S7CommPlusPacket.parseS7CommPlus(packet.toByteArray());
+    }
+
+    private static void stringMove() throws Exception {
+        ObjectMapper mapper = new ObjectMapper();
+        ObjectNode document = mapper.createObjectNode();
+        ObjectNode network = document.putObject("Network"); network.put("@Lang", "LAD_CLASSIC");
+        network.putObject("FlgNet").putObject("Parts").putObject("Part").put("@Gate", "S_Move").put("@UId", "test");
+        ProgramNode.Element parsed = ProgramNodeParser.parse(Collections.singletonList(document), "test", 1, 1).networks.get(0).elements.get("test");
+        check(parsed.kind == ProgramNode.ElementKind.FUNCTION && parsed.instruction.equals("S_MOVE") && parsed.logicImplemented,
+            "S_Move exported alias resolves");
+        Element move = ElementRegistry.create("S_Move"); move.setInput("EN", true); move.setInput("IN", "Hello world");
+        move.outputs.get("OUT").type = "STRING[5]";
+        check(move.tick().status == TickResult.Status.OK && move.getOutput("OUT").equals("Hello"), "copy truncated to destination capacity");
+        move.setInput("IN", ""); move.tick(); check(move.getOutput("OUT").equals(""), "empty string copied");
+        move.setInput("EN", false); move.setInput("IN", "new");
+        check(move.tick().status == TickResult.Status.DISABLED && move.getOutput("OUT").equals(""), "disabled copy retains destination");
+        ProgramNode program = new ProgramNode(); ProgramNode.Symbol symbol = new ProgramNode.Symbol();
+        symbol.name = "DB.Label"; symbol.type = "String"; symbol.address = ""; program.symbols.put("text", symbol);
+        DBValue value = new DBValue(); value.name = "Label"; value.type = DBValue.DBValueType.STRING; value.readable = true;
+        value.memAddress = "8A0E0001-0001"; value.offset = "DB1.DBB0"; value.stringMaxLength = 5;
+        DataBlock block = new DataBlock(1, "DB", new ArrayList<>(Arrays.asList(value)), 0x8a0e0001L);
+        ProgramNodeParser.bindAddresses(program, Arrays.asList(value), Arrays.asList(block));
+        check(value.memAddress.equals(symbol.memAddress) && symbol.stringMaxLength == 5, "STRING address and capacity binding");
     }
 
     private static void legacyInstructions() throws Exception {
