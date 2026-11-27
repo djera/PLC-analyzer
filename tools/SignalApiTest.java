@@ -968,7 +968,12 @@ public final class SignalApiTest {
         java.nio.ByteBuffer.wrap(provisional).order(java.nio.ByteOrder.LITTLE_ENDIAN).putInt(8, -1000);
         known = response(); known.rootObject.add(new S7CommPlusPacket.Attribute(1, new S7CommPlusPacket.BlobValue(0, provisional)));
         session.captureTimerInspection(timer, known);
-        check(fields.get(0).actualValue.equals("true") && fields.get(2).actualValue.equals("false") && fields.get(1).actualValue.equals("-1000"), "bits are independent and TIME remains signed");
+        check(fields.get(0).actualValue.equals("true") && fields.get(2).actualValue.equals("true") && fields.get(1).actualValue.equals("-1000"), "provisional Q follows IN and TIME remains signed");
+        provisional[16] = 4; // Candidate Q bit set while IN is clear.
+        known = response(); known.rootObject.add(new S7CommPlusPacket.Attribute(1, new S7CommPlusPacket.BlobValue(0, provisional)));
+        session.captureTimerInspection(timer, known);
+        check(fields.get(0).actualValue.equals("false") && fields.get(2).actualValue.equals("false"), "provisional Q follows false IN regardless of candidate Q bit");
+        check(Arrays.equals(provisional, ((S7CommPlusPacket.BlobValue)known.rootObject.attributes.get(0).value).getValue()), "Q override preserves raw payload");
         session.captureTimerInspection(timer, packet);
         check(Boolean.TRUE.equals(block.optimized), "direct unclassified blob preserves the previously established DB layout");
         check(fields.get(0).actualValue.isEmpty() && fields.get(1).lastUpdateTime == 0, "unsupported payload clears stale provisional readings and retains raw capture");

@@ -17,7 +17,8 @@ public final class IecTimerInspection {
         layout.put("name", "IEC_TIMER provisional v1"); layout.put("headerBytes", HEADER_BYTES);
         layout.put("offsetOrigin", "after header"); layout.put("byteOrder", "LITTLE_ENDIAN");
         layout.put("PT", PT_OFFSET); layout.put("ET", ET_OFFSET); layout.put("flagsByte", FLAGS_OFFSET);
-        layout.put("IN_bit", IN_BIT); layout.put("Q_bit", Q_BIT); layout.put("timeUnit", "milliseconds");
+        layout.put("IN_bit", IN_BIT); layout.put("Q_bit", IN_BIT); layout.put("Q_source", "IN (provisional override)");
+        layout.put("raw_Q_bit", Q_BIT); layout.put("timeUnit", "milliseconds");
         result.put("layout", layout);
         S7CommPlusPacket.BlobValue blob = null;
         if (response instanceof S7CommPlusPacket.BlobValue) blob = (S7CommPlusPacket.BlobValue)response;
@@ -36,7 +37,7 @@ public final class IecTimerInspection {
         Map<String, String> values = new LinkedHashMap<>();
         values.put("IN", Boolean.toString((flags & (1 << IN_BIT)) != 0));
         values.put("PT", Integer.toString(data.getInt(HEADER_BYTES + PT_OFFSET)));
-        values.put("Q", Boolean.toString((flags & (1 << Q_BIT)) != 0));
+        values.put("Q", values.get("IN")); // Provisional override; raw bytes remain unchanged.
         values.put("ET", Integer.toString(data.getInt(HEADER_BYTES + ET_OFFSET)));
         result.put("status", "PROVISIONAL"); result.put("values", values);
         return result;
