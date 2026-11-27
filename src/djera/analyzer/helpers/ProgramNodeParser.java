@@ -636,7 +636,8 @@ public final class ProgramNodeParser {
         String instruction = element.instruction == null ? "" : element.instruction;
         if (element.kind == ElementKind.CONTACT || element.kind == ElementKind.COIL || element.kind == ElementKind.OR || element.kind == ElementKind.NOT) {
             element.powerInputs.add("in"); element.powerOutputs.add("out");
-            if ("--|N|--".equals(instruction)) {
+            // Both edge-contact polarities use pre for rung power in CPU wires.
+            if ("--|P|--".equals(instruction) || "--|N|--".equals(instruction)) {
                 element.pinAliases.put("operand", "<Operand1>");
                 element.pinAliases.put("bit", "<Operand2>");
                 element.pinAliases.put("pre", "in");
