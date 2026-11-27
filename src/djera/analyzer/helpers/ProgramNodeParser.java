@@ -583,15 +583,25 @@ public final class ProgramNodeParser {
             if ("--|N|--".equals(instruction)) {
                 element.pinAliases.put("operand", "<Operand1>");
                 element.pinAliases.put("bit", "<Operand2>");
+                element.pinAliases.put("pre", "in");
             }
             if ("RCoil".equals(element.gate) || "SCoil".equals(element.gate)) {
                 element.pinAliases.put("<Operand>", "operand");
                 element.pinDirections.put("operand", "OUTPUT");
             }
         } else if ("SD".equals(instruction) || "SF".equals(instruction) || "SP".equals(instruction)) {
-            element.powerInputs.add("in"); element.powerOutputs.add("out");
+            element.powerInputs.add("in");
+            if (element.gate.startsWith("---(")) element.powerOutputs.add("out");
+            else element.pinDirections.remove("out");
             element.pinAliases.put("operand", "<Operand2>");
             element.pinAliases.put("tv", "<Operand1>");
+            element.pinAliases.put("s", "in");
+            element.pinAliases.put("timer", "<Operand2>");
+            element.pinAliases.put("r", "R");
+            element.pinAliases.put("q", "Q");
+            element.pinAliases.put("rt", "BI");
+            element.pinAliases.put("rtbcd", "BCD");
+            element.powerInputs.add("R"); element.powerOutputs.add("Q");
         } else if ("OUT_RANGE".equals(instruction) || "IN_RANGE".equals(instruction)) {
             element.pinAliases.put("pre", "Box input");
             element.pinAliases.put("in", "VAL");

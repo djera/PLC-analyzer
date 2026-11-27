@@ -433,3 +433,5 @@ NContact renders as `--|N|--` and emits a pulse for a falling edge with incoming
 Exported `S_Move` gates map to `S_MOVE` string assignment. Copies honor declared or address-book destination capacity (STRING defaults to 254), truncate longer inputs, and retain destination storage when disabled. Local STRING/WSTRING values provisionally start empty. STRING symbol binding includes destination maximum-length metadata.
 
 `Shr`/`SHR` shifts IN right by N bits. Unsigned and bit-string types use zero fill; signed integers use sign extension. Counts at or above the width are clamped to the type width, and 64-bit values retain exact precision. Disabled shifts retain the previous destination.
+
+S5 box gates Sd/Sf/Sp use exported S (start), R (reset), TV (preset), TIMER (instance), Q (status), RT and RTBCD pins. These map to explicit input/output directions and power connections; Q flow is separate from start input flow. NContact exports its power input as `pre`, which maps to the contact input.

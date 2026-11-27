@@ -37,6 +37,35 @@ public final class SignalApiTest {
         if (args.length > 0 && args[0].equals("retained-db")) {
             retainedDb(); System.out.println("DB97 HW_IO discovery, retained and volatile member routing, inheritance and standard/direct regressions passed"); return;
         }
+        if (args.length > 0 && args[0].equals("timer-pin-wiring")) {
+            String json = "{\"Network\":{\"@Lang\":\"LAD_CLASSIC\",\"FlgNet\":{\"Parts\":{\"Part\":[{\"@Gate\":\"Contact\",\"@UId\":\"1\"},{\"@Gate\":\"Sd\",\"@UId\":\"2\"},{\"@Gate\":\"NContact\",\"@UId\":\"3\"},{\"@Gate\":\"Coil\",\"@UId\":\"4\"}]},\"Wires\":{\"Wire\":[{\"@UId\":\"p\",\"Powerrail\":\"\",\"PCon\":{\"@UId\":\"1\",\"@PinName\":\"in\"}},{\"@UId\":\"s\",\"PCon\":[{\"@UId\":\"1\",\"@PinName\":\"out\"},{\"@UId\":\"2\",\"@PinName\":\"s\"}]},{\"@UId\":\"q\",\"PCon\":[{\"@UId\":\"2\",\"@PinName\":\"q\"},{\"@UId\":\"3\",\"@PinName\":\"pre\"}]},{\"@UId\":\"n\",\"PCon\":[{\"@UId\":\"3\",\"@PinName\":\"out\"},{\"@UId\":\"4\",\"@PinName\":\"in\"}]}]}}}}";
+            ProgramNode program = ProgramNodeParser.parse(Collections.singletonList(new ObjectMapper().readTree(json)), "wiring", 1, 1);
+            ProgramNode.Network network = program.networks.get(0);
+            check(network.elements.get("2").incoming.stream().anyMatch(edge -> edge.fromElementId.equals("1") && edge.toPin.equals("in")), "s connects to timer start");
+            check(network.elements.get("3").incoming.stream().anyMatch(edge -> edge.fromElementId.equals("2") && edge.fromPin.equals("Q") && edge.toPin.equals("in")), "q connects to NContact pre");
+            check(network.elements.get("4").incoming.stream().anyMatch(edge -> edge.fromElementId.equals("3")), "downstream branch retained");
+            System.out.println("Timer S Q and NContact pre wiring tests passed"); return;
+        }
+        if (args.length > 0 && args[0].equals("recent-gate-audit")) {
+            JsonObject examples = JsonParser.parseReader(new InputStreamReader(System.in, StandardCharsets.UTF_8)).getAsJsonObject();
+            ObjectMapper mapper = new ObjectMapper();
+            for (Map.Entry<String, JsonElement> example : examples.entrySet()) {
+                JsonObject source = example.getValue().getAsJsonObject();
+                ProgramNode program = ProgramNodeParser.parse(Collections.singletonList(mapper.readTree(source.get("document").toString())), "audit", 1, 1);
+                String id = source.getAsJsonObject("gate").get("@UId").getAsString();
+                ProgramNode.Network network = program.networks.stream().filter(n -> n.elements.containsKey(id)).findFirst().get();
+                ProgramNode.Element element = network.elements.get(id);
+                check(element.kind != ProgramNode.ElementKind.UNKNOWN, "known gate " + example.getKey());
+                for (ProgramNode.Wire wire : network.wires) for (ProgramNode.Pin pin : wire.pins) {
+                    if (pin.kind == ProgramNode.PinKind.ELEMENT && pin.nodeId.equals(id))
+                        check(element.pinDirections.containsKey(pin.name) || pin.name.equals("in") || pin.name.equals("out"),
+                            "discovered pin not defined: " + example.getKey() + " " + pin.name);
+                }
+                check(!element.incoming.isEmpty(), "power reaches " + example.getKey());
+                System.out.println(example.getKey() + " pins=" + element.pinDirections.keySet() + " incoming=" + element.incoming.size() + " outgoing=" + element.outgoing.size());
+            }
+            return;
+        }
         if (args.length > 0 && args[0].equals("shift-right")) {
             ObjectMapper mapper = new ObjectMapper(); ObjectNode document = mapper.createObjectNode();
             ObjectNode network = document.putObject("Network"); network.put("@Lang", "LAD_CLASSIC");
@@ -264,7 +293,7 @@ public final class SignalApiTest {
             network.putObject("FlgNet").putObject("Parts").putObject("Part").put("@Gate", gate).put("@UId", "test");
             ProgramNode.Element parsed = ProgramNodeParser.parse(Collections.singletonList(document), gate, 1, 1).networks.get(0).elements.get("test");
             check(parsed.kind != ProgramNode.ElementKind.UNKNOWN && parsed.logicImplemented, "exported gate recognized: " + gate);
-            check(parsed.powerInputs.contains("in") && parsed.powerOutputs.contains("out"), "power pins retained: " + gate);
+            check(parsed.powerInputs.contains("in") && parsed.powerOutputs.contains(gate.equals("NContact") ? "out" : "Q"), "power pins retained: " + gate);
             if (gate.equals("NContact")) check(parsed.kind == ProgramNode.ElementKind.CONTACT, "NContact contact classification");
         }
         Element n = ElementRegistry.create("NContact");
@@ -288,6 +317,8 @@ public final class SignalApiTest {
         sf.setInput("in", false); sf.tick(); check(sf.getOutput("Q").equals(true), "SF holds on falling edge");
         clock.set(199); sf.tick(); check(sf.getOutput("Q").equals(true), "SF still waiting");
         clock.set(200); sf.tick(); check(sf.getOutput("Q").equals(false), "SF expires");
+        sf.setInput("in", true); sf.tick(); sf.setInput("R", true); sf.tick();
+        check(sf.getOutput("Q").equals(false) && sf.getOutput("BI").equals(0), "reset overrides active SF start and clears remaining time");
         sd.setInput("<Operand1>", 0x1a); check(sd.tick().status == TickResult.Status.INVALID_INPUT, "invalid S5TIME rejected");
     }
 

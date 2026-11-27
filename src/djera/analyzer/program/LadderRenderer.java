@@ -832,6 +832,7 @@ public final class LadderRenderer {
     }
 
     public static String outputPower(JsonObject node, String pin) {
+        if (eq(pinName(pin), "q") && has(child(node, "timer"), "Q")) return text(child(node, "timer"), "Q");
         for (String name : keys(child(node, "powerOutputs")))
             if (eq(pinName(name), pinName(pin))) return text(child(node, "powerOutputs"), name);
         return has(node, "output") ? text(node, "output") : "UNKNOWN";
@@ -936,6 +937,15 @@ public final class LadderRenderer {
         else if (s5Timer(element)) {
             boolean offDelay = eq(text(element, "instruction"), "SF") || eq(text(element, "gate"), "Sf")
                 || eq(text(element, "instruction"), "---( SF )");
+            String start = "UNKNOWN"; String reset = "OFF";
+            for (String pin : keys(pinStates)) {
+                String canonical = pinName(canonicalPin(element, pin));
+                if (eq(canonical, "in")) start = any(list(pinStates, pin));
+                if (eq(canonical, "r")) reset = any(list(pinStates, pin));
+            }
+            if (has(dataValues, "in")) start = valueState(text(dataValues, "in"));
+            if (has(dataValues, "r")) reset = valueState(text(dataValues, "r"));
+            input = start;
             String q = "UNKNOWN";
             for (String pin : keys(child(element, "operandRefs"))) {
                 String canonical = pinName(canonicalPin(element, pin));
@@ -946,7 +956,10 @@ public final class LadderRenderer {
             }
             if (!offDelay && eq(input, "OFF")) q = "OFF";
             if (offDelay && eq(input, "ON")) q = "ON";
+            if (eq(reset, "ON")) q = "OFF";
+            else if (eq(reset, "UNKNOWN") && !eq(q, "OFF")) q = "UNKNOWN";
             output = input; condition = q;
+            put(calculation, "reset", reset);
             put(calculation, "status", eq(q, "UNKNOWN") ? "UNKNOWN" : "OBSERVED");
             put(calculation, "output", q); put(calculation, "Q", q);
             put(calculation, "reason", "S5 timer start preserves rung power; Q requires a Boolean timer-status reading or timing history.");
@@ -1104,6 +1117,7 @@ public final class LadderRenderer {
             put(node, "timer", calculation); JsonObject timerOutputs = object();
             String q = text(calculation, "Q");
             if (eq(q, "UNKNOWN")) put(timerOutputs, "Q", "UNKNOWN"); else put(timerOutputs, "Q", eq(q, "ON"));
+            put(timerOutputs, "BI", "UNKNOWN"); put(timerOutputs, "BCD", "UNKNOWN");
             put(node, "dataOutputs", timerOutputs);
         }
         if (packedTimer(element)) {
@@ -1582,6 +1596,7 @@ public final class LadderRenderer {
                 String pinStroke = flag(pin, "power") ? side < 0 ? inputStroke : stroke : "#e49a16";
                 if (flag(pin, "power") && side > 0) pinStroke = wireColor(outputPower(node, text(pin, "name")));
                 if (flag(pin, "power") && side < 0 && eq(pinName(text(pin, "name")), "en") && has(node, "enableInput")) pinStroke = wireColor(text(node, "enableInput"));
+                if (side < 0 && s5Timer(element) && eq(pinName(text(pin, "name")), "r")) pinStroke = wireColor(text(calculation, "reset"));
                 if (side < 0 && flag(pin, "power") && (eq(text(element, "instruction"), "SR") || eq(text(element, "instruction"), "RS"))) {
                     pinStroke = wireColor("UNKNOWN");
                     for (String inputPin : keys(child(node, "inputStates"))) if (eq(pinName(inputPin), pinName(text(pin, "name")))) pinStroke = wireColor(any(list(child(node, "inputStates"), inputPin)));
@@ -1590,6 +1605,11 @@ public final class LadderRenderer {
                 svg += "<g transform=\"translate(0," + numeric(y) + ")\"><title>" + escape(text(pin, "name") + ": " + join(list(pin, "connections"), "; ")) + "</title>";
                 svg += "<line x1=\"" + numeric(x) + "\" x2=\"" + numeric(x + side * 18) + "\" stroke-width=\"1.5\"" + wireStyle(pinStroke) + "/>";
                 String label = eq(text(pin, "direction"), "IN_OUT") ? "↔ " + text(pin, "name") : text(pin, "name");
+                if (s5Timer(element)) {
+                    String name = pinName(text(pin, "name"));
+                    label = eq(name, "in") ? "S" : eq(name, "operand1") ? "TV" : eq(name, "operand2") ? "TIMER"
+                        : eq(name, "bi") ? "RT" : eq(name, "bcd") ? "RTBCD" : text(pin, "name");
+                }
                 if (eq(normalized(label), "box input") || eq(normalized(label), "box output")) label = "";
                 svg += svgText(x - side * 5, 4, side < 0 ? "start" : "end", flag(pin, "power") ? pinStroke : "#15212b", 10, label);
                 if (!flag(pin, "power")) {

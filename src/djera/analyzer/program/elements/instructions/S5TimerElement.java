@@ -17,7 +17,10 @@ abstract class S5TimerElement extends Element {
             new PinDefinition("<Operand2>", PinDefinition.Direction.IN_OUT, "TIMER"),
             new PinDefinition("in", PinDefinition.Direction.INPUT, "BOOL"),
             new PinDefinition("out", PinDefinition.Direction.OUTPUT, "BOOL"),
-            new PinDefinition("Q", PinDefinition.Direction.OUTPUT, "BOOL"));
+            new PinDefinition("Q", PinDefinition.Direction.OUTPUT, "BOOL"),
+            new PinDefinition("R", PinDefinition.Direction.INPUT, "BOOL"),
+            new PinDefinition("BI", PinDefinition.Direction.OUTPUT, "WORD"),
+            new PinDefinition("BCD", PinDefinition.Direction.OUTPUT, "WORD"));
         this.offDelay = offDelay;
         this.pulse = name.equals("SP");
         this.clock = clock;
@@ -28,6 +31,7 @@ abstract class S5TimerElement extends Element {
     @Override public TickResult tick() {
         return execute(() -> {
             boolean input = bool("in");
+            boolean reset = inputs.get("R").value != Unknown.VALUE && inputs.get("R").value != null && bool("R");
             Object raw = read("<Operand1>");
             if (!(raw instanceof Number)) throw new IllegalArgumentException("S5TIME requires an encoded word");
             long word = ((Number) raw).longValue();
@@ -37,15 +41,21 @@ abstract class S5TimerElement extends Element {
             long duration = (hundreds * 100L + tens * 10L + ones) * new long[]{10, 100, 1000, 10000}[(int) (word >>> 12)];
             long now = clock.getAsLong();
             boolean previous = Boolean.TRUE.equals(state.get("input"));
-            if (offDelay ? previous && !input : !previous && input) {
-                state.put("started", now); state.put("duration", duration);
+            if (!reset && (offDelay ? previous && !input : !previous && input)) {
+                state.put("started", now); state.put("duration", duration); state.put("base", (int)(word >>> 12));
             }
-            if (offDelay ? input : !input) state.remove("started");
+            if (reset || (offDelay ? input : !input)) state.remove("started");
             boolean running = state.containsKey("started");
             boolean elapsed = running && now - (Long) state.get("started") >= (Long) state.get("duration");
             boolean q = offDelay ? input || running && !elapsed : pulse ? input && running && !elapsed : input && elapsed;
+            if (reset) q = false;
+            int base = state.containsKey("base") ? (Integer)state.get("base") : (int)(word >>> 12);
+            long unit = new long[]{10, 100, 1000, 10000}[base];
+            long remaining = running ? Math.max(0, (Long)state.get("duration") - (now - (Long)state.get("started"))) : 0;
+            int ticks = (int)((remaining + unit - 1) / unit);
             state.put("input", input);
             write("<Operand2>", q); write("Q", q);
+            write("BI", ticks); write("BCD", (base << 12) | ((ticks / 100) << 8) | (((ticks / 10) % 10) << 4) | (ticks % 10));
             // Timer-start instructions preserve incoming RLO; Q is the timer's separate status.
             write("out", input);
         });

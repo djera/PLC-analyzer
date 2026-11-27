@@ -578,6 +578,25 @@ test('multiSignalTrace names mode resolves qualified paths, escaped quotes and g
   assert.match(run(java('java'),[...javaOptions,'-cp',classpath,'SignalApiTest','named-batch']),/Named multi-trace lookup, readings, aliases, validation and cancellation passed/);
 });
 
+test('dump S Q and pre pins form a continuous timer and edge-contact branch', () => {
+  assert.match(run(java('java'),[...javaOptions,'-cp',classpath,'SignalApiTest','timer-pin-wiring']),/Timer S Q and NContact pre wiring tests passed/);
+});
+
+test('S5 Q power is separate from start and reset overrides the timer status', () => {
+  const input=fixture();input.program.networks=[input.network];
+  const timer=input.network.elements['20'];timer.kind='FUNCTION';timer.gate='Sd';timer.instruction='SD';
+  timer.pinAliases={s:'in',r:'R',q:'Q',timer:'<Operand2>'};
+  timer.pinDirections={in:'INPUT',out:'OUTPUT',R:'INPUT',Q:'OUTPUT','<Operand2>':'IN_OUT'};
+  timer.powerInputs=['in','R'];timer.powerOutputs=['out','Q'];timer.operandRefs={R:'b','<Operand2>':'a'};
+  timer.outgoing[0].fromPin='Q';input.network.elements.merge.incoming.find(e=>e.fromElementId==='20').fromPin='Q';
+  input.readings.a.actualValue='false';input.readings.b.actualValue='false';
+  let result=compare(input);assert.equal(result.snapshot.nodes['20'].input,'ON');
+  assert.equal(result.snapshot.nodes['20'].timer.Q,'OFF');
+  assert.equal(result.snapshot.nodes.merge.output,'OFF');assert.match(result.svg,/>S<\/text>/);
+  input.readings.a.actualValue='true';input.readings.b.actualValue='true';result=compare(input);
+  assert.equal(result.snapshot.nodes['20'].timer.Q,'OFF');
+});
+
 test('Shr gate shifts bit strings and signed integers with exact Java JS parity', () => {
   assert.match(run(java('java'),[...javaOptions,'-cp',classpath,'SignalApiTest','shift-right']),/Shr parser and runtime tests passed/);
   for(const [value,n,type,expected]of [
