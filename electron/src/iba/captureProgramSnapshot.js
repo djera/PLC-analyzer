@@ -3,7 +3,7 @@ import { captureCoilSnapshot } from './programGraph';
 export async function captureProgramSnapshot({ program, network, coilId, readSymbol, connected, post }) {
   if (!connected) return captureCoilSnapshot(program, network, coilId, readSymbol, false);
   const target = program.symbols?.[network.elements?.[coilId]?.operandRefs?.operand];
-  if (target?.memAddress) {
+  if (target?.memAddress && !program.instanceContext) {
     const { data } = await post('exploreSignal', { memAddress: target.memAddress });
     const image = data.images?.find(
       (entry) =>
@@ -21,11 +21,21 @@ export async function captureProgramSnapshot({ program, network, coilId, readSym
     )
   ];
   const readings = {};
-  if (Object.values(initial.nodes).some(node => node.timer)
-      || Object.values(initial.samples).some(sample => sample.timerMember || sample.source === 'Provisional packed IEC_TIMER')) {
-    const { data } = await post('multiSignalTrace', { memAddresses: addresses });
-    for (const address of addresses) if (!data.readings?.[address]) throw new Error('Missing timer snapshot reading: ' + address);
-    return captureCoilSnapshot(program, network, coilId, address => data.readings[address], true);
+  if (
+    program.instanceContext ||
+    Object.values(initial.nodes).some((node) => node.timer) ||
+    Object.values(initial.samples).some((sample) => sample.timerMember || sample.source === 'Provisional packed IEC_TIMER')
+  ) {
+    if (!addresses.length) return initial;
+    for (let start = 0; start < addresses.length; start += 100) {
+      const batch = addresses.slice(start, start + 100);
+      const { data } = await post('multiSignalTrace', { memAddresses: batch });
+      for (const address of batch) {
+        if (!data.readings?.[address]) throw new Error('Missing snapshot reading: ' + address);
+        readings[address] = data.readings[address];
+      }
+    }
+    return { ...captureCoilSnapshot(program, network, coilId, (address) => readings[address], true), instanceContext: program.instanceContext };
   }
   await Promise.all(
     addresses.map(async (memAddress) => {

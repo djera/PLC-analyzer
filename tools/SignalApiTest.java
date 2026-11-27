@@ -35,6 +35,16 @@ public final class SignalApiTest {
     private static void check(boolean condition, String message) { if (!condition) throw new AssertionError(message); }
 
     public static void main(String[] args) throws Exception {
+        if (args.length > 0 && args[0].equals("fc-projection")) {
+            JsonObject input = JsonParser.parseReader(new InputStreamReader(System.in, StandardCharsets.UTF_8)).getAsJsonObject();
+            Session session = new Session();
+            for (JsonElement program : input.getAsJsonArray("programs")) session.programNodes.add(GSON.fromJson(program, ProgramNode.class));
+            String before = GSON.toJson(session.programNodes);
+            JsonObject result = ProgramCallContext.open(session, input.getAsJsonArray("callPath"));
+            check(before.equals(GSON.toJson(session.programNodes)), "call projection must not mutate templates");
+            System.out.print(GSON.toJson(result)); return;
+        }
+
         if (args.length > 0 && args[0].equals("retained-db")) {
             retainedDb(); System.out.println("DB97 HW_IO discovery, retained and volatile member routing, inheritance and standard/direct regressions passed"); return;
         }

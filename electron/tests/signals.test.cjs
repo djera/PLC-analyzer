@@ -52,7 +52,7 @@ test.before(async () => {
   run(java('javac'), ['-encoding', 'UTF-8', '-cp', classpath, '-d', output, '-sourcepath', output,
     'src/djera/analyzer/program/LadderRenderer.java', 'src/djera/session/manager/SignalExplorer.java',
     'src/djera/session/manager/SignalNameResolver.java',
-    'src/djera/session/manager/Session.java', 'src/djera/session/manager/ProgramCallContext.java', 'src/djera/control/http/ApiServlet.java',
+    'src/djera/session/manager/Session.java', 'src/djera/session/manager/ProgramCallContext.java', 'src/djera/session/manager/CallInputProjection.java', 'src/djera/control/http/ApiServlet.java',
     'src/djera/session/manager/SessionManager.java', 'src/djera/analyzer/models/DBValue.java',
     'src/djera/analyzer/models/Device.java',
     'src/djera/analyzer/models/HardwareConfiguration.java', 'src/djera/control/dbstorage/SessionStore.java',
@@ -1665,3 +1665,53 @@ test('wired local-coil capture waits for deduplicated one-shot inputs and evalua
       post: async () => { throw new Error('Disconnected capture should use the cache'); } });
     assert.equal(cached.nodes['10'].expectedValue, 'ON');
   });
+
+
+test('FC complex inputs project caller rungs into separate networks and resolve compound contacts', () => {
+  const input = fixture();
+  const caller = { ...input.program, blockType: 'FC', blockNumber: 31, networks: [input.network] };
+  caller.networks[0].position = 5;
+  const call = input.network.elements['10'];
+  call.kind = 'CALL'; call.calleeBlockType = 'FC'; call.calleeBlockNumber = 4; call.calleeRelationId = 104;
+  call.operandRefs = { OUT: 'out' }; call.pinDirections = { IN: 'INPUT', Reset: 'INPUT', OUT: 'IN_OUT' };
+  call.incoming[0].toPin = 'IN';
+  const reset = { wireId: 'reset', fromElementId: '3', fromPin: 'out', toElementId: '10', toPin: 'Reset' };
+  call.incoming.push(reset); input.network.elements['3'].outgoing.push(reset);
+  const targetFixture = fixture();
+  const target = { ...targetFixture.program, relationId: 104, blockType: 'FC', blockNumber: 4,
+    parameterDirections: { IN: 'INPUT', Reset: 'INPUT', OUT: 'IN_OUT' }, networks: [targetFixture.network] };
+  for (const [ref, name] of [['a','IN'], ['b','Reset'], ['out','OUT']]) target.symbols[ref] = {
+    refId: ref, name: '#' + name, scope: 'Local', type: 'Bool', interfacePath: [name]
+  };
+  const result = JSON.parse(run(java('java'), [...javaOptions, '-cp', classpath, 'SignalApiTest', 'fc-projection'], {
+    input: JSON.stringify({ programs: [caller, target], callPath: [{ programRelationId: 101, networkRefId: 'n1', elementId: '10' }] })
+  }));
+  const program = result.program;
+  const projections = program.networks.filter(n => n.inputProjection);
+  assert.equal(projections.length, 2);
+  assert.deepEqual(projections.map(n => n.inputProjection.parameter).sort(), ['IN','Reset']);
+  assert.ok(projections.find(n => n.inputProjection.parameter === 'IN').elements.merge, 'preserves full parallel input rung');
+  assert.equal(program.symbols.a.bindingStatus, 'Projected caller input');
+  assert.equal(program.symbols.out.memAddress, 'out');
+  const network = program.networks.find(n => !n.inputProjection);
+  const snapshot = renderer.captureSnapshot(program, network, ['10'], input.readings, true, 10000);
+  assert.equal(snapshot.nodes['20'].condition, 'ON');
+  assert.equal(snapshot.nodes['3'].condition, 'OFF');
+  assert.ok(snapshot.nodes['20'].operand.sourceNetworkRefId.startsWith('$call-input:'));
+  assert.match(renderer.renderSvg(program, network, snapshot), /FC31 .* Network 5/);
+  const unknown = renderer.captureSnapshot(program, network, ['10'], {}, true, 10000);
+  assert.equal(unknown.nodes['20'].condition, 'UNKNOWN');
+  compare({ ...input, program, network });
+  call.negatedPins = ['IN'];
+  const inverted = JSON.parse(run(java('java'), [...javaOptions, '-cp', classpath, 'SignalApiTest', 'fc-projection'], {
+    input: JSON.stringify({ programs: [caller, target], callPath: [{ programRelationId: 101, networkRefId: 'n1', elementId: '10' }] })
+  })).program;
+  const invertedNetwork = inverted.networks.find(n => !n.inputProjection);
+  assert.equal(renderer.captureSnapshot(inverted, invertedNetwork, ['10'], input.readings, true, 10000).nodes['20'].condition, 'OFF', 'formal inversion applies to the whole projected rung');
+  caller.symbols.a = { name: '#unassigned', scope: 'Local', type: 'Bool' };
+  caller.symbols.b = { name: '#otherUnassigned', scope: 'Local', type: 'Bool' };
+  const local = JSON.parse(run(java('java'), [...javaOptions, '-cp', classpath, 'SignalApiTest', 'fc-projection'], {
+    input: JSON.stringify({ programs: [caller, target], callPath: [{ programRelationId: 101, networkRefId: 'n1', elementId: '10' }] })
+  })).program;
+  assert.equal(renderer.captureSnapshot(local, local.networks.find(n => !n.inputProjection), ['10'], {}, true, 10000).nodes['20'].condition, 'UNKNOWN', 'unestablished caller locals are not assumed zero');
+});

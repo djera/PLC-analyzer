@@ -58,7 +58,7 @@ public final class ProgramCallContext {
                 }
                 if ("FB".equals(target.blockType) && next.root == null)
                     throw new IllegalArgumentException("The FB instance member could not be resolved in its caller");
-                bind(next, frame, call, session);
+                bind(next, frame, network, call, session);
                 frame = next;
             }
             JsonObject context = new JsonObject();
@@ -131,8 +131,8 @@ public final class ProgramCallContext {
         return result;
     }
 
-    private static void bind(Frame target, Frame caller, Element call, Session session) {
-        for (Symbol symbol : target.program.symbols.values()) {
+    private static void bind(Frame target, Frame caller, Network callerNetwork, Element call, Session session) {
+        for (Symbol symbol : new ArrayList<>(target.program.symbols.values())) {
             if ("Constant".equals(symbol.scope)) continue;
             // GlobalAccess also carries an AccessObject path, but it belongs to
             // its named DB and must retain the address-book binding.
@@ -178,8 +178,11 @@ public final class ProgramCallContext {
                     continue;
                 }
             }
+            if (target.root == null && path.size() == 1 && "INPUT".equals(direction)
+                    && CallInputProjection.bind(target.program, caller.program, callerNetwork, call, symbol, path.get(0))) continue;
             symbol.memAddress = null; symbol.address = ""; symbol.bindingStatus = "Unresolved";
         }
+        target.program.networks.sort(Comparator.comparingInt(network -> network.position));
         for (Network network : target.program.networks) {
             for (Element element : network.elements.values()) {
                 Symbol instance = target.program.symbols.get(element.instanceSymbolRefId);

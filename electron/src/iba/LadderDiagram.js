@@ -6,7 +6,7 @@ import DownloadIcon from '@mui/icons-material/Download';
 import { layoutNetwork } from './programGraph';
 import LadderSvg from './LadderSvg';
 
-export default function LadderDiagram({ program, network, snapshot, onSelectCoil, onSelectTimer }) {
+export default function LadderDiagram({ program, network, snapshot, onSelectCoil, onSelectTimer, onSelectCall, onSelectWriter }) {
   const svgRef = useRef(null);
   const layout = useMemo(() => layoutNetwork(network), [network]);
   const saveImage = () => {
@@ -23,7 +23,7 @@ export default function LadderDiagram({ program, network, snapshot, onSelectCoil
     <Box sx={{ border: '1px solid #344154', borderRadius: 1, mb: 2, overflow: 'hidden' }}>
       <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 1, px: 1.5, py: 0.5 }}>
         <Typography sx={{ fontWeight: 600, fontSize: 13 }}>
-          Network {network.position}: {network.title}
+          {network.inputProjection ? `Incoming #${network.inputProjection.parameter} - ${network.inputProjection.callerBlockType}${network.inputProjection.callerBlockNumber} - Network ${network.inputProjection.callerNetworkPosition}` : `Network ${network.position}: ${network.title || ''}`}
         </Typography>
         <Button size="small" startIcon={<DownloadIcon />} onClick={saveImage}>
           Save SVG
@@ -35,7 +35,7 @@ export default function LadderDiagram({ program, network, snapshot, onSelectCoil
         </Typography>
       )}
       <Box sx={{ overflowX: 'auto', bgcolor: '#fff' }}>
-        <LadderSvg program={program} network={network} snapshot={snapshot} onSelectCoil={onSelectCoil} onSelectTimer={onSelectTimer} svgRef={svgRef} />
+        <LadderSvg program={program} network={network} snapshot={snapshot} onSelectCoil={onSelectCoil} onSelectTimer={onSelectTimer} onSelectCall={onSelectCall} onSelectWriter={onSelectWriter} svgRef={svgRef} />
       </Box>
     </Box>
   );

@@ -20,6 +20,7 @@ import LadderDiagram from './LadderDiagram';
 import { captureProgramSnapshot } from './captureProgramSnapshot';
 import { getIbaApiUrl } from './ibaApi';
 import { programBlockType } from './ladder.generated';
+import { openProgramCall, programCallTitle } from './programCallNavigation';
 import { findTimerWriters } from './timerNavigation';
 
 function SnapshotDetails({ snapshot, onRefresh, onClear, connected }) {
@@ -88,14 +89,17 @@ function SnapshotDetails({ snapshot, onRefresh, onClear, connected }) {
 
 export default function ProgramBlocks({ ip, schemaHash, responses, connected, plcConnected, sendPacket, clientUUID, readingStore, wsEndpoint, filter = '' }) {
   const captureVersion = useRef(0);
+  const networkViews = useRef(new Map());
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
   const [selectedId, setSelectedId] = useState(null);
   const [snapshot, setSnapshot] = useState(null);
+  const [callStack, setCallStack] = useState([]);
+  const [openingCall, setOpeningCall] = useState(false);
   const [pendingTimer, setPendingTimer] = useState(null);
   const response = responses[ip];
   const programs = response?.items || [];
-  const selected = programs.find((program) => program.relationId === selectedId);
+  const selected = callStack.at(-1) || programs.find((program) => program.relationId === selectedId);
   const request = useCallback(() => {
     if (!ip || !connected) return;
     if (sendPacket({ identifier: 'request-data', clientUUID, type: 'programs', ip })) {
@@ -139,6 +143,20 @@ export default function ProgramBlocks({ ip, schemaHash, responses, connected, pl
     } catch (failure) {
       if (version === captureVersion.current) setError(failure.response?.data?.error || failure.message);
     }
+  };
+  const openCall = async (network, elementId) => {
+    if (openingCall) return;
+    setOpeningCall(true);
+    try {
+      const program = await openProgramCall({ program: selected, network, elementId,
+        post: (endpoint, data) => axios.post(getIbaApiUrl(endpoint, wsEndpoint).toString(), { ip, ...data }, { withCredentials: false }) });
+      setCallStack(stack => [...stack, program]); setSnapshot(null); setError('');
+    } catch (failure) { setError(failure.response?.data?.error || failure.message); }
+    finally { setOpeningCall(false); }
+  };
+  const openWriter = (refId, elementId) => {
+    const network = selected.networks.find(item => item.refId === refId);
+    if (network) { capture(network, elementId); networkViews.current.get(refId)?.scrollIntoView({ block: 'start', behavior: 'smooth' }); }
   };
   const query = filter.trim().toLowerCase();
   const openTimer = (network, id) => {
@@ -192,6 +210,7 @@ export default function ProgramBlocks({ ip, schemaHash, responses, connected, pl
                 <IconButton
                   aria-label={'Open ladder diagram for ' + program.name}
                   onClick={() => {
+                    setCallStack([]);
                     setSnapshot(null);
                     setSelectedId(program.relationId);
                   }}>
@@ -209,16 +228,18 @@ export default function ProgramBlocks({ ip, schemaHash, responses, connected, pl
           )}
         </TableBody>
       </Table>
-      <Dialog open={Boolean(selected)} onClose={() => setSelectedId(null)} fullWidth maxWidth="xl" scroll="paper" aria-labelledby="program-diagram-title">
+      <Dialog open={Boolean(selected)} onClose={() => { setSelectedId(null); setCallStack([]); }} fullWidth maxWidth="xl" scroll="paper" aria-labelledby="program-diagram-title">
         <DialogTitle id="program-diagram-title" sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
           <Box component="span" sx={{ flex: 1 }}>
             {selected?.name} · {ip}
           </Box>
-          <IconButton aria-label="Close ladder diagram" onClick={() => setSelectedId(null)}>
+          <IconButton aria-label="Close ladder diagram" onClick={() => { setSelectedId(null); setCallStack([]); }}>
             <CloseIcon />
           </IconButton>
         </DialogTitle>
         <DialogContent dividers sx={{ minHeight: '65vh' }}>
+          {callStack.length > 0 && <Button onClick={() => { setCallStack(stack => stack.slice(0, -1)); setSnapshot(null); }}>Back to caller</Button>}
+          {openingCall && <CircularProgress size={18} />}
           <Typography color="text.secondary" sx={{ mb: 2, fontSize: 13 }}>
             Click a coil to capture and trace its upstream signals. Dotted blue indicates power OFF or an unavailable reading.
           </Typography>
@@ -234,7 +255,7 @@ export default function ProgramBlocks({ ip, schemaHash, responses, connected, pl
             />
           )}
           {selected?.networks.map((network) => (
-            <LadderDiagram key={network.refId} program={selected} network={network} snapshot={snapshot?.networkRefId === network.refId ? snapshot : null} onSelectCoil={capture} onSelectTimer={openTimer} />
+            <Box key={network.refId} ref={element => { if (element) networkViews.current.set(network.refId, element); else networkViews.current.delete(network.refId); }}><LadderDiagram program={selected} network={network} snapshot={snapshot?.networkRefId === network.refId ? snapshot : null} onSelectCoil={capture} onSelectTimer={openTimer} onSelectCall={openCall} onSelectWriter={openWriter} /></Box>
           ))}
           {selected && !selected.networks.length && <Typography color="text.secondary">No ladder networks were decoded for this block.</Typography>}
         </DialogContent>

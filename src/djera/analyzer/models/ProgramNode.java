@@ -53,6 +53,7 @@ public final class ProgramNode implements Serializable {
         public String instructionLibraryId;
         public Boolean instructionNeedsInstance;
         public String runtimeValuePolicy;
+        public String contextKey;
         public final LinkedHashMap<String, String> parameterTemplates = new LinkedHashMap<>();
         public final LinkedHashMap<String, LinkedHashMap<String, String>> instructionTemplates = new LinkedHashMap<>();
         public final LinkedHashMap<String, String> parameterDirections = new LinkedHashMap<>();
@@ -62,6 +63,7 @@ public final class ProgramNode implements Serializable {
     public static final class Network implements Serializable {
         private static final long serialVersionUID = 1L;
         public String refId;
+        public InputProjection inputProjection;
         public int position;
         public String language;
         public String sclText = "";
@@ -135,6 +137,17 @@ public final class ProgramNode implements Serializable {
         public final LinkedHashMap<String, String> operandRefs = new LinkedHashMap<>();
         public final ArrayList<Connection> incoming = new ArrayList<>();
         public final ArrayList<Connection> outgoing = new ArrayList<>();
+    }
+
+    public static final class InputProjection implements Serializable {
+        private static final long serialVersionUID = 1L;
+        public String parameter;
+        public long callerProgramRelationId;
+        public String callerBlockType;
+        public int callerBlockNumber;
+        public String callerNetworkRefId;
+        public int callerNetworkPosition;
+        public String callerElementId;
     }
 
     public static final class IoEffect implements Serializable {

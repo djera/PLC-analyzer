@@ -315,10 +315,12 @@ public final class LadderRenderer {
         for (String ref : keys(child(program, "symbols"))) {
             String key = localKey(program, ref); if (!key.startsWith("local:") || has(memory, key)) continue;
             if (eq(text(child(child(program, "symbols"), ref), "scope"), "STL_STATE")
-                    || eq(text(child(child(program, "symbols"), ref), "runtimeValuePolicy"), "CPU_CAPTURE_ONLY")) {
+                    || eq(text(child(child(program, "symbols"), ref), "runtimeValuePolicy"), "CPU_CAPTURE_ONLY")
+                    || eq(text(child(child(program, "symbols"), ref), "runtimeValuePolicy"), "CALLER_LOCAL")
+                    || eq(text(child(child(program, "symbols"), ref), "runtimeValuePolicy"), "PROJECTED_CALL_INPUT")) {
                 JsonObject unknown = object(); put(unknown, "value", "UNKNOWN"); put(unknown, "state", "UNKNOWN");
                 put(unknown, "assumed", false); put(unknown, "source", eq(text(child(child(program, "symbols"), ref), "scope"), "STL_STATE")
-                    ? "No established STL accumulator/status value" : "External I/O value requires CPU capture");
+                    ? "No established STL accumulator/status value" : "No established input value; resolve its writer or capture from CPU");
                 put(memory, key, unknown); continue;
             }
             boolean bool = eq(normalized(text(child(child(program, "symbols"), ref), "type")), "bool");
@@ -515,6 +517,7 @@ public final class LadderRenderer {
     public static String localKey(JsonObject program, String refId) {
         JsonObject symbol = child(child(program, "symbols"), refId);
         if (eq(text(symbol, "bindingStatus"), "Unresolved")) return "symbol:" + refId;
+        if (!eq(text(symbol, "contextKey"), "")) return "local:" + text(symbol, "contextKey");
         String name = text(symbol, "name");
         String address = text(symbol, "memAddress");
         String member = text(symbol, "timerMember");
@@ -850,7 +853,7 @@ public final class LadderRenderer {
             put(value, "assumed", false); put(value, "available", captured);
             if (!captured) { put(value, "value", "UNKNOWN"); put(value, "state", "UNKNOWN"); }
             put(value, "source", captured ? "CPU-captured external I/O value" : "Unavailable external I/O value");
-            put(value, "reason", captured ? "" : "External I/O value requires CPU capture");
+            put(value, "reason", captured ? "" : "No established input value; resolve its writer or capture from CPU");
             put(samples, ref, value); return value;
         }
         String resolvedName = text(child(child(program, "symbols"), ref), "name");
@@ -1829,9 +1832,17 @@ public final class LadderRenderer {
             if (contains(list(snapshot, "writerIds"), id) || eq(text(snapshot, "coilId"), id)) svg += "<rect x=\"-29\" y=\"-19\" width=\"58\" height=\"38\" rx=\"5\" fill=\"#eef3ff\" stroke=\"#497bcc\"/>";
             if (externalWriter) {
                 String sourcePosition = sourceNetwork;
-                for (JsonElement networkEntry : list(program, "networks")) if (eq(text(object(networkEntry), "refId"), sourceNetwork)) sourcePosition = numeric(number(object(networkEntry), "position"));
+                String sourceBlock = programBlockType(program) + numeric(number(program, "blockNumber"));
+                for (JsonElement networkEntry : list(program, "networks")) if (eq(text(object(networkEntry), "refId"), sourceNetwork)) {
+                    sourcePosition = numeric(number(object(networkEntry), "position"));
+                    JsonObject projection = child(object(networkEntry), "inputProjection");
+                    if (!eq(text(projection, "parameter"), "")) {
+                        sourcePosition = numeric(number(projection, "callerNetworkPosition"));
+                        sourceBlock = text(projection, "callerBlockType") + numeric(number(projection, "callerBlockNumber"));
+                    }
+                }
                 svg += "<rect x=\"-29\" y=\"-19\" width=\"58\" height=\"38\" rx=\"5\" fill=\"#eef3ff\" stroke=\"#497bcc\"/><g transform=\"translate(20,-14)\"><title>Written in network " + escape(sourcePosition) + "; open source element " + escape(sourceElement) + "</title><path d=\"M -6 1 V -5 H 0 M -3 4 V -2 H 3 M 0 7 V 1 H 6\" fill=\"none\" stroke=\"#497bcc\" stroke-width=\"1.5\"/></g>";
-                svg += svgText(34, -16, "start", "#497bcc", 10, programBlockType(program) + numeric(number(program, "blockNumber")) + " · Network " + sourcePosition);
+                svg += svgText(34, -16, "start", "#497bcc", 10, sourceBlock + " · Network " + sourcePosition);
             }
             if (eq(kind, "CONTACT") || coil) {
                 svg += "<line x1=\"-70\" x2=\"-18\"" + wireStyle(wireColor(text(node, "input"))) + " stroke-width=\"2\"/><line x1=\"18\" x2=\"70\"" + wireStyle(stroke) + " stroke-width=\"2\"/>";
