@@ -24,6 +24,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import djera.analyzer.models.DBValue;
 import djera.analyzer.models.DataBlock;
 import djera.analyzer.program.elements.ElementRegistry;
+import djera.analyzer.program.StlNormalizer;
 import djera.analyzer.program.elements.PinDefinition;
 import djera.analyzer.program.elements.UnsupportedElement;
 import djera.analyzer.models.ProgramNode;
@@ -71,7 +72,7 @@ public final class ProgramNodeParser {
         }
         for (JsonNode document : documents) {
             for (JsonNode source : entries(document.path("Network"))) {
-                Network network = parseNetwork(source, program.symbols, program.name, program.blockNumber);
+                Network network = parseNetwork(source, program);
                 Map<String, String> translations = titles.get(network.refId);
                 if (translations != null) {
                     network.titles.putAll(translations);
@@ -165,6 +166,10 @@ public final class ProgramNodeParser {
                     element.pinDirections.putIfAbsent(pin.getKey(), pin.getValue());
                 for (Map.Entry<String, String> pin : callee.parameterTypes.entrySet())
                     element.pinTypes.putIfAbsent(pin.getKey(), pin.getValue());
+            }
+            if ("STL".equals(network.language)) {
+                indexSignalNames(program, network);
+                continue;
             }
             // Reconnect after missing call interfaces have been filled from the target blocks.
             for (ProgramNode.Element element : network.elements.values()) {
@@ -388,11 +393,50 @@ public final class ProgramNodeParser {
         }
     }
 
-    private static Network parseNetwork(JsonNode source, Map<String, Symbol> symbols, String programName, int blockNumber) {
+    private static String stlOperand(JsonNode access, Map<String, Symbol> symbols) {
+        String ref = attribute(access, "RefId");
+        if (ref.isEmpty()) return "";
+        Symbol symbol = symbols.get(ref);
+        if (symbol == null) return "<unresolved ref " + ref + ">";
+        String name = symbol.name == null ? "" : symbol.name;
+        if (symbol.calleeBlockType != null && !symbol.calleeBlockType.isEmpty() && !name.startsWith("\"")) name = "\"" + name + "\"";
+        return name;
+    }
+
+    private static String stlText(JsonNode statements, Map<String, Symbol> symbols) {
+        StringBuilder text = new StringBuilder();
+        for (JsonNode statement : entries(statements.path("Statement"))) {
+            String label = stlOperand(statement.path("Label").path("OpdAccess"), symbols);
+            String operation = attribute(statement.path("Token"), "DispName");
+            String operand = stlOperand(statement.path("OpdAccess"), symbols);
+            String immediate = decodeName(attribute(statement.path("UserToken"), "DispName"));
+            String comment = decodeName(attribute(statement.path("LC"), "DispName"));
+            if (label.isEmpty() && operation.isEmpty() && comment.isEmpty()) continue;
+            text.append(label.isEmpty() ? "      " : label + ": ").append(operation);
+            if (!operand.isEmpty()) text.append(' ').append(operand);
+            if (!immediate.isEmpty()) text.append(' ').append(immediate);
+            if (!comment.isEmpty()) text.append(" // ").append(comment);
+            text.append('\n');
+        }
+        return text.toString();
+    }
+
+    private static Network parseNetwork(JsonNode source, ProgramNode program) {
+        Map<String, Symbol> symbols = program.symbols;
+        String programName = program.name; int blockNumber = program.blockNumber;
         Network network = new Network();
         network.refId = attribute(source, "RefID");
         network.position = source.path("@NetPos").asInt(Integer.MAX_VALUE);
         network.language = attribute(source, "Lang");
+        if ("STL".equals(network.language)) {
+            network.stlText = stlText(source.path("Statements"), symbols);
+            ProgramNode.Element rail = new ProgramNode.Element();
+            rail.id = ProgramNode.POWER_RAIL_ID; rail.gate = "Powerrail"; rail.kind = ElementKind.POWER_RAIL;
+            network.elements.put(rail.id, rail);
+            StlNormalizer.normalize(program, network, source.path("Statements"));
+            indexSignalNames(program, network);
+            return network;
+        }
         if ("SCL".equals(network.language)) {
             readSclBlocks(source.path("SCLSource").path("RootStatements"), network);
             StringBuilder scl = new StringBuilder();

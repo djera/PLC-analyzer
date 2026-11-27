@@ -59,6 +59,12 @@ public final class ProgramNode implements Serializable {
         public int position;
         public String language;
         public String sclText = "";
+        public String stlText = "";
+        /** DATA_FLOW for LAD; CONTROL_FLOW requires following controlFlowEdges. */
+        public String executionModel;
+        public int stlNormalizationVersion;
+        public final ArrayList<ControlFlowEdge> controlFlowEdges = new ArrayList<>();
+        public final LinkedHashMap<String, String> stlInstructionSupport = new LinkedHashMap<>();
         public final ArrayList<SclBlock> sclBlocks = new ArrayList<>();
         public String title = "";
         public final LinkedHashMap<String, String> titles = new LinkedHashMap<>();
@@ -90,6 +96,12 @@ public final class ProgramNode implements Serializable {
         public String instruction;
         public String instructionClass;
         public boolean logicImplemented;
+        public String resolutionStatus;
+        public String unresolvedReason;
+        public boolean effectsUnknown;
+        public Condition executionCondition;
+        public final LinkedHashMap<String, String> semantics = new LinkedHashMap<>();
+        public final ArrayList<SourceStatement> sourceStatements = new ArrayList<>();
         public String equation = "";
         public boolean equationValid;
         public boolean disableENO;
@@ -114,6 +126,34 @@ public final class ProgramNode implements Serializable {
         public final LinkedHashMap<String, String> operandRefs = new LinkedHashMap<>();
         public final ArrayList<Connection> incoming = new ArrayList<>();
         public final ArrayList<Connection> outgoing = new ArrayList<>();
+    }
+
+    public static final class Condition implements Serializable {
+        private static final long serialVersionUID = 1L;
+        public String symbolRef;
+        public boolean requiredValue;
+    }
+
+    public static final class ControlFlowEdge implements Serializable {
+        private static final long serialVersionUID = 1L;
+        public String fromElementId;
+        public String toElementId;
+        public Condition condition;
+        public boolean uncertain;
+    }
+
+    public static final class SourceStatement implements Serializable {
+        private static final long serialVersionUID = 1L;
+        public String id;
+        public int position;
+        public String opcode;
+        public String operandRef;
+        public String labelRef;
+        public String text;
+        public long blockRelationId;
+        public int blockNumber;
+        public String networkRefId;
+        public int networkPosition;
     }
 
     public static final class Operand implements Serializable {

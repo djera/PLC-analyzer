@@ -22,10 +22,12 @@ public final class SignalExplorer {
         long capturedAt = System.currentTimeMillis();
         for (ProgramNode source : programs) {
             JsonObject program = gson.toJsonTree(source).getAsJsonObject();
-            JsonObject memory = LadderRenderer.initialLocalMemory(program, capturedAt);
+            boolean hasStl = source.networks.stream().anyMatch(network -> "STL".equals(network.language));
+            JsonObject memory = hasStl ? new JsonObject() : LadderRenderer.initialLocalMemory(program, capturedAt);
             JsonObject trace = new JsonObject();
             trace.addProperty("capturedAt", capturedAt);
-            trace.addProperty("localInitialization", "Assumed FALSE/0 at block entry");
+            trace.addProperty("localInitialization", hasStl ? "Not established for STL block/call" : "Assumed FALSE/0 at block entry");
+            if (hasStl) trace.addProperty("evaluationStatus", "requires_control_flow_evaluation");
             trace.addProperty("readingSource", "Cached readings; no fresh PLC read");
             JsonArray networks = new JsonArray();
             if (memory.size() > 1) {
@@ -58,7 +60,7 @@ public final class SignalExplorer {
             JsonObject locals = new JsonObject();
             for (Map.Entry<String, JsonElement> entry : memory.entrySet())
                 if (entry.getKey().startsWith("local:")) locals.add(entry.getKey().substring(6), entry.getValue());
-            trace.add("localValues", locals); trace.add("localWrites", memory.get("$localWrites"));
+            trace.add("localValues", locals); trace.add("localWrites", memory.has("$localWrites") ? memory.get("$localWrites") : new JsonArray());
             trace.add("networks", networks); program.add("localTrace", trace); blocks.add(program);
         }
         return blocks;

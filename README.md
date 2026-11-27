@@ -435,3 +435,5 @@ Exported `S_Move` gates map to `S_MOVE` string assignment. Copies honor declared
 `Shr`/`SHR` shifts IN right by N bits. Unsigned and bit-string types use zero fill; signed integers use sign extension. Counts at or above the width are clamped to the type width, and 64-bit values retain exact precision. Disabled shifts retain the previous destination.
 
 S5 box gates Sd/Sf/Sp use exported S (start), R (reset), TV (preset), TIMER (instance), Q (status), RT and RTBCD pins. These map to explicit input/output directions and power connections; Q flow is separate from start input flow. NContact exports its power input as `pre`, which maps to the contact input.
+
+STL is exported as text and indexed operations in the existing `programNodes` structure. `executionModel=CONTROL_FLOW` requires following conditional edges rather than replaying source order. Unsupported operations/call effects are explicit, and STL output values are not inferred from assumed local zeros. See [the normalization contract](docs/stl-normalization.md) and [dump coverage](reports/stl-instruction-coverage.md).

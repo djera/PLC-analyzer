@@ -578,6 +578,95 @@ test('multiSignalTrace names mode resolves qualified paths, escaped quotes and g
   assert.match(run(java('java'),[...javaOptions,'-cp',classpath,'SignalApiTest','named-batch']),/Named multi-trace lookup, readings, aliases, validation and cancellation passed/);
 });
 
+function normalizeStl(statements, identities, position=1) {
+  const documents=[{IdentContainer:{Ident:Object.entries(identities).map(([ref,value])=>({
+    '@RefId':ref,'@Name':value.name,'@Scope':value.scope||'Local',Access:{InterfaceAccess:{'@Type':value.type,AccessObject:{'@Name':value.name.replace(/^#/,'')}}}
+  }))}},{Network:{'@Lang':'STL','@RefID':'net','@NetPos':String(position),Statements:{Statement:statements.map((statement,index)=>({
+    '@UId':String(index+1),Token:{'@DispName':statement[0]},...(statement[1]?{OpdAccess:{'@RefId':statement[1]}}:{}),
+    ...(statement[2]?{Label:{OpdAccess:{'@RefId':statement[2]}}}:{})
+  }))}}}];
+  return JSON.parse(run(java('java'),[...javaOptions,'-cp',classpath,'SignalApiTest','stl-normalize'],
+    {input:JSON.stringify({documents,name:'FC test',blockNumber:83,relationId:2316501075})}));
+}
+
+test('STL normalization preserves instance identities, writer indexing and logic/value separation', () => {
+  assert.match(run(java('java'),[...javaOptions,'-cp',classpath,'SignalApiTest','stl-identities']),/STL identity, instance binding, indexing and value separation tests passed/);
+});
+
+test('STL loops retain back edges and labels prevent unsafe expression folding', () => {
+  const identities={raw:{name:'#Raw',type:'Real'},last:{name:'#Last',type:'Real'},out:{name:'#Out',type:'Real'},label:{name:'loop',type:'Label',scope:'Label'}};
+  const loop=normalizeStl([['NOP',null,'label'],['L','raw'],['T','out'],['JU','label']],identities).networks[0];
+  assert.ok(loop.controlFlowEdges.some(e=>e.fromElementId==='stl:4'&&e.toElementId==='stl:1'));
+  const targeted=normalizeStl([['JU','label'],['L','raw'],['L','last','label'],['-R'],['T','out']],identities).networks[0];
+  assert.equal(targeted.elements['stl:3'].instruction,'STL_LOAD');assert.equal(targeted.elements['stl:5'].instruction,'MOVE');
+  assert.ok(targeted.controlFlowEdges.some(e=>e.fromElementId==='stl:1'&&e.toElementId==='stl:3'));
+});
+
+test('STL loads, REAL subtraction and transfer normalize to an indexed SUB with original identities', () => {
+  const identities={a:{name:'#RawValue',type:'Real'},b:{name:'#LastFV',type:'Real'},c:{name:'#Difference',type:'Real'}};
+  const statements=[['L','a'],['L','b'],['-R'],['T','c']];
+  const program=normalizeStl(statements,identities);const n=program.networks[0],e=n.elements['stl:4'];
+  assert.equal(e.instruction,'SUB');assert.equal(e.operandRefs.IN1,'a');assert.equal(e.operandRefs.IN2,'b');assert.equal(e.operandRefs.OUT,'c');
+  assert.equal(e.pinTypes.IN1,'REAL');assert.equal(e.pinTypes.OUT,'REAL');assert.deepEqual(n.executionOrder,['stl:4']);
+  assert.deepEqual(e.sourceStatements.map(s=>s.position),[1,2,3,4]);assert.equal(e.sourceStatements[0].blockNumber,83);
+  assert.equal(e.sourceStatements[0].networkRefId,'net');assert.equal(e.sourceStatements[0].blockRelationId,2316501075);
+  assert.deepEqual(program,normalizeStl(statements,identities));
+  assert.ok(!JSON.stringify(e).includes('actualValue'));assert.ok(!JSON.stringify(e).includes('assumed'));
+  assert.equal(program.symbols.a.name,'#RawValue');
+  const initial=renderer.initialLocalMemory(program,10000);
+  assert.equal(initial['local:$STL.ACCU1'].value,'UNKNOWN');assert.equal(initial['local:$STL.ACCU1'].assumed,false);
+});
+
+test('STL conditional branches retain false skip edges and do not invent an else assignment', () => {
+  const p=normalizeStl([['A','en'],['JCN','skip'],['L','raw'],['T','out'],['NOP',null,'skip']],{
+    en:{name:'#Enabled',type:'Bool'},raw:{name:'#RawValue',type:'Real'},out:{name:'#FilteredValue',type:'Real'},skip:{name:'skip',type:'Label',scope:'Label'}
+  });const n=p.networks[0];
+  const edges=n.controlFlowEdges.filter(e=>e.fromElementId==='stl:2');assert.equal(edges.length,2);
+  assert.equal(edges[0].condition.symbolRef,n.elements['stl:2'].operandRefs.OUT);
+  assert.notEqual(n.elements['stl:2'].operandRefs.OUT,n.elements['stl:2'].operandRefs.IN);
+  assert.ok(edges.some(e=>e.toElementId==='stl:5'&&e.condition.requiredValue===false));
+  assert.ok(edges.some(e=>e.toElementId==='stl:4'&&e.condition.requiredValue===true));
+  const writes=Object.values(n.elements).filter(e=>e.operandRefs?.OUT==='out');assert.equal(writes.length,1);
+  assert.equal(writes[0].instruction,'MOVE');assert.equal(writes[0].operandRefs.IN,'raw');
+  const snapshot=renderer.captureSnapshot(p,n,['stl:4'],{},true,10000);
+  assert.equal(snapshot.evaluationStatus,'requires_control_flow_evaluation');assert.deepEqual(snapshot.localValues,{});
+});
+
+test('unrecognized STL exports explicit uncertain effects and continues to verified operations', () => {
+  const p=normalizeStl([['MYSTERY','raw'],['L','raw'],['T','out']],{raw:{name:'#Raw',type:'Real'},out:{name:'#Out',type:'Real'}});
+  const n=p.networks[0];assert.equal(n.elements['stl:1'].instruction,'UNRESOLVED');
+  assert.equal(n.elements['stl:1'].operandRefs.operand,'raw');assert.equal(n.elements['stl:1'].effectsUnknown,true);
+  assert.ok(n.controlFlowEdges.some(e=>e.fromElementId==='stl:1'&&e.toElementId==='stl:3'&&e.uncertain));
+  assert.equal(n.elements['stl:3'].instruction,'MOVE');assert.equal(n.elements['stl:3'].operandRefs.OUT,'out');
+  assert.equal(n.stlInstructionSupport.MYSTERY,'unresolved');
+});
+
+test('mixed STL integer and REAL accumulator views remain explicit', () => {
+  const p=normalizeStl([['L','a'],['L','b'],['-I'],['T','out'],['L','win'],['>R']],{
+    a:{name:'#Value_2',type:'Int'},b:{name:'#Value_1',type:'Int'},out:{name:'#smr',type:'Int'},win:{name:'#Window',type:'Int'}
+  });const n=p.networks[0];assert.equal(n.elements['stl:4'].instruction,'SUB');
+  assert.equal(n.elements['stl:6'].instruction,'CMP >');assert.equal(n.elements['stl:6'].templateValues.SrcType,'REAL');
+  assert.match(n.elements['stl:6'].semantics.operandView,/bits/);assert.equal(n.elements['stl:6'].sourceStatements[0].opcode,'>R');
+});
+
+test('STL networks render exported text with operands, labels and escaped comments', () => {
+  const documents=[{IdentContainer:{Ident:[
+    {'@Name':'#in_pos','@RefId':'1','@Scope':'Local'},
+    {'@Name':'M009','@RefId':'2','@Scope':'Label'}
+  ]}},{Network:{'@Lang':'STL','@NetPos':'1','@RefID':'1',Statements:{Statement:[
+    {Token:{'@DispName':'SET'}},
+    {Token:{'@DispName':'R'},OpdAccess:{'@RefId':'1'}},
+    {Token:{'@DispName':'JC'},OpdAccess:{'@RefId':'2'}},
+    {Label:{OpdAccess:{'@RefId':'2'}},Token:{'@DispName':'NOP'},UserToken:{'@DispName':'0'}},
+    {LC:{'@DispName':'<script>alert(1)</script>'}}
+  ]}}}];
+  const program=JSON.parse(run(java('java'),[...javaOptions,'-cp',classpath,'SignalApiTest','stl-text'],{input:JSON.stringify(documents)}));
+  const network=program.networks[0];assert.match(network.stlText,/R #in_pos/);assert.match(network.stlText,/M009: NOP 0/);
+  assert.ok(!network.issues.some(i=>i.includes('Unsupported diagram language')));
+  const result=compare({program,network,writerIds:[],readings:{},connected:true,capturedAt:10000});
+  assert.match(result.svg,/&lt;script&gt;/);assert.ok(!result.svg.includes('<script>'));assert.match(result.svg,/monospace/);
+});
+
 test('dump S Q and pre pins form a continuous timer and edge-contact branch', () => {
   assert.match(run(java('java'),[...javaOptions,'-cp',classpath,'SignalApiTest','timer-pin-wiring']),/Timer S Q and NContact pre wiring tests passed/);
 });

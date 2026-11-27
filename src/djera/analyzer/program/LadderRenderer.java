@@ -314,6 +314,11 @@ public final class LadderRenderer {
         JsonObject memory = object();
         for (String ref : keys(child(program, "symbols"))) {
             String key = localKey(program, ref); if (!key.startsWith("local:") || has(memory, key)) continue;
+            if (eq(text(child(child(program, "symbols"), ref), "scope"), "STL_STATE")) {
+                JsonObject unknown = object(); put(unknown, "value", "UNKNOWN"); put(unknown, "state", "UNKNOWN");
+                put(unknown, "assumed", false); put(unknown, "source", "No established STL accumulator/status value");
+                put(memory, key, unknown); continue;
+            }
             boolean bool = eq(normalized(text(child(child(program, "symbols"), ref), "type")), "bool");
             for (JsonElement entry : list(program, "networks")) for (String id : keys(child(object(entry), "elements"))) {
                 JsonObject element = child(child(object(entry), "elements"), id);
@@ -510,7 +515,7 @@ public final class LadderRenderer {
         if (eq(text(symbol, "bindingStatus"), "Unresolved")) return "symbol:" + refId;
         String name = text(symbol, "name");
         String address = text(symbol, "memAddress");
-        return name.startsWith("#") || eq(text(symbol, "scope"), "Local") ? "local:" + name : !eq(address, "") ? "address:" + address : "symbol:" + refId;
+        return name.startsWith("#") || eq(text(symbol, "scope"), "Local") || eq(text(symbol, "scope"), "STL_STATE") ? "local:" + name : !eq(address, "") ? "address:" + address : "symbol:" + refId;
     }
 
     public static boolean writesOperand(JsonObject element, String pin) {
@@ -1188,6 +1193,22 @@ public final class LadderRenderer {
     }
 
     public static JsonObject captureNetworkSnapshot(JsonObject program, JsonObject network, JsonArray writerIds, JsonObject readings, boolean connected, double capturedAt, JsonObject memory) {
+        if (eq(text(network, "executionModel"), "CONTROL_FLOW")) {
+            JsonObject result = object(); JsonArray issues = array();
+            add(issues, "Indexed STL requires control-flow and accumulator-state evaluation; no output values are inferred by the linear LAD evaluator.");
+            for (String ref : keys(child(program, "symbols"))) {
+                String key = localKey(program, ref);
+                if (!key.startsWith("local:")) continue;
+                JsonObject unknown = object(); put(unknown, "value", "UNKNOWN"); put(unknown, "state", "UNKNOWN");
+                put(unknown, "assumed", false); put(unknown, "source", "STL execution not evaluated"); put(memory, key, unknown);
+            }
+            put(result, "capturedAt", capturedAt); put(result, "nodes", object()); put(result, "samples", object());
+            put(result, "localValues", object()); put(result, "localWrites", array()); put(result, "executionOrder", array());
+            put(result, "writerIds", writerIds); put(result, "issues", issues); put(result, "simulated", false);
+            put(result, "evaluationStatus", "requires_control_flow_evaluation");
+            put(result, "networkRefId", text(network, "refId")); return result;
+        }
+
         JsonObject nodes = object(); JsonObject samples = object(); JsonArray issues = array();
         JsonArray blockers = array(); JsonObject explained = object(); JsonArray connections = array();
         JsonArray dependencies = array();
@@ -1684,8 +1705,9 @@ public final class LadderRenderer {
     }
 
     public static String renderSvg(JsonObject program, JsonObject network, JsonObject snapshot) {
-        if (eq(text(network, "language"), "SCL")) {
-            JsonArray lines = array(); for (String line : parts(text(network, "sclText"), "\n")) add(lines, line);
+        if (eq(text(network, "language"), "SCL") || eq(text(network, "language"), "STL")) {
+            String source = text(network, eq(text(network, "language"), "STL") ? "stlText" : "sclText");
+            JsonArray lines = array(); for (String line : parts(source, "\n")) add(lines, line);
             double width = 820;
             for (JsonElement line : lines) width = Math.max(width, measure(string(line), 12) + 60);
             String svg = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"" + numeric(width) + "\" height=\"" + numeric(Math.max(60, length(lines) * 18 + 30)) + "\"><rect width=\"100%\" height=\"100%\" fill=\"white\"/><g font-family=\"monospace\" xml:space=\"preserve\">";

@@ -21,6 +21,7 @@ import djera.analyzer.PLCS7PlusConn;
 import djera.control.dbstorage.SessionStore;
 import djera.analyzer.helpers.ProgramRawDump;
 import djera.analyzer.program.LadderRenderer;
+import djera.analyzer.program.StlNormalizer;
 import djera.analyzer.program.elements.ElementRegistry;
 import djera.analyzer.helpers.ProgramNodeParser;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -36,6 +37,44 @@ public final class SignalApiTest {
     public static void main(String[] args) throws Exception {
         if (args.length > 0 && args[0].equals("retained-db")) {
             retainedDb(); System.out.println("DB97 HW_IO discovery, retained and volatile member routing, inheritance and standard/direct regressions passed"); return;
+        }
+        if (args.length > 0 && args[0].equals("stl-identities")) {
+            ProgramNode program = new ProgramNode(); program.name = "FB5"; program.blockNumber = 5; program.relationId = 2316500005L;
+            String[] refs = {"raw", "last", "difference"};
+            for (String ref : refs) {
+                ProgramNode.Symbol symbol = new ProgramNode.Symbol(); symbol.refId = ref; symbol.name = "#" + ref; symbol.type = "Real";
+                symbol.scope = "Local"; symbol.declaredName = ref; symbol.interfacePath.add("Static"); symbol.interfacePath.add(ref);
+                symbol.memAddress = "bound-instance-" + ref; symbol.bindingStatus = "instance-bound"; program.symbols.put(ref, symbol);
+            }
+            ProgramNode.Symbol original = program.symbols.get("last");
+            ProgramNode.Network network = new ProgramNode.Network(); network.language = "STL"; network.refId = "net"; network.position = 1; program.networks.add(network);
+            JsonNode statements = new ObjectMapper().readTree("{\"Statement\":[{\"@UId\":\"1\",\"Token\":{\"@DispName\":\"L\"},\"OpdAccess\":{\"@RefId\":\"raw\"}},{\"@UId\":\"2\",\"Token\":{\"@DispName\":\"L\"},\"OpdAccess\":{\"@RefId\":\"last\"}},{\"@UId\":\"3\",\"Token\":{\"@DispName\":\"-R\"}},{\"@UId\":\"4\",\"Token\":{\"@DispName\":\"T\"},\"OpdAccess\":{\"@RefId\":\"difference\"}}]}");
+            StlNormalizer.normalize(program, network, statements); ProgramNodeParser.resolveCalls(Collections.singletonList(program));
+            check(program.symbols.get("last") == original && original.memAddress.equals("bound-instance-last")
+                && original.interfacePath.equals(Arrays.asList("Static", "last")), "existing instance-bound identity retained");
+            List<SignalExplorer.Reference> writers = SignalExplorer.index(Arrays.asList(program)).get("bound-instance-difference");
+            check(writers.size() == 1 && writers.get(0).elementId.equals("stl:4"), "normalized assignment indexed");
+            Set<String> dependencies = SignalExplorer.dependencies(writers);
+            check(dependencies.contains("bound-instance-raw") && dependencies.contains("bound-instance-last"), "existing dependency walker finds STL inputs");
+            Session session = new Session(); session.programNodes.add(program);
+            JsonObject trace = GSON.toJsonTree(session.getMachineData()).getAsJsonObject().getAsJsonArray("programNodes").get(0).getAsJsonObject().getAsJsonObject("localTrace");
+            check(trace.getAsJsonObject("localValues").size() == 0 && trace.get("evaluationStatus").getAsString().equals("requires_control_flow_evaluation"), "no assumed local zeros exported as STL results");
+            System.out.println("STL identity, instance binding, indexing and value separation tests passed"); return;
+        }
+        if (args.length > 0 && args[0].equals("stl-normalize")) {
+            JsonObject input = JsonParser.parseReader(new InputStreamReader(System.in, StandardCharsets.UTF_8)).getAsJsonObject();
+            ArrayList<JsonNode> documents = new ArrayList<>(); ObjectMapper mapper = new ObjectMapper();
+            for (JsonElement item : input.getAsJsonArray("documents")) documents.add(mapper.readTree(item.toString()));
+            ProgramNode program = ProgramNodeParser.parse(documents, input.get("name").getAsString(), input.get("blockNumber").getAsInt(), input.get("relationId").getAsLong());
+            ProgramNodeParser.resolveCalls(Collections.singletonList(program));
+            System.out.print(GSON.toJson(program)); return;
+        }
+        if (args.length > 0 && args[0].equals("stl-text")) {
+            JsonArray input = JsonParser.parseReader(new InputStreamReader(System.in, StandardCharsets.UTF_8)).getAsJsonArray();
+            ArrayList<JsonNode> documents = new ArrayList<>(); ObjectMapper mapper = new ObjectMapper();
+            for (JsonElement item : input) documents.add(mapper.readTree(item.toString()));
+            ProgramNode program = ProgramNodeParser.parse(documents, "STL test", 83, 83);
+            System.out.print(GSON.toJson(program)); return;
         }
         if (args.length > 0 && args[0].equals("timer-pin-wiring")) {
             String json = "{\"Network\":{\"@Lang\":\"LAD_CLASSIC\",\"FlgNet\":{\"Parts\":{\"Part\":[{\"@Gate\":\"Contact\",\"@UId\":\"1\"},{\"@Gate\":\"Sd\",\"@UId\":\"2\"},{\"@Gate\":\"NContact\",\"@UId\":\"3\"},{\"@Gate\":\"Coil\",\"@UId\":\"4\"}]},\"Wires\":{\"Wire\":[{\"@UId\":\"p\",\"Powerrail\":\"\",\"PCon\":{\"@UId\":\"1\",\"@PinName\":\"in\"}},{\"@UId\":\"s\",\"PCon\":[{\"@UId\":\"1\",\"@PinName\":\"out\"},{\"@UId\":\"2\",\"@PinName\":\"s\"}]},{\"@UId\":\"q\",\"PCon\":[{\"@UId\":\"2\",\"@PinName\":\"q\"},{\"@UId\":\"3\",\"@PinName\":\"pre\"}]},{\"@UId\":\"n\",\"PCon\":[{\"@UId\":\"3\",\"@PinName\":\"out\"},{\"@UId\":\"4\",\"@PinName\":\"in\"}]}]}}}}";
