@@ -1715,3 +1715,9 @@ test('FC complex inputs project caller rungs into separate networks and resolve 
   })).program;
   assert.equal(renderer.captureSnapshot(local, local.networks.find(n => !n.inputProjection), ['10'], {}, true, 10000).nodes['20'].condition, 'UNKNOWN', 'unestablished caller locals are not assumed zero');
 });
+
+
+test('machine definition cache reuses exports, invalidates publications and shares concurrent builds', () => {
+  assert.match(run(java('java'), [...javaOptions, '-cp', classpath, 'SignalApiTest', 'machine-cache']),
+    /Machine definition cache reuse, invalidation and concurrent sharing passed/);
+});

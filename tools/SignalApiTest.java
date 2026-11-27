@@ -35,6 +35,35 @@ public final class SignalApiTest {
     private static void check(boolean condition, String message) { if (!condition) throw new AssertionError(message); }
 
     public static void main(String[] args) throws Exception {
+        if (args.length > 0 && args[0].equals("machine-cache")) {
+            Session session = new Session();
+            ProgramNode program = new ProgramNode(); program.name = "Original";
+            session.updateProgramNodes(new ArrayList<>(Arrays.asList(program)));
+            Map<String, Object> first = session.getMachineData();
+            Map<String, Object> second = session.getMachineData();
+            check(first.get("programNodes") == second.get("programNodes"), "reuse block definitions");
+            check(first.get("signalWriters") == second.get("signalWriters"), "reuse writer export");
+            session.ip = "changed"; session.connected = true;
+            check("changed".equals(session.getMachineData().get("ip")), "live metadata not cached");
+            check(first.get("programNodes") == session.getMachineData().get("programNodes"), "live status does not rebuild definitions");
+            session.updateProgramNodes(new ArrayList<>(Arrays.asList(program)));
+            Map<String, Object> replaced = session.getMachineData();
+            check(first.get("programNodes") != replaced.get("programNodes"), "program publication invalidates");
+            session.updateHashMap(new HashMap<>());
+            Map<String, Object> rebuilt = session.getMachineData();
+            check(replaced.get("programNodes") != rebuilt.get("programNodes"), "address publication invalidates");
+            session.updateDbList(new ArrayList<>());
+            Map<String, Object> dbRebuilt = session.getMachineData();
+            check(rebuilt.get("programNodes") != dbRebuilt.get("programNodes"), "DB publication invalidates");
+            List<CompletableFuture<Map<String, Object>>> concurrent = new ArrayList<>();
+            session.updateProgramNodes(new ArrayList<>(Arrays.asList(program)));
+            for (int i = 0; i < 8; i++) concurrent.add(CompletableFuture.supplyAsync(session::getMachineData));
+            Object shared = concurrent.get(0).get(5, TimeUnit.SECONDS).get("programNodes");
+            for (CompletableFuture<Map<String, Object>> future : concurrent)
+                check(future.get(5, TimeUnit.SECONDS).get("programNodes") == shared, "concurrent callers share one build");
+            System.out.println("Machine definition cache reuse, invalidation and concurrent sharing passed"); return;
+        }
+
         if (args.length > 0 && args[0].equals("fc-projection")) {
             JsonObject input = JsonParser.parseReader(new InputStreamReader(System.in, StandardCharsets.UTF_8)).getAsJsonObject();
             Session session = new Session();

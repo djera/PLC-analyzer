@@ -112,50 +112,80 @@ public class Session extends RealtimeSerializable implements Serializable, WebSt
         return current != null && current.addressBookCompiled;
     }
 
-    public Map<String, Object> getMachineData() {
-        ArrayList<ProgramNode> programs;
-        Map<String, DBValue> values;
-        ArrayList<Device> deviceSnapshot;
-        Map<String, List<SignalExplorer.Reference>> writerSnapshot;
-        String machineIp;
-        boolean ready;
-        boolean online;
-        // Capture collections briefly; exporting and ladder evaluation must not block PLC reads.
-        synchronized (this) {
-            machineIp = ip;
-            ready = isAddressBookReady();
-            online = connected;
-            programs = new ArrayList<>(programNodes);
-            values = new LinkedHashMap<>(flatList);
-            deviceSnapshot = devices == null ? new ArrayList<>() : new ArrayList<>(devices);
-            if (signalWriters == null) signalWriters = SignalExplorer.index(programNodes);
-            writerSnapshot = new LinkedHashMap<>(signalWriters);
+    /** One shared definition export per published address book/program generation. */
+    private transient MachineDefinitions machineDefinitions;
+
+    private static final class MachineDefinitions {
+        final List<ProgramNode> programs;
+        final Map<String, DBValue> values;
+        final List<DataBlock> blocks;
+        final CompletableFuture<Map<String, Object>> result = new CompletableFuture<>();
+        MachineDefinitions(List<ProgramNode> programs, Map<String, DBValue> values, List<DataBlock> blocks) {
+            this.programs = programs; this.values = values; this.blocks = blocks;
         }
+    }
+
+    public Map<String, Object> getMachineData() {
+        MachineDefinitions definitions;
+        ArrayList<ProgramNode> programs = null;
+        Map<String, DBValue> values = null;
+        ArrayList<Device> deviceSnapshot;
+        Map<String, List<SignalExplorer.Reference>> writerSnapshot = null;
         Map<String, Object> result = new LinkedHashMap<>();
-        result.put("ip", machineIp);
-        result.put("addressBookReady", ready);
-        result.put("flatList", values);
-        result.put("programNodes", SignalExplorer.blockDefinitions(programs, values, online));
+        boolean build;
+        boolean online;
+        synchronized (this) {
+            result.put("ip", ip);
+            result.put("addressBookReady", isAddressBookReady());
+            online = connected;
+            deviceSnapshot = devices == null ? new ArrayList<>() : new ArrayList<>(devices);
+            build = machineDefinitions == null || machineDefinitions.programs != programNodes
+                || machineDefinitions.values != flatList || machineDefinitions.blocks != dbList;
+            if (build) {
+                programs = new ArrayList<>(programNodes);
+                values = new LinkedHashMap<>(flatList);
+                if (signalWriters == null) signalWriters = SignalExplorer.index(programNodes);
+                writerSnapshot = new LinkedHashMap<>(signalWriters);
+                machineDefinitions = new MachineDefinitions(programNodes, flatList, dbList);
+            }
+            definitions = machineDefinitions;
+        }
+        // Concurrent callers share the same build; no evaluation or waiting holds the session monitor.
+        if (build) {
+            try {
+                Map<String, Object> exported = new LinkedHashMap<>();
+                exported.put("programNodes", SignalExplorer.blockDefinitions(programs, values, online));
+                Map<String, List<Map<String, Object>>> writers = new LinkedHashMap<>();
+                for (Map.Entry<String, List<SignalExplorer.Reference>> entry : writerSnapshot.entrySet()) {
+                    List<Map<String, Object>> references = new ArrayList<>();
+                    for (SignalExplorer.Reference reference : entry.getValue()) {
+                        Map<String, Object> writer = new LinkedHashMap<>();
+                        writer.put("programRelationId", reference.program.relationId);
+                        writer.put("programName", reference.program.name);
+                        writer.put("blockNumber", reference.program.blockNumber);
+                        writer.put("networkRefId", reference.network.refId);
+                        writer.put("networkPosition", reference.network.position);
+                        writer.put("elementId", reference.elementId);
+                        writer.put("pin", reference.pin);
+                        references.add(writer);
+                    }
+                    writers.put(entry.getKey(), references);
+                }
+                exported.put("signalWriters", writers);
+                definitions.result.complete(exported);
+            } catch (RuntimeException | Error failure) {
+                definitions.result.completeExceptionally(failure);
+                synchronized (this) {
+                    if (machineDefinitions == definitions) machineDefinitions = null;
+                }
+                throw failure;
+            }
+        }
+        result.put("flatList", definitions.values);
+        result.putAll(definitions.result.join());
         ArrayList<Map<String, Object>> deviceAddresses = new ArrayList<>();
         for (Device device : deviceSnapshot) deviceAddresses.add(device.addressData());
         result.put("devices", deviceAddresses);
-        Map<String, List<Map<String, Object>>> writers = new LinkedHashMap<>();
-        for (Map.Entry<String, List<SignalExplorer.Reference>> entry : writerSnapshot.entrySet()) {
-            List<Map<String, Object>> references = new ArrayList<>();
-            for (SignalExplorer.Reference reference : entry.getValue()) {
-                Map<String, Object> writer = new LinkedHashMap<>();
-                writer.put("programRelationId", reference.program.relationId);
-                writer.put("programName", reference.program.name);
-                writer.put("blockNumber", reference.program.blockNumber);
-                writer.put("networkRefId", reference.network.refId);
-                writer.put("networkPosition", reference.network.position);
-                writer.put("elementId", reference.elementId);
-                writer.put("pin", reference.pin);
-                references.add(writer);
-            }
-            writers.put(entry.getKey(), references);
-        }
-        result.put("signalWriters", writers);
         return result;
     }
 
@@ -649,6 +679,7 @@ public class Session extends RealtimeSerializable implements Serializable, WebSt
         String hash = SessionSchemaHash.calculate(published);
         synchronized (this) {
             dbList = published;
+            machineDefinitions = null;
             schemaHash = hash;
         }
     }
@@ -656,6 +687,7 @@ public class Session extends RealtimeSerializable implements Serializable, WebSt
 	public synchronized void updateProgramNodes(ArrayList<ProgramNode> values) {
 		programNodes = new ArrayList<>(values);
         signalWriters = SignalExplorer.index(values);
+        machineDefinitions = null;
 	}
 
 	@Override
@@ -684,8 +716,9 @@ public class Session extends RealtimeSerializable implements Serializable, WebSt
 		return WebStatusSnapshots.snapshot(captured);
 	}
 
-	public void updateHashMap(HashMap<String, DBValue> flatList) {
+	public synchronized void updateHashMap(HashMap<String, DBValue> flatList) {
 		this.flatList = flatList;
+        machineDefinitions = null;
 	}
 
 	public void updateActualValues(S7CommPlusPacket rootObject, S7CommPlusPacket values, RecordingSession recording) {
