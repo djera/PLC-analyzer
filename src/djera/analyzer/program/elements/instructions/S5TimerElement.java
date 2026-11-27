@@ -8,16 +8,18 @@ import djera.analyzer.program.elements.TickResult;
 /** Stateful simulation only; no PLC writes are performed. Duration is an encoded S5TIME word. */
 abstract class S5TimerElement extends Element {
     private final boolean offDelay;
+    private final boolean pulse;
     private final LongSupplier clock;
 
     S5TimerElement(String name, boolean offDelay, LongSupplier clock) {
-        super(name, name + (offDelay ? ": Off-delay timer" : ": On-delay timer"), "",
+        super(name, name + (name.equals("SP") ? ": Pulse timer" : offDelay ? ": Off-delay timer" : ": On-delay timer"), "",
             new PinDefinition("<Operand1>", PinDefinition.Direction.INPUT, "S5TIME"),
             new PinDefinition("<Operand2>", PinDefinition.Direction.IN_OUT, "TIMER"),
             new PinDefinition("in", PinDefinition.Direction.INPUT, "BOOL"),
             new PinDefinition("out", PinDefinition.Direction.OUTPUT, "BOOL"),
             new PinDefinition("Q", PinDefinition.Direction.OUTPUT, "BOOL"));
         this.offDelay = offDelay;
+        this.pulse = name.equals("SP");
         this.clock = clock;
     }
 
@@ -41,7 +43,7 @@ abstract class S5TimerElement extends Element {
             if (offDelay ? input : !input) state.remove("started");
             boolean running = state.containsKey("started");
             boolean elapsed = running && now - (Long) state.get("started") >= (Long) state.get("duration");
-            boolean q = offDelay ? input || running && !elapsed : input && elapsed;
+            boolean q = offDelay ? input || running && !elapsed : pulse ? input && running && !elapsed : input && elapsed;
             state.put("input", input);
             write("<Operand2>", q); write("Q", q);
             // Timer-start instructions preserve incoming RLO; Q is the timer's separate status.

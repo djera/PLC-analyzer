@@ -588,7 +588,7 @@ public final class ProgramNodeParser {
                 element.pinAliases.put("<Operand>", "operand");
                 element.pinDirections.put("operand", "OUTPUT");
             }
-        } else if ("SD".equals(instruction) || "SF".equals(instruction)) {
+        } else if ("SD".equals(instruction) || "SF".equals(instruction) || "SP".equals(instruction)) {
             element.powerInputs.add("in"); element.powerOutputs.add("out");
             element.pinAliases.put("operand", "<Operand2>");
             element.pinAliases.put("tv", "<Operand1>");

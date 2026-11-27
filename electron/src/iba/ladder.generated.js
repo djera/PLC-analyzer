@@ -713,7 +713,8 @@ const integerComparison = (first, second, operator, type) => {
 
     export function s5Timer(element) {
         let instruction = text(element, "instruction"); let gate = text(element, "gate");
-        return eq(instruction, "SD") || eq(instruction, "SF") || eq(gate, "Sd") || eq(gate, "Sf")
+        return eq(instruction, "SP") || eq(gate, "Sp") || eq(instruction, "---( SP )")
+            || eq(instruction, "SD") || eq(instruction, "SF") || eq(gate, "Sd") || eq(gate, "Sf")
             || eq(instruction, "---( SD )") || eq(instruction, "---( SF )");
     }
 

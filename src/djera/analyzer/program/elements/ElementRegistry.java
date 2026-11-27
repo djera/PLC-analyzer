@@ -53,6 +53,8 @@ public final class ElementRegistry {
         FACTORIES.put("S_ODTS", SOdtsElement::new);
         FACTORIES.put("S_OFFDT", SOffdtElement::new);
         FACTORIES.put("---( SP )", CoilSpElement::new);
+        FACTORIES.put("Sp", CoilSpElement::new);
+        FACTORIES.put("SP", CoilSpElement::new);
         FACTORIES.put("---( SE )", CoilSeElement::new);
         FACTORIES.put("---( SD )", CoilSdElement::new);
         FACTORIES.put("---( SS )", CoilSsElement::new);

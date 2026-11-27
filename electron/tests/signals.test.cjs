@@ -578,6 +578,10 @@ test('multiSignalTrace names mode resolves qualified paths, escaped quotes and g
   assert.match(run(java('java'),[...javaOptions,'-cp',classpath,'SignalApiTest','named-batch']),/Named multi-trace lookup, readings, aliases, validation and cancellation passed/);
 });
 
+test('Sp exported gate has cancelable S5 pulse behavior', () => {
+  assert.match(run(java('java'),[...javaOptions,'-cp',classpath,'SignalApiTest','pulse-timer']),/Sp gate and pulse timer tests passed/);
+});
+
 test('S_Move alias copies strings and binds destination capacity', () => {
   assert.match(run(java('java'),[...javaOptions,'-cp',classpath,'SignalApiTest','string-move']),/S_Move parser, binding and runtime tests passed/);
 });
@@ -611,7 +615,7 @@ test('NContact renders N and needs previous-scan evidence for falling edges', ()
 });
 
 test('S5 timer backtrace preserves rung power and does not invent elapsed history', () => {
-  for(const [gate,instruction]of [['Sd','SD'],['Sf','SF']]) {
+  for(const [gate,instruction]of [['Sd','SD'],['Sf','SF'],['Sp','SP']]) {
     const input=fixture();const timer=input.network.elements['20'];
     timer.kind='FUNCTION';timer.gate=gate;timer.instruction=instruction;
     timer.operandRefs={'<Operand2>':'a'};timer.pinDirections={'<Operand2>':'IN_OUT',in:'INPUT',out:'OUTPUT'};

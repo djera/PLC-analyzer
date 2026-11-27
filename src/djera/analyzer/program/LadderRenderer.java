@@ -751,7 +751,8 @@ public final class LadderRenderer {
 
     public static boolean s5Timer(JsonObject element) {
         String instruction = text(element, "instruction"); String gate = text(element, "gate");
-        return eq(instruction, "SD") || eq(instruction, "SF") || eq(gate, "Sd") || eq(gate, "Sf")
+        return eq(instruction, "SP") || eq(gate, "Sp") || eq(instruction, "---( SP )")
+            || eq(instruction, "SD") || eq(instruction, "SF") || eq(gate, "Sd") || eq(gate, "Sf")
             || eq(instruction, "---( SD )") || eq(instruction, "---( SF )");
     }
 

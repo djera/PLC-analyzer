@@ -11,6 +11,7 @@ import djera.analyzer.program.elements.Element;
 import djera.analyzer.program.elements.TickResult;
 import djera.analyzer.program.elements.instructions.CoilSdElement;
 import djera.analyzer.program.elements.instructions.CoilSfElement;
+import djera.analyzer.program.elements.instructions.CoilSpElement;
 import javax.servlet.*;
 import javax.servlet.http.*;
 import javax.xml.parsers.DocumentBuilderFactory;
@@ -35,6 +36,9 @@ public final class SignalApiTest {
     public static void main(String[] args) throws Exception {
         if (args.length > 0 && args[0].equals("retained-db")) {
             retainedDb(); System.out.println("DB97 HW_IO discovery, retained and volatile member routing, inheritance and standard/direct regressions passed"); return;
+        }
+        if (args.length > 0 && args[0].equals("pulse-timer")) {
+            pulseTimer(); System.out.println("Sp gate and pulse timer tests passed"); return;
         }
         if (args.length > 0 && args[0].equals("string-move")) {
             stringMove(); System.out.println("S_Move parser, binding and runtime tests passed"); return;
@@ -195,6 +199,25 @@ public final class SignalApiTest {
         packet.write(new byte[]{0x72,3,(byte)(length>>>8),(byte)length,0});
         packet.write(body);
         return S7CommPlusPacket.parseS7CommPlus(packet.toByteArray());
+    }
+
+    private static void pulseTimer() throws Exception {
+        ObjectMapper mapper = new ObjectMapper(); ObjectNode document = mapper.createObjectNode();
+        ObjectNode network = document.putObject("Network"); network.put("@Lang", "LAD_CLASSIC");
+        network.putObject("FlgNet").putObject("Parts").putObject("Part").put("@Gate", "Sp").put("@UId", "pulse");
+        ProgramNode.Element parsed = ProgramNodeParser.parse(Collections.singletonList(document), "test", 1, 1).networks.get(0).elements.get("pulse");
+        check(parsed.instruction.equals("SP") && parsed.logicImplemented && parsed.powerInputs.contains("in"), "Sp parsed with power pins");
+        AtomicLong now = new AtomicLong(); Element timer = new CoilSpElement(now::get);
+        timer.setInput("<Operand1>", 0x1001); timer.setInput("in", false); timer.tick();
+        check(timer.getOutput("Q").equals(false), "initially inactive");
+        timer.setInput("in", true); timer.tick(); check(timer.getOutput("Q").equals(true), "rising edge starts pulse");
+        now.set(99); timer.tick(); check(timer.getOutput("Q").equals(true), "pulse runs before preset");
+        now.set(100); timer.tick(); check(timer.getOutput("Q").equals(false), "pulse expires while input high");
+        now.set(200); timer.tick(); check(timer.getOutput("Q").equals(false), "held input cannot restart pulse");
+        timer.setInput("in", false); timer.tick(); timer.setInput("in", true); timer.tick();
+        check(timer.getOutput("Q").equals(true), "next rising edge restarts pulse");
+        now.set(210); timer.setInput("in", false); timer.tick();
+        check(timer.getOutput("Q").equals(false), "falling input cancels pulse");
     }
 
     private static void stringMove() throws Exception {
