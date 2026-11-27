@@ -38,7 +38,7 @@ public final class StlNormalizer {
         Symbol symbol = symbols.get(ref);
         return symbol == null || symbol.type == null ? "UNKNOWN" : symbol.type.toUpperCase(Locale.ROOT);
     }
-    private static String state(Map<String, Symbol> symbols, String name, String type) {
+    static String state(Map<String, Symbol> symbols, String name, String type) {
         String ref = "$stl-state:" + name;
         if (!symbols.containsKey(ref)) {
             Symbol symbol = new Symbol(); symbol.refId = ref; symbol.name = "$STL." + name;
@@ -57,7 +57,7 @@ public final class StlNormalizer {
         }
         return ref;
     }
-    private static void pin(Element element, String pin, String ref, String type, String direction) {
+    static void pin(Element element, String pin, String ref, String type, String direction) {
         if (ref == null || ref.isEmpty()) return;
         element.operandRefs.put(pin, ref); element.pinTypes.put(pin, type); element.pinDirections.put(pin, direction);
     }
@@ -415,6 +415,7 @@ public final class StlNormalizer {
             bindCall(program, element, source, raw, callee);
             element.resolutionStatus = "unresolved"; element.unresolvedReason = "Call effects are not evaluated; available parameter and instance bindings are retained";
             element.effectsUnknown = true;
+            StlIoEffects.apply(program, element, callee);
         } else {
             pin(element, "operand", ref, operandType, "UNKNOWN"); unresolved(element, "Unsupported STL opcode " + opcode);
             element.semantics.put("controlFlow", "unknown");

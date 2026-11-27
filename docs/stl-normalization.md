@@ -92,7 +92,42 @@ duplicate or missing-symbol expressions remain unresolved; no parameter order or
 name is guessed. An explicit Instance reference populates instanceSymbolRefId,
 instanceName and instanceDbNumber where the existing symbol establishes them.
 An absent instance is recorded as not specified, rather than invented. These
-bindings do not establish callee effects: CALL remains unresolved/effectsUnknown.
+bindings alone do not establish callee effects: ordinary CALLs remain
+unresolved/effectsUnknown. Verified system I/O instructions are handled below.
+
+## Consistent external I/O effects
+
+Verified Siemens `DPRD_DAT` and `DPWR_DAT` library identities, non-instance
+declarations and exact LADDR/RECORD/RET_VAL signatures normalize to dedicated
+function operations rather than an unresolved generic CALL. Name matching alone
+does not establish a system instruction. Missing, duplicate, composite or
+incorrect parameter bindings retain the unresolved call boundary.
+
+`ioEffect` describes READ_CONSISTENT_IO or WRITE_CONSISTENT_IO, addressSymbolRefId,
+recordSymbolRefId, statusSymbolRefId, recordDirection and recordMemberRefs. Member
+references follow verified structured interface paths in the same scope and DB.
+They also appear as typed record-member operand pins, allowing downstream member
+reads to find DPRD_DAT and DPWR_DAT to find the assignments assembling its record.
+No module address or PLC member identity is fabricated from LADDR's name.
+
+The transfer-success condition is statusSymbolRefId `== 0`. For DPRD_DAT this
+guards newly supplied RECORD data; it does not guard invocation or the RET_VAL
+write itself. On a read failure no new record content is established. DPWR_DAT
+reads RECORD and has an external output effect; it never assigns a new value to
+the local record. Module identity/length and transfer success remain runtime
+dependencies. CPU-specific surplus-record behavior is not simulated.
+
+The effect and record/status symbols carry runtimeValuePolicy=CPU_CAPTURE_ONLY.
+Record values and status initialize as unknown rather than assumed zeros, and
+captured readings take precedence over inferred local memory. A captured zero
+status does not invent record bytes or establish a captured transfer event.
+Unknown accumulator/status/DB-register outputs are listed in unknownRegisterRefs
+for conservative invalidation without an unspecified whole-memory clobber.
+The exported effect is known while its runtime values remain unknown. The shared
+linear renderer continues to defer complete STL/control-flow execution.
+
+Sources: Siemens [DPRD_DAT](https://docs.tia.siemens.cloud/r/en-us/v21/extended-instructions-s7-1200-s7-1500-s7-1200-g2/distributed-i/o-s7-1200-s7-1500-s7-1200-g2/other-s7-1200-s7-1500-s7-1200-g2/dprd_dat-read-consistent-data-of-a-dp-standard-slave-s7-1200-s7-1500-s7-1200-g2)
+and [DPWR_DAT](https://docs.tia.siemens.cloud/r/en-us/v20/extended-instructions-s7-1200-s7-1500/distributed-i/o-s7-1200-s7-1500/other-s7-1200-s7-1500/dpwr_dat-write-consistent-data-of-a-dp-standard-slave-s7-1200-s7-1500).
 
 ## Resolved indirect DB accesses
 

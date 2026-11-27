@@ -258,6 +258,10 @@ public final class ProgramNodeParser {
         if (access.has("Instruction")) {
             symbol.accessKind = "Instruction";
             JsonNode instruction = access.path("Instruction");
+            symbol.instructionLibraryId = attribute(instruction, "LibraryObjId");
+            String needsInstance = attribute(instruction, "NeedsInstance");
+            if ("true".equalsIgnoreCase(needsInstance) || "false".equalsIgnoreCase(needsInstance))
+                symbol.instructionNeedsInstance = Boolean.valueOf(needsInstance);
             for (JsonNode parameter : entries(instruction.path("Parameter"))) {
                 String name = decodeName(attribute(parameter, "Name"));
                 String direction = sectionDirection(attribute(parameter, "Section"));

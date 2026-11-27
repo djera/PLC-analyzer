@@ -270,9 +270,11 @@ const integerComparison = (first, second, operator, type) => {
         let memory = object();
         for (const ref of keys(child(program, "symbols"))) {
             let key = localKey(program, ref); if (!key.startsWith("local:") || has(memory, key)) continue;
-            if (eq(text(child(child(program, "symbols"), ref), "scope"), "STL_STATE")) {
+            if (eq(text(child(child(program, "symbols"), ref), "scope"), "STL_STATE")
+                    || eq(text(child(child(program, "symbols"), ref), "runtimeValuePolicy"), "CPU_CAPTURE_ONLY")) {
                 let unknown = object(); put(unknown, "value", "UNKNOWN"); put(unknown, "state", "UNKNOWN");
-                put(unknown, "assumed", false); put(unknown, "source", "No established STL accumulator/status value");
+                put(unknown, "assumed", false); put(unknown, "source", eq(text(child(child(program, "symbols"), ref), "scope"), "STL_STATE")
+                    ? "No established STL accumulator/status value" : "External I/O value requires CPU capture");
                 put(memory, key, unknown); continue;
             }
             let bool = eq(normalized(text(child(child(program, "symbols"), ref), "type")), "bool");
@@ -797,6 +799,16 @@ const integerComparison = (first, second, operator, type) => {
 
     export function memorySample(ref, program, readings, connected, capturedAt, samples, memory) {
         let value = copy(sample(ref, program, readings, connected, capturedAt, samples));
+        if (eq(text(child(child(program, "symbols"), ref), "runtimeValuePolicy"), "CPU_CAPTURE_ONLY")) {
+            let address = text(child(child(program, "symbols"), ref), "memAddress");
+            let reading = child(readings, address);
+            let captured = has(reading, "actualValue") && !eq(normalized(text(reading, "actualValue")), "unknown");
+            put(value, "assumed", false); put(value, "available", captured);
+            if (!captured) { put(value, "value", "UNKNOWN"); put(value, "state", "UNKNOWN"); }
+            put(value, "source", captured ? "CPU-captured external I/O value" : "Unavailable external I/O value");
+            put(value, "reason", captured ? "" : "External I/O value requires CPU capture");
+            put(samples, ref, value); return value;
+        }
         let resolvedName = text(child(child(program, "symbols"), ref), "name");
         let indices = object(); let indexed = false;
         for (const entry of indexedLocalRefs(program, ref)) {

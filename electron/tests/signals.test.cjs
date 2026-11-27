@@ -686,6 +686,45 @@ test('STL calls export exact parameters and explicit instances while keeping eff
   assert.equal(unknown.callBindings[0].resolutionStatus,'unresolved-expression');assert.equal(unknown.operandRefs.LADDR,undefined);
 });
 
+test('FC41 consistent IO calls export guarded effects, follow record members and require CPU-captured values', () => {
+  const documents=JSON.parse(fs.readFileSync(path.join(__dirname,'fixtures/fc41-consistent-io.json'),'utf8'));
+  const normalize=docs=>JSON.parse(run(java('java'),[...javaOptions,'-cp',classpath,'SignalApiTest','stl-normalize'],{input:JSON.stringify({documents:docs,name:'Eccenter_9400',blockNumber:41,relationId:41})}));
+  const p=normalize(documents),readNetwork=p.networks.find(n=>n.position===1),writeNetwork=p.networks.find(n=>n.position===25);
+  const read=readNetwork.elements['stl:27'],write=writeNetwork.elements['stl:195'];
+  assert.equal(read.instruction,'DPRD_DAT');assert.equal(write.instruction,'DPWR_DAT');
+  for(const e of [read,write]){
+    assert.equal(e.kind,'FUNCTION');assert.equal(e.resolutionStatus,'normalized');assert.equal(e.effectsUnknown,false);
+    assert.equal(e.ioEffect.runtimeValuePolicy,'CPU_CAPTURE_ONLY');assert.equal(e.ioEffect.successCondition.value,'0');
+    assert.equal(e.ioEffect.successCondition.symbolRef,e.operandRefs.RET_VAL);assert.equal(e.ioEffect.successCondition.operator,'==');
+    assert.ok(e.ioEffect.recordMemberRefs.length>0);assert.ok(e.ioEffect.unknownRegisterRefs.includes('$stl-state:ACCU1'));
+    assert.ok(!JSON.stringify(e).includes('actualValue'));assert.ok(!e.operandRefs.$unknownMemory);
+  }
+  assert.equal(read.ioEffect.operation,'READ_CONSISTENT_IO');assert.equal(write.ioEffect.operation,'WRITE_CONSISTENT_IO');
+  const received=read.ioEffect.recordMemberRefs.find(ref=>p.symbols[ref].name.endsWith('.DRW1_Position'));
+  const sent=write.ioEffect.recordMemberRefs.find(ref=>p.symbols[ref].name.endsWith('.Steuerwort.Auto'));
+  assert.ok(received);assert.ok(sent);
+  assert.equal(read.pinDirections[`$RECORD_MEMBER:${received}`],'OUTPUT');assert.equal(write.pinDirections[`$RECORD_MEMBER:${sent}`],'INPUT');
+  assert.ok(!readNetwork.issues.some(i=>i.startsWith('Unresolved call')));
+  const assignment={id:'send-value',kind:'FUNCTION',instruction:'MOVE',operandRefs:{OUT:sent},pinDirections:{OUT:'OUTPUT'},incoming:[],outgoing:[]};
+  const assignNetwork={refId:'assemble-send',position:24,elements:{'send-value':assignment},executionOrder:['send-value']};
+  const consumer={id:'use-received',kind:'FUNCTION',instruction:'MOVE',operandRefs:{IN:received},pinDirections:{IN:'INPUT'},incoming:[],outgoing:[]};
+  const consumerNetwork={refId:'receive-use',position:26,elements:{'use-received':consumer},executionOrder:['use-received']};
+  p.networks.push(assignNetwork,consumerNetwork);
+  assert.ok(renderer.explorationPlan(p,writeNetwork,['stl:195']).some(step=>step.networkRefId==='assemble-send'&&step.writerIds.includes('send-value')));
+  assert.ok(renderer.explorationPlan(p,consumerNetwork,['use-received']).some(step=>step.networkRefId===readNetwork.refId&&step.writerIds.includes('stl:27')));
+  const memory=renderer.initialLocalMemory(p,10000);
+  assert.equal(memory[renderer.localKey(p,received)].value,'UNKNOWN');assert.equal(memory[renderer.localKey(p,received)].assumed,false);
+  const status=read.operandRefs.RET_VAL;
+  assert.equal(renderer.memorySample(status,p,{},true,10000,{},memory).value,'UNKNOWN');
+  p.symbols[status].memAddress='captured-return-status';p.symbols[received].memAddress='captured-received-field';
+  const captured=renderer.memorySample(status,p,{'captured-return-status':{actualValue:'0',lastUpdateTime:9999}},true,10000,{},memory);
+  assert.equal(captured.value,'0');assert.equal(captured.available,true);assert.equal(captured.assumed,false);
+  assert.equal(renderer.memorySample(received,p,{'captured-return-status':{actualValue:'0'}},true,10000,{},memory).value,'UNKNOWN','success status does not invent record data');
+  assert.equal(renderer.memorySample(received,p,{'captured-received-field':{actualValue:'123',lastUpdateTime:9999}},true,10000,{},memory).value,'123');
+  const bad=structuredClone(documents);bad[0].IdentContainer.Ident.find(s=>s['@RefId']==='4').Access.Instruction['@LibraryObjId']='unverified';
+  assert.equal(normalize(bad).networks.find(n=>n.position===1).elements['stl:27'].resolutionStatus,'unresolved','same-named unverified call is not given system effects');
+});
+
 test('STL conversions retain typed accumulator views, rounding and overflow contracts', () => {
   const opcodes=['BTI','ITB','BTD','ITD','DTB','DTR','INVI','INVD','NEGI','NEGD','NEGR','CAW','CAD','RND','TRUNC','RND+','RND-'];
   const p=normalizeStl(opcodes.map(op=>[op]),{}), n=p.networks[0];

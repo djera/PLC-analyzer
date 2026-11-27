@@ -314,9 +314,11 @@ public final class LadderRenderer {
         JsonObject memory = object();
         for (String ref : keys(child(program, "symbols"))) {
             String key = localKey(program, ref); if (!key.startsWith("local:") || has(memory, key)) continue;
-            if (eq(text(child(child(program, "symbols"), ref), "scope"), "STL_STATE")) {
+            if (eq(text(child(child(program, "symbols"), ref), "scope"), "STL_STATE")
+                    || eq(text(child(child(program, "symbols"), ref), "runtimeValuePolicy"), "CPU_CAPTURE_ONLY")) {
                 JsonObject unknown = object(); put(unknown, "value", "UNKNOWN"); put(unknown, "state", "UNKNOWN");
-                put(unknown, "assumed", false); put(unknown, "source", "No established STL accumulator/status value");
+                put(unknown, "assumed", false); put(unknown, "source", eq(text(child(child(program, "symbols"), ref), "scope"), "STL_STATE")
+                    ? "No established STL accumulator/status value" : "External I/O value requires CPU capture");
                 put(memory, key, unknown); continue;
             }
             boolean bool = eq(normalized(text(child(child(program, "symbols"), ref), "type")), "bool");
@@ -841,6 +843,16 @@ public final class LadderRenderer {
 
     public static JsonObject memorySample(String ref, JsonObject program, JsonObject readings, boolean connected, double capturedAt, JsonObject samples, JsonObject memory) {
         JsonObject value = copy(sample(ref, program, readings, connected, capturedAt, samples));
+        if (eq(text(child(child(program, "symbols"), ref), "runtimeValuePolicy"), "CPU_CAPTURE_ONLY")) {
+            String address = text(child(child(program, "symbols"), ref), "memAddress");
+            JsonObject reading = child(readings, address);
+            boolean captured = has(reading, "actualValue") && !eq(normalized(text(reading, "actualValue")), "unknown");
+            put(value, "assumed", false); put(value, "available", captured);
+            if (!captured) { put(value, "value", "UNKNOWN"); put(value, "state", "UNKNOWN"); }
+            put(value, "source", captured ? "CPU-captured external I/O value" : "Unavailable external I/O value");
+            put(value, "reason", captured ? "" : "External I/O value requires CPU capture");
+            put(samples, ref, value); return value;
+        }
         String resolvedName = text(child(child(program, "symbols"), ref), "name");
         JsonObject indices = object(); boolean indexed = false;
         for (JsonElement entry : indexedLocalRefs(program, ref)) {

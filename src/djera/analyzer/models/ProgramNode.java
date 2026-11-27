@@ -50,6 +50,9 @@ public final class ProgramNode implements Serializable {
         public String calleeBlockType;
         public Long calleeBlockRid;
         public String interfaceBlockRefId;
+        public String instructionLibraryId;
+        public Boolean instructionNeedsInstance;
+        public String runtimeValuePolicy;
         public final LinkedHashMap<String, String> parameterTemplates = new LinkedHashMap<>();
         public final LinkedHashMap<String, LinkedHashMap<String, String>> instructionTemplates = new LinkedHashMap<>();
         public final LinkedHashMap<String, String> parameterDirections = new LinkedHashMap<>();
@@ -102,6 +105,7 @@ public final class ProgramNode implements Serializable {
         public String resolutionStatus;
         public String unresolvedReason;
         public boolean effectsUnknown;
+        public IoEffect ioEffect;
         public final ArrayList<CallBinding> callBindings = new ArrayList<>();
         public final ArrayList<MemoryAccess> resolvedMemoryAccesses = new ArrayList<>();
         public Condition executionCondition;
@@ -131,6 +135,28 @@ public final class ProgramNode implements Serializable {
         public final LinkedHashMap<String, String> operandRefs = new LinkedHashMap<>();
         public final ArrayList<Connection> incoming = new ArrayList<>();
         public final ArrayList<Connection> outgoing = new ArrayList<>();
+    }
+
+    public static final class IoEffect implements Serializable {
+        private static final long serialVersionUID = 1L;
+        public String operation;
+        public String addressSymbolRefId;
+        public String recordSymbolRefId;
+        public String statusSymbolRefId;
+        public String recordDirection;
+        public String runtimeValuePolicy = "CPU_CAPTURE_ONLY";
+        public String failureBehavior;
+        /** Transfer success, not a guard on invocation or on writing RET_VAL. */
+        public ValueCondition successCondition;
+        public final ArrayList<String> recordMemberRefs = new ArrayList<>();
+        public final ArrayList<String> unknownRegisterRefs = new ArrayList<>();
+    }
+
+    public static final class ValueCondition implements Serializable {
+        private static final long serialVersionUID = 1L;
+        public String symbolRef;
+        public String operator;
+        public String value;
     }
 
     public static final class MemoryAccess implements Serializable {

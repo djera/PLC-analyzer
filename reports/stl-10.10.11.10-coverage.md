@@ -30,7 +30,7 @@ STL accumulator/status operations and control-flow edges require backend support
 | `A` | 126 | 126 | 0 |
 | `AN` | 55 | 55 | 0 |
 | `BE` | 1 | 1 | 0 |
-| `CALL` | 2 | 0 | 2 |
+| `CALL` | 2 | 2 | 0 |
 | `CLR` | 2 | 2 | 0 |
 | `DTR` | 45 | 45 | 0 |
 | `EXP` | 1 | 1 | 0 |
@@ -60,5 +60,4 @@ STL accumulator/status operations and control-flow edges require backend support
 
 ## Explicit unresolved operations
 
-- `program-10.10.11.10-2026-11-27_11-32-52-931-11065335703680147530.txt` / FC41, network 1, `stl:27`: Call effects are not evaluated; available parameter and instance bindings are retained
-- `program-10.10.11.10-2026-11-27_11-32-52-931-11065335703680147530.txt` / FC41, network 25, `stl:195`: Call effects are not evaluated; available parameter and instance bindings are retained
+None in these dumps.
