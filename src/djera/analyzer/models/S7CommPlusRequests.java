@@ -446,7 +446,7 @@ public class S7CommPlusRequests {
                 true,
                 new long[0],
                 new long[] {233, 2521, 2523, 4578, 2548, 4271, 8249},
-                authData.tls ? authData.readIntegritySequence : 1);
+                authData.readIntegritySequence);
         
         if (authData.tls) return tlsPacket(authData, sequenceNumber, Function.EXPLORE, 0x34, request);
         return v3Explore(authData.getSessionKey(), authData.primaryObject, sequenceNumber, request);

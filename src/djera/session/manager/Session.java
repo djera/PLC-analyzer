@@ -219,6 +219,14 @@ public class Session extends RealtimeSerializable implements Serializable, WebSt
         }
     }
 
+    public synchronized void rejectSignalRead(String reason) {
+        if (activeSignalRead != null && activeSignalRead.batch != null && activeSignalRead.batch.size() == 1) {
+            DBValue value = activeSignalRead.batch.get(0);
+            if (value.lid != null) removeRejectedObservation(new ItemAddress(value.relationId, value.getAccessSubArea(), value.lid));
+        }
+        finishSignalRead(null, new IllegalStateException(reason));
+    }
+
     public synchronized void finishSignalRead(S7CommPlusPacket response, Exception failure) {
         SignalRead read = activeSignalRead;
         activeSignalRead = null;
@@ -585,6 +593,17 @@ public class Session extends RealtimeSerializable implements Serializable, WebSt
 		}
 	}
 	
+    public synchronized boolean removeRejectedObservation(ItemAddress rejected) {
+        ArrayList<DBValue> remaining = new ArrayList<>(observingList);
+        boolean removed = remaining.removeIf(value -> value.relationId == rejected.accessArea
+            && value.getAccessSubArea().code() == rejected.accessSubArea && Arrays.equals(value.lid, rejected.lids));
+        if (!removed) return false;
+        updateObservingValues(remaining);
+        recordingSession.rebuildReadAddresses();
+        if (actualValues.remove(DBValue.addressKey(rejected.accessArea, rejected.lids)) != null) actualValuesRevision++;
+        return true;
+    }
+
 	public synchronized void updateObservingValue(DBValue value) {
 		ActualValue existing = this.findObservingValue(value);
 		long now = new Date().getTime();
@@ -667,7 +686,10 @@ public class Session extends RealtimeSerializable implements Serializable, WebSt
 	}
 
 	public void updateActualValues(S7CommPlusPacket rootObject, S7CommPlusPacket values, RecordingSession recording) {
-		ItemAddress[] addresses = recording.getCurrentVarReadObject();
+        updateActualValues(values, recording, recording.getCurrentVarReadObject());
+    }
+
+    public void updateActualValues(S7CommPlusPacket values, RecordingSession recording, ItemAddress[] addresses) {
 		for (int i=0; i<addresses.length; i++) {
 			ItemAddress item = addresses[i]; 
 			if (values.rootObject != null && values.rootObject.attributes.size() > i && item.lids.length > 0) {

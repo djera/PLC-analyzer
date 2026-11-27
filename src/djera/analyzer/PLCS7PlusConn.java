@@ -39,6 +39,37 @@ import djera.session.manager.Session;
 
 public class PLCS7PlusConn implements Runnable {
 	private final Session owner;
+    private ItemAddress[] activeObservationRead;
+    private final ArrayDeque<ItemAddress[]> rejectedObservationProbes = new ArrayDeque<>();
+
+    private ItemAddress[] nextObservationRead() {
+        ItemAddress[] current = owner.recordingSession.getCurrentVarReadObject();
+        while (!rejectedObservationProbes.isEmpty()) {
+            ArrayList<ItemAddress> selected = new ArrayList<>();
+            for (ItemAddress candidate : rejectedObservationProbes.removeFirst())
+                for (ItemAddress observed : current)
+                    if (candidate.accessArea == observed.accessArea && candidate.accessSubArea == observed.accessSubArea
+                            && Arrays.equals(candidate.lids, observed.lids)) { selected.add(candidate); break; }
+            if (!selected.isEmpty()) return selected.toArray(new ItemAddress[0]);
+        }
+        return current;
+    }
+
+    private void rejectObservationRead() {
+        ItemAddress[] rejected = activeObservationRead;
+        activeObservationRead = null;
+        if (rejected == null || rejected.length == 0) return;
+        if (rejected.length == 1) {
+            if (owner.removeRejectedObservation(rejected[0]))
+                logger.warn("PLC {} removed rejected variable {} from observation", PLCIp,
+                    DBValue.addressKey(rejected[0].accessArea, rejected[0].lids));
+        } else {
+            int middle = rejected.length / 2;
+            rejectedObservationProbes.addFirst(Arrays.copyOfRange(rejected, middle, rejected.length));
+            rejectedObservationProbes.addFirst(Arrays.copyOfRange(rejected, 0, middle));
+        }
+    }
+
 
 	final Logger logger = LoggerFactory.getLogger(PLCS7PlusConn.class);
 	
@@ -233,6 +264,8 @@ public class PLCS7PlusConn implements Runnable {
 		inStream = null;
 		outStream = null;
         currentVarSetObject = null; // Never replay a write whose delivery is uncertain.
+        activeObservationRead = null;
+        rejectedObservationProbes.clear();
 	}
  
     
@@ -776,7 +809,8 @@ public class PLCS7PlusConn implements Runnable {
 									this.owner.peekItem = null; // error
 								}
 							} else {
-								ItemAddress[] readAddresses = owner.recordingSession.getCurrentVarReadObject();
+								ItemAddress[] readAddresses = nextObservationRead();
+                                activeObservationRead = readAddresses;
 								if (readAddresses.length == 0) break;
 								GetMultiVariablesRequest readVariables = new S7CommPlusRequests.GetMultiVariablesRequest(0, readAddresses, S7CommPlusRequests.getDefaultObject(), this.authData.readIntegritySequence);					
 								this.sendPacket(S7CommPlusRequests.v3GetMultiVariables(this.authData, this.sequenceNumber, readVariables).encodeTcpPayload());
@@ -1075,12 +1109,16 @@ public class PLCS7PlusConn implements Runnable {
                     owner.lastException = readError;
                     logger.warn("PLC {} variable read failed: {}", PLCIp, readError);
                     if (connectionState == ConnectionState.V3_GET_MULTIVARIABLE_SIGNAL_SENT)
-                        owner.finishSignalRead(null, new IllegalStateException(readError));
+                        owner.rejectSignalRead(readError);
                     else if (connectionState == ConnectionState.V3_GET_MULTIVARIABLE_PEEK_SENT) {
+                        DBValue rejected = owner.activePeekItem;
+                        if (rejected != null && rejected.lid != null)
+                            owner.removeRejectedObservation(new ItemAddress(rejected.relationId, rejected.getAccessSubArea(), rejected.lid));
                         owner.capturePeekError(owner.activePeekItem, readError);
                         if (owner.peekItem == owner.activePeekItem) owner.peekItem = null;
                         owner.activePeekItem = null;
                     }
+                    else if (connectionState == ConnectionState.V3_GET_MULTIVARIABLE_SENT) rejectObservationRead();
                     connectionState = ConnectionState.V3_GET_MULTIVARIABLE_RECEIVED;
                     break;
                 }
@@ -1105,7 +1143,10 @@ public class PLCS7PlusConn implements Runnable {
                         this.owner.activePeekItem = null;
 						break;
 					default:
-						this.updateActualValues(this.rootObject, v3p);
+						if (activeObservationRead != null) {
+                                owner.updateActualValues(v3p, owner.recordingSession, activeObservationRead);
+                                activeObservationRead = null;
+                            } else this.updateActualValues(this.rootObject, v3p);
 				}
 				this.connectionState = ConnectionState.V3_GET_MULTIVARIABLE_RECEIVED;
 				break;

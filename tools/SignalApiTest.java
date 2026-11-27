@@ -31,6 +31,9 @@ public final class SignalApiTest {
         if (args.length > 0 && args[0].equals("retained-db")) {
             retainedDb(); System.out.println("DB97 HW_IO discovery, retained and volatile member routing, inheritance and standard/direct regressions passed"); return;
         }
+        if (args.length > 0 && args[0].equals("rejected-observation")) {
+            rejectedObservation(); System.out.println("Rejected observation isolation and removal tests passed"); return;
+        }
         if (args.length > 0 && args[0].equals("plc-read-error")) {
             plcReadError(); System.out.println("Captured Invalid meta type surfaces on Peek and API reads without value decoding, batching or reconnecting passed"); return;
         }
@@ -181,6 +184,61 @@ public final class SignalApiTest {
         packet.write(new byte[]{0x72,3,(byte)(length>>>8),(byte)length,0});
         packet.write(body);
         return S7CommPlusPacket.parseS7CommPlus(packet.toByteArray());
+    }
+
+    private static void rejectedObservation() throws Exception {
+        Session session = new Session();
+        ArrayList<DBValue> observed = new ArrayList<>(); HashMap<String, DBValue> index = new HashMap<>();
+        for (int i = 1; i <= 3; i++) {
+            DBValue value = new DBValue(); value.name = "signal" + i; value.type = DBValue.DBValueType.BOOL;
+            value.relationId = 82; value.lid = new long[]{i}; value.readable = true;
+            value.memAddress = DBValue.addressKey(82, value.lid); observed.add(value); index.put(value.memAddress, value);
+        }
+        session.updateHashMap(index); session.updateObservingValues(observed); session.recordingSession.rebuildReadAddresses();
+        PLCS7PlusConn connection = new PLCS7PlusConn(session, "test", "127.0.0.1", (short)5);
+        Method next = PLCS7PlusConn.class.getDeclaredMethod("nextObservationRead"); next.setAccessible(true);
+        Field active = PLCS7PlusConn.class.getDeclaredField("activeObservationRead"); active.setAccessible(true);
+        Method process = PLCS7PlusConn.class.getDeclaredMethod("processV3", S7CommPlusPacket.class); process.setAccessible(true);
+        S7CommPlusPacket refused = parseCapturedArray(java.util.HexFormat.of().parseHex("320000054c0000000434010072030000"));
+        active.set(connection, next.invoke(connection)); connection.connectionState = PLCS7PlusConn.ConnectionState.V3_GET_MULTIVARIABLE_SENT;
+        process.invoke(connection, refused);
+        check(session.observingList.size() == 3, "batch error must not remove innocent variables");
+        S7CommPlusPacket.ItemAddress[] first = (S7CommPlusPacket.ItemAddress[])next.invoke(connection);
+        check(first.length == 1 && first[0].lids[0] == 1, "failed batch split for isolation");
+        String previousHash = session.observingHash;
+        active.set(connection, first); connection.connectionState = PLCS7PlusConn.ConnectionState.V3_GET_MULTIVARIABLE_SENT;
+        process.invoke(connection, refused);
+        check(session.observingList.size() == 2 && !session.observingList.contains(observed.get(0)), "only confirmed rejected variable removed");
+        check(!previousHash.equals(session.observingHash) && session.recordingSession.getCurrentVarReadObject().length == 2,
+            "hash and read selection immediately updated");
+        S7CommPlusPacket.ItemAddress[] remaining = (S7CommPlusPacket.ItemAddress[])next.invoke(connection);
+        check(remaining.length == 2 && remaining[0].lids[0] == 2, "valid remaining subset retained");
+        active.set(connection, remaining); connection.connectionState = PLCS7PlusConn.ConnectionState.V3_GET_MULTIVARIABLE_SENT;
+        S7CommPlusPacket success = parseCapturedArray(java.util.HexFormat.of().parseHex("320000054c0000000434010072030000"));
+        success.requestData.put("retCode", new byte[]{0}); success.rootObject = response(false, true).rootObject;
+        process.invoke(connection, success);
+        check(observed.get(1).actualValue.equals("false") && observed.get(2).actualValue.equals("true"), "subset values use original request addresses");
+        active.set(connection, remaining); connection.connectionState = PLCS7PlusConn.ConnectionState.V3_GET_MULTIVARIABLE_SENT;
+        process.invoke(connection, refused);
+        session.updateObservingValues(new ArrayList<>(Arrays.asList(observed.get(2)))); session.recordingSession.rebuildReadAddresses();
+        S7CommPlusPacket.ItemAddress[] last = (S7CommPlusPacket.ItemAddress[])next.invoke(connection);
+        check(last.length == 1 && last[0].lids[0] == 3, "pending probes skip user-removed observations");
+        active.set(connection, last); connection.connectionState = PLCS7PlusConn.ConnectionState.V3_GET_MULTIVARIABLE_SENT;
+        process.invoke(connection, refused);
+        check(session.observingList.isEmpty() && session.recordingSession.getCurrentVarReadObject().length == 0,
+            "last rejected variable stops polling");
+        session.connected = true;
+        session.updateObservingValues(new ArrayList<>(Arrays.asList(observed.get(0), observed.get(1))));
+        session.recordingSession.rebuildReadAddresses();
+        CompletableFuture<Object> api = session.readSignals(new ArrayList<>(Arrays.asList(observed.get(0))));
+        session.beginSignalRead(); connection.connectionState = PLCS7PlusConn.ConnectionState.V3_GET_MULTIVARIABLE_SIGNAL_SENT;
+        process.invoke(connection, refused);
+        check(api.isCompletedExceptionally() && session.observingList.equals(Arrays.asList(observed.get(1))),
+            "confirmed singleton API rejection also removes an observed signal");
+        session.activePeekItem = observed.get(1); session.peekItem = observed.get(1);
+        connection.connectionState = PLCS7PlusConn.ConnectionState.V3_GET_MULTIVARIABLE_PEEK_SENT;
+        process.invoke(connection, refused);
+        check(session.observingList.isEmpty(), "confirmed Peek rejection also removes an observed signal");
     }
 
     private static void plcReadError() throws Exception {

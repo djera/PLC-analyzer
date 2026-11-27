@@ -578,6 +578,10 @@ test('multiSignalTrace names mode resolves qualified paths, escaped quotes and g
   assert.match(run(java('java'),[...javaOptions,'-cp',classpath,'SignalApiTest','named-batch']),/Named multi-trace lookup, readings, aliases, validation and cancellation passed/);
 });
 
+test('rejected observed variables are isolated and removed without dropping valid signals', () => {
+  assert.match(run(java('java'),[...javaOptions,'-cp',classpath,'SignalApiTest','rejected-observation']),/Rejected observation isolation and removal tests passed/);
+});
+
 test('multiSignalTrace batches requests at the configured limit and returns all known values plus per-signal errors', () => {
   assert.match(run(java('java'),[...javaOptions,'-cp',classpath,'SignalApiTest','batched-multi-trace']),/Multi-trace configured batches, aggregate results, per-signal errors, cancellation and failures passed/);
 });
