@@ -41,6 +41,7 @@ import djera.analyzer.models.DBValue;
 import djera.analyzer.models.DataBlock;
 import djera.analyzer.models.PeekItemRequest;
 import djera.analyzer.models.S7AddressList;
+import djera.analyzer.models.S7CommPlusPacket;
 import djera.analyzer.helpers.ProgramNodeParser;
 import djera.analyzer.helpers.ProgramRawDump;
 import djera.analyzer.models.ProgramNode;
@@ -298,71 +299,64 @@ public class SessionManager extends RealtimeSerializable implements Serializable
         flatList.put(root.memAddress, root);
     }
 
-	public void cleanupDBList(boolean firstPass) {
-		for (Session s : snapshotSessions()) {
-			try {
-				ArrayList<S7AddressList> addressBook = s.rootObject != null ? s.rootObject.addressBookList : null;
-				boolean addressBookFinished = s.rootObject != null ? s.rootObject.addressBookFinished : false;
-				boolean addressBookCompiled = s.rootObject != null ? s.rootObject.addressBookCompiled : false;
-				
-				HashMap<String, DBValue> flatList = new HashMap<>();
-				if ((addressBook != null && addressBookFinished && !addressBookCompiled) || firstPass) {
-					ArrayList<DataBlock> entireList = new ArrayList<>();
-					ArrayList<ProgramNode> programNodes = new ArrayList<>();
-                    LinkedHashMap<Integer, Device> devices = new LinkedHashMap<>();
-                    try (ProgramRawDump rawDump = new ProgramRawDump(s.ip)) {
-                        rawDump.writeDeviceData(s.rootObject.getDeviceData(), s.rootObject.getRawDeviceData());
-						for (S7AddressList item : addressBook) {
-                            Device.collect(item.getJsonValues(), devices);
-							int dbNumber = item.fetchDBNum();
-							long relationId = item.relationId;
+    public void cleanupDBList(boolean firstPass) {
+        for (Session session : snapshotSessions()) {
+            S7CommPlusPacket root = session.rootObject;
+            if (root == null || root.addressBookList == null || !root.addressBookFinished) continue;
+            if (!firstPass && root.addressBookCompiled) continue;
+            try { compileDiscovery(session); }
+            catch (RuntimeException failure) { session.lastException = failure.toString(); throw failure; }
+        }
+    }
 
-							if (item.isDataBlock() || relationId < IQMAREA) {
-								ArrayList<JsonNode> jsonObjects = item.getJsonValues();
-								ArrayList<DBValue> dbValues = parseFromJson(jsonObjects, dbNumber, item.relationId, flatList);
-								String name = item.fetchName();
-
-								if (dbValues.size() > 0) {
-									DataBlock dataBlock = new DataBlock(dbNumber, name, dbValues, item.relationId);
-                                    dataBlock.optimized = item.fetchOptimizedLayout();
-									entireList.add(dataBlock);
-		                            indexBlockRoot(dataBlock, flatList);
-                                    s.restorePackedInspections(dataBlock, flatList);
-								}
-							}
-
-							if (item.isProgramBlock()) {
-								ArrayList<JsonNode> jsonObjects = item.getJsonValues();
-//								for (JsonNode xml : jsonObjects) {
-//									String xmlString = xml.toPrettyString();
-//									if (xmlString.contains("IdentContainer")) {
-//										rawDump.writeProgram(Collections.singletonList(xml), item.fetchName(), dbNumber);
-//										System.out.println(xml.toPrettyString());
-//										System.out.println("----");
-//									}
-//								}
-                                rawDump.writeProgram(jsonObjects, item.fetchName(), dbNumber, relationId);
-								programNodes.add(ProgramNodeParser.parse(jsonObjects, item.fetchName(), dbNumber, relationId));
-							}
-
-						}
+    /** Rebuild derived data from a complete saved or freshly read discovery packet. No PLC requests. */
+    public static void compileDiscovery(Session s) {
+        S7CommPlusPacket root = s.rootObject;
+        if (root == null || root.addressBookList == null || !root.addressBookFinished)
+            throw new IllegalStateException("Discovery is incomplete for " + s.ip);
+        root.addressBookCompiled = false;
+        ArrayList<S7AddressList> addressBook = root.addressBookList;
+        HashMap<String, DBValue> flatList = new HashMap<>();
+        ArrayList<DataBlock> entireList = new ArrayList<>();
+        ArrayList<ProgramNode> programNodes = new ArrayList<>();
+        LinkedHashMap<Integer, Device> devices = new LinkedHashMap<>();
+        try (ProgramRawDump rawDump = new ProgramRawDump(s.ip)) {
+            rawDump.writeDeviceData(root.getDeviceData(), root.getRawDeviceData());
+            for (S7AddressList item : addressBook) {
+                Device.collect(item.getJsonValues(), devices);
+                int dbNumber = item.fetchDBNum();
+                long relationId = item.relationId;
+                if (item.isDataBlock() || relationId < IQMAREA) {
+                    ArrayList<DBValue> dbValues = parseFromJson(item.getJsonValues(), dbNumber, relationId, flatList);
+                    if (!dbValues.isEmpty()) {
+                        DataBlock dataBlock = new DataBlock(dbNumber, item.fetchName(), dbValues, relationId);
+                        dataBlock.optimized = item.fetchOptimizedLayout();
+                        entireList.add(dataBlock);
+                        indexBlockRoot(dataBlock, flatList);
+                        s.restorePackedInspections(dataBlock, flatList);
                     }
-					ProgramNodeParser.resolveCalls(programNodes);
-					for (ProgramNode program : programNodes) ProgramNodeParser.bindAddresses(program, flatList.values(), entireList);
-					s.updateProgramNodes(programNodes);
-                    s.devices = s.rootObject.isDeviceDataRead()
-                        ? s.rootObject.getDeviceData() == null ? new ArrayList<>() : HardwareConfiguration.devices(s.rootObject.getDeviceData())
-                        : new ArrayList<>(devices.values());
-					s.updateDbList(entireList);
-					s.updateHashMap(flatList);
-					s.rootObject.addressBookCompiled = true;
-				}	
-			} catch (IllegalArgumentException e) {
-				s.lastException = e.toString();
-				throw e;
-			}
-		}
-	}
+                }
+                if (item.isProgramBlock()) {
+                    ArrayList<JsonNode> jsonObjects = item.getJsonValues();
+                    rawDump.writeProgram(jsonObjects, item.fetchName(), dbNumber, relationId);
+                    programNodes.add(ProgramNodeParser.parse(jsonObjects, item.fetchName(), dbNumber, relationId));
+                }
+            }
+        }
+        ProgramNodeParser.resolveCalls(programNodes);
+        for (ProgramNode program : programNodes) ProgramNodeParser.bindAddresses(program, flatList.values(), entireList);
+        ArrayList<Device> deviceList = root.isDeviceDataRead()
+            ? root.getDeviceData() == null ? new ArrayList<>() : HardwareConfiguration.devices(root.getDeviceData())
+            : new ArrayList<>(devices.values());
+        synchronized (s) {
+            if (s.rootObject != root) return; // A newer discovery must not receive this generation's data.
+            s.updateProgramNodes(programNodes);
+            s.devices = deviceList;
+            s.updateDbList(entireList);
+            s.updateHashMap(flatList);
+            root.addressBookCompiled = true;
+        }
+    }
 
 	public static ArrayList<DBValue> parseFromJson(ArrayList<JsonNode> nodes, int dbNumber, long relationId, HashMap<String, DBValue> flatList) {
 		ArrayList<DBValue> ret = new ArrayList<>();

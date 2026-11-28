@@ -1069,6 +1069,16 @@ test('machine data export releases the session monitor during local trace evalua
     {input:JSON.stringify(input)}),/Machine export concurrency tests passed/);
 });
 
+test('saved discovery rebuilds transient programs and writers before a restored session is ready', () => {
+  const documents = [{IdentContainer:{Ident:[{'@Name':'DB1.flag','@RefId':'1','@Scope':'Global',
+    Access:{GlobalAccess:{'@Type':'Bool','@DbNumber':'1','@AbsOffset':'0'}}}]}},
+    {Network:{'@Lang':'STL','@NetPos':'1','@RefID':'1',Statements:{Statement:[
+      {Token:{'@DispName':'SET'}}, {Token:{'@DispName':'='},OpdAccess:{'@RefId':'1'}}
+    ]}}}];
+  assert.match(run(java('java'),[...javaOptions,'-cp',classpath,'SignalApiTest','restore-discovery'],
+    {input:JSON.stringify(documents)}), /Saved discovery restores programs, bindings, writers and readiness before export/);
+});
+
 test('machine data restores a missing transient writer index instead of returning HTTP 500', () => {
   const input=fixture();input.program.networks=[input.network];
   const result=JSON.parse(run(java('java'),[...javaOptions,'-cp',classpath,'SignalApiTest','restored-writers'],{input:JSON.stringify(input)}));

@@ -4,6 +4,9 @@ import java.lang.management.ManagementFactory;
 import java.lang.management.ThreadInfo;
 import java.lang.management.MonitorInfo;
 import java.nio.charset.StandardCharsets;
+import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicLong;
@@ -282,6 +285,10 @@ public final class SignalApiTest {
             wait.setAccessible(true);
             check((Boolean) wait.invoke(new ApiServlet(() -> null), ready, 100L), "readiness polling bypasses full export");
             System.out.println("Machine export concurrency tests passed"); return;
+        }
+        if (args.length > 0 && args[0].equals("restore-discovery")) {
+            restoreDiscovery();
+            System.out.println("Saved discovery restores programs, bindings, writers and readiness before export"); return;
         }
         if (args.length > 0 && args[0].equals("restored-writers")) {
             JsonObject input = JsonParser.parseReader(new InputStreamReader(System.in, StandardCharsets.UTF_8)).getAsJsonObject();
@@ -736,6 +743,70 @@ public final class SignalApiTest {
         check(Arrays.equals(captured,original),"Raw PLC capture is never changed by decoding");
         S7CommPlusPacket.BlobValue unsupported=typedPacked(0,0xC02,1048,captured);
         check(!unsupported.hasSupportedPackedFlags(),"Unknown transport bits remain explicitly unsupported");
+    }
+
+    private static void restoreDiscovery() throws Exception {
+        Session original = new Session(); original.ip = "test-plc";
+        original.rootObject = response();
+        original.rootObject.addressBookFinished = true;
+        original.rootObject.addressBookList = new ArrayList<>();
+        Constructor<S7CommPlusPacket.BlobValue> blob = S7CommPlusPacket.BlobValue.class
+            .getDeclaredConstructor(int.class, long.class, byte[].class, int.class, ArrayList.class);
+        blob.setAccessible(true);
+        JsonArray documents = JsonParser.parseReader(new InputStreamReader(System.in, StandardCharsets.UTF_8)).getAsJsonArray();
+        S7AddressList item = new S7AddressList(new S7CommPlusPacket.S7Object(0x8a130005L, 2574, 32, 0));
+        item.detailedObject = new S7CommPlusPacket.S7Object(item.relationId, 2574, 32, 0);
+        item.detailedObject.add(new S7CommPlusPacket.Attribute(233, new S7CommPlusPacket.StringValue("Restore test")));
+        item.detailedObject.add(new S7CommPlusPacket.Attribute(2521, new S7CommPlusPacket.UIntValue(5)));
+        ArrayList<JsonNode> nodes = new ArrayList<>();
+        ObjectMapper mapper = new ObjectMapper();
+        for (JsonElement document : documents) nodes.add(mapper.readTree(document.toString()));
+        item.detailedObject.add(new S7CommPlusPacket.Attribute(2544, blob.newInstance(0, 0L, new byte[0], 0, nodes)));
+        original.rootObject.addressBookList.add(item);
+        S7AddressList db = new S7AddressList(new S7CommPlusPacket.S7Object(0x8a0e0001L, 2574, 32, 0));
+        db.detailedObject = new S7CommPlusPacket.S7Object(db.relationId, 2574, 32, 0);
+        db.detailedObject.add(new S7CommPlusPacket.Attribute(233, new S7CommPlusPacket.StringValue("DB1")));
+        db.detailedObject.add(new S7CommPlusPacket.Attribute(2521, new S7CommPlusPacket.UIntValue(1)));
+        JsonNode schema = mapper.readTree("{\"BlockInterface\":{\"Part\":{\"Payload\":{\"Root\":{\"Member\":{\"@Name\":\"flag\",\"@LID\":\"1\",\"@RID\":\"0x02000001\",\"@StdO\":\"0\"},\"Offsets\":{\"o\":{\"@o\":\"0\"}}}}}}}");
+        db.detailedObject.add(new S7CommPlusPacket.Attribute(2544, blob.newInstance(0, 0L, new byte[0], 0, new ArrayList<>(Arrays.asList(schema)))));
+        original.rootObject.addressBookList.add(db);
+        SessionManager.compileDiscovery(original);
+        check(original.isAddressBookReady() && original.programNodes.size() == 1, "Fixture compiles programs");
+        String expected = GSON.toJson(original.getMachineData().get("signalWriters"));
+        check(!expected.equals("{}"), "Fixture has an indexed writer");
+        byte[] savedDiscovery = SessionStore.compressDiscovery(original.rootObject);
+        Session restored = SessionStore.deserialize(SessionStore.serialize(original));
+        check(restored.programNodes.isEmpty() && !restored.isAddressBookReady(), "Restart clears derived programs and readiness");
+        restored.getMachineData(); // An early empty cache must be invalidated by restoration.
+        SessionManager manager = new SessionManager(null); manager.sessions.put(restored.ip, restored);
+        ApiServlet servlet = new ApiServlet(() -> manager);
+        Method get = ApiServlet.class.getDeclaredMethod("doGet", HttpServletRequest.class, HttpServletResponse.class);
+        get.setAccessible(true);
+        Exchange unready = new Exchange("/getMachineData", "", Collections.singletonMap("ip", restored.ip));
+        get.invoke(servlet, unready.request, unready.response);
+        check(unready.status == 503, "Unready existing sessions cannot return a successful empty export");
+        ResultSet rows = proxy(ResultSet.class, (p, m, a) -> {
+            if (m.getName().equals("next")) return true;
+            if (m.getName().equals("getString")) return restored.schemaHash;
+            if (m.getName().equals("getBytes")) return savedDiscovery;
+            return null;
+        });
+        PreparedStatement query = proxy(PreparedStatement.class, (p, m, a) -> m.getName().equals("executeQuery") ? rows : null);
+        Connection connection = proxy(Connection.class, (p, m, a) -> m.getName().equals("prepareStatement") ? query : null);
+        Method restore = SessionStore.class.getDeclaredMethod("restoreDiscovery", Connection.class, Session.class);
+        restore.setAccessible(true);
+        try (SessionStore store = new SessionStore(null, new SessionManager(null))) {
+            restore.invoke(store, connection, restored);
+        }
+        check(restored.isAddressBookReady(), "Saved compiled flag cannot bypass reconstruction");
+        check(restored.programNodes.size() == 1, "Programs reconstructed from saved raw discovery");
+        check(GSON.toJson(restored.getMachineData().get("signalWriters")).equals(expected), "Writer identities and bindings survive restart");
+        Map<String, String> parameters = new HashMap<>(); parameters.put("ip", restored.ip); parameters.put("format", "raw");
+        Exchange ready = new Exchange("/getMachineData", "", parameters);
+        get.invoke(servlet, ready.request, ready.response);
+        check(ready.status == 200 && ready.json().getAsJsonArray("programNodes").size() == 1,
+            "First API export after restore includes programs");
+        check(restored.beginSignalRead() == null, "Restoration queues no PLC reads");
     }
 
     private static void discoveryLayout() throws Exception {

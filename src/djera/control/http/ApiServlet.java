@@ -269,6 +269,10 @@ public final class ApiServlet extends HttpServlet {
                 return;
             }
         }
+        if (!session.isAddressBookReady()) {
+            error(response, 503, "Address book discovery or compilation is not ready for " + trimmedIp + "; retry shortly");
+            return;
+        }
         Object data = session.getMachineData();
         if ("raw".equals(format)) {
             machineGson.toJson(data, response.getWriter());

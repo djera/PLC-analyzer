@@ -5,7 +5,6 @@ import java.sql.*;
 import java.util.zip.GZIPInputStream;
 import java.util.zip.GZIPOutputStream;
 import djera.analyzer.models.S7CommPlusPacket;
-import djera.analyzer.models.HardwareConfiguration;
 import java.util.HashSet;
 import java.util.Set;
 import java.util.concurrent.Executors;
@@ -260,10 +259,13 @@ public final class SessionStore implements AutoCloseable {
                 if (rows.next() && session.schemaHash.equals(rows.getString(1))) {
                     try {
                         session.rootObject = decompressDiscovery(rows.getBytes(2));
-                        if (session.rootObject.getDeviceData() != null)
-                            session.devices = HardwareConfiguration.devices(session.rootObject.getDeviceData());
+                        // The saved compiled flag describes the previous process; derived fields are transient.
+                        session.rootObject.addressBookCompiled = false;
+                        SessionManager.compileDiscovery(session);
                     }
-                    catch (IOException | ClassNotFoundException e) {
+                    catch (IOException | ClassNotFoundException | RuntimeException e) {
+                        // Leave the session unready so an incomplete restore cannot be exported as complete.
+                        session.rootObject = null;
                         System.err.println("Cannot restore discovery for " + session.ip + ": " + e.getMessage());
                     }
                 }
