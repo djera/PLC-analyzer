@@ -41,6 +41,8 @@ public final class SignalApiTest {
             ProgramNode program = GSON.fromJson(input.get("program"), ProgramNode.class);
             ProgramNode.Network network = program.networks.get(0);
             SclNormalizer.normalize(program, network, new ObjectMapper().readTree(input.get("source").toString()));
+            resolvePreservingScl(program);
+            resolvePreservingScl(program); // Repeated interface resolution must also preserve normalized code.
             System.out.print(GSON.toJson(program)); return;
         }
 
@@ -114,7 +116,7 @@ public final class SignalApiTest {
             ArrayList<JsonNode> documents = new ArrayList<>(); ObjectMapper mapper = new ObjectMapper();
             for (JsonElement item : input.getAsJsonArray("documents")) documents.add(mapper.readTree(item.toString()));
             ProgramNode program = ProgramNodeParser.parse(documents, input.get("name").getAsString(), input.get("blockNumber").getAsInt(), input.get("relationId").getAsLong());
-            ProgramNodeParser.resolveCalls(Collections.singletonList(program));
+            resolvePreservingScl(program);
             System.out.print(GSON.toJson(program)); return;
         }
         if (args.length > 0 && args[0].equals("stl-text")) {
@@ -353,6 +355,27 @@ public final class SignalApiTest {
         optimizedDB123();
         optimizedDB63();
         System.out.println("Signal API and queue tests passed");
+    }
+
+    private static JsonArray sclExecution(ProgramNode program) {
+        JsonArray result = new JsonArray();
+        for (ProgramNode.Network network : program.networks) if ("SCL".equals(network.language)) {
+            JsonObject state = new JsonObject(), bindings = new JsonObject();
+            state.addProperty("networkRefId", network.refId);
+            for (ProgramNode.Element element : network.elements.values())
+                bindings.add(element.id, GSON.toJsonTree(element.operandRefs));
+            state.add("operandRefs", bindings);
+            state.add("executionOrder", GSON.toJsonTree(network.executionOrder));
+            state.add("controlFlowEdges", GSON.toJsonTree(network.controlFlowEdges));
+            result.add(state);
+        }
+        return result;
+    }
+
+    private static void resolvePreservingScl(ProgramNode program) {
+        JsonArray before = sclExecution(program);
+        ProgramNodeParser.resolveCalls(Collections.singletonList(program));
+        check(before.equals(sclExecution(program)), "resolveCalls must preserve all SCL operands, execution order and control-flow edges");
     }
 
     private static void countBytes(ByteArrayOutputStream out, int value) {

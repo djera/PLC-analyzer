@@ -176,7 +176,10 @@ public final class ProgramNodeParser {
                     if (binding.declaredType != null) element.pinTypes.put(binding.formalName, binding.declaredType);
                 }
             }
-            if ("STL".equals(network.language)) {
+            // Normalized code owns its operands, statement order and control-flow graph.
+            // Only wire-based LAD networks can be reconstructed from network.wires.
+            if ("STL".equals(network.language) || "SCL".equals(network.language)
+                    || "CONTROL_FLOW".equals(network.executionModel)) {
                 indexSignalNames(program, network);
                 continue;
             }

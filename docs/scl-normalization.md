@@ -44,6 +44,15 @@ Each operation retains source UIDs and source positions within its network.
 source can be recovered exactly, including unsupported syntax and comments.
 `executionOrder` orders operations; `controlFlowEdges` determine actual execution.
 
+`resolveCalls()` preserves normalized SCL/STL operand bindings, statement order
+and control-flow edges. It must not reconstruct these networks from LAD wires.
+Earlier version-4 exports produced before this fix can still have erased
+bindings: the version number alone is not sufficient to validate saved data.
+Regenerate those exports from the raw program source using the corrected core.
+`tools/audit_scl.py` now checks post-resolution operand references, complete
+statement order and control-flow endpoints, reporting `exportIntegrity` and
+failing on integrity errors as well as reporting unsupported operations.
+
 The backend must follow that control flow when evaluating or backtracing. The
 linear LAD evaluator deliberately does not evaluate these `CONTROL_FLOW`
 networks. Cached traces do not initialize SCL locals to FALSE/0. CPU-captured
