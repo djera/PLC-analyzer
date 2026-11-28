@@ -98,6 +98,20 @@ final class CallInputProjection {
                     for (ProgramNode.AccessSelector selector : access.selectors)
                         selector.symbolRef = refs.getOrDefault(selector.symbolRef, selector.symbolRef);
                 }
+                if (element.clockEffect != null) {
+                    ProgramNode.ClockEffect effect = element.clockEffect;
+                    effect.dataSymbolRefId = refs.getOrDefault(effect.dataSymbolRefId, effect.dataSymbolRefId);
+                    effect.statusSymbolRefId = refs.getOrDefault(effect.statusSymbolRefId, effect.statusSymbolRefId);
+                    if (effect.effectCondition != null) effect.effectCondition.symbolRef = refs.getOrDefault(effect.effectCondition.symbolRef, effect.effectCondition.symbolRef);
+                }
+                if (element.timerEffect != null) {
+                    ProgramNode.TimerEffect effect = element.timerEffect;
+                    effect.instanceSymbolRefId = refs.getOrDefault(effect.instanceSymbolRefId, effect.instanceSymbolRefId);
+                    effect.inputSymbolRefId = refs.getOrDefault(effect.inputSymbolRefId, effect.inputSymbolRefId);
+                    effect.presetSymbolRefId = refs.getOrDefault(effect.presetSymbolRefId, effect.presetSymbolRefId);
+                    effect.qMemberRefs.replaceAll(ref -> refs.getOrDefault(ref, ref));
+                    effect.elapsedMemberRefs.replaceAll(ref -> refs.getOrDefault(ref, ref));
+                }
                 if (element.indirectMemoryEffect != null) {
                     ProgramNode.IndirectMemoryEffect effect = element.indirectMemoryEffect;
                     effect.areaSymbolRefId = refs.getOrDefault(effect.areaSymbolRefId, effect.areaSymbolRefId);

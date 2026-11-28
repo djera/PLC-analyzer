@@ -116,6 +116,8 @@ public final class ProgramNode implements Serializable {
         public LinkedHashMap<String, StructuredAccess> parameterAccesses;
         public BlockCopyEffect blockCopyEffect;
         public IndirectMemoryEffect indirectMemoryEffect;
+        public ClockEffect clockEffect;
+        public TimerEffect timerEffect;
         public final ArrayList<CallBinding> callBindings = new ArrayList<>();
         public final ArrayList<MemoryAccess> resolvedMemoryAccesses = new ArrayList<>();
         public Condition executionCondition;
@@ -145,6 +147,25 @@ public final class ProgramNode implements Serializable {
         public final LinkedHashMap<String, String> operandRefs = new LinkedHashMap<>();
         public final ArrayList<Connection> incoming = new ArrayList<>();
         public final ArrayList<Connection> outgoing = new ArrayList<>();
+    }
+
+    public static final class ClockEffect implements Serializable {
+        private static final long serialVersionUID = 1L;
+        public String direction;
+        public String resource = "CPU_SYSTEM_TIME_UTC";
+        public String dataSymbolRefId;
+        public String statusSymbolRefId;
+        public ValueCondition effectCondition;
+    }
+
+    public static final class TimerEffect implements Serializable {
+        private static final long serialVersionUID = 1L;
+        public String operation;
+        public String instanceSymbolRefId;
+        public String inputSymbolRefId;
+        public String presetSymbolRefId;
+        public final ArrayList<String> qMemberRefs = new ArrayList<>();
+        public final ArrayList<String> elapsedMemberRefs = new ArrayList<>();
     }
 
     public static final class IndirectMemoryEffect implements Serializable {

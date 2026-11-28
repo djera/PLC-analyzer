@@ -26,7 +26,7 @@ public final class SclNormalizer {
         "GE", "CMP >=", "LT", "CMP <", "LE", "CMP <=");
     private static final Map<String, String> OPERATIONS = Map.ofEntries(
         Map.entry("ExprAdd", "ADD"), Map.entry("ExprSub", "SUB"), Map.entry("ExprTermM", "MUL"),
-        Map.entry("ExprTermD", "DIV"), Map.entry("ExprTermMod", "MOD"),
+        Map.entry("ExprTermD", "DIV"), Map.entry("ExprTermMod", "MOD"), Map.entry("ExprTermO", "MOD"),
         Map.entry("ExprAnd", "AND"), Map.entry("ExprOr", "OR"), Map.entry("ExprXor", "XOR"),
         Map.entry("ExprCompE", "EQ"), Map.entry("ExprCompU", "NE"), Map.entry("ExprEquG", "GT"),
         Map.entry("ExprEquEG", "GE"), Map.entry("ExprEquL", "LT"), Map.entry("ExprEquLE", "LE"),
@@ -53,7 +53,7 @@ public final class SclNormalizer {
 
     public static void normalize(ProgramNode program, Network network, JsonNode source) {
         network.executionModel = "CONTROL_FLOW";
-        network.sclNormalizationVersion = 3;
+        network.sclNormalizationVersion = 4;
         network.sclSourceJson = source.toString();
         SclNormalizer normalizer = new SclNormalizer(program, network);
         normalizer.symbols(source.path("Symbols"));
@@ -222,6 +222,10 @@ public final class SclNormalizer {
         element.templateValues.put("SrcType", resultType);
         element.semantics.put("operationResultType", attr(node, "OperationResult").isEmpty() ? resultType : attr(node, "OperationResult"));
         element.semantics.put("sclExpressionKind", kind);
+        if ("MOD".equals(operation)) {
+            element.semantics.put("calculation", "Signed integer remainder IN1 - trunc(IN1 / IN2) * IN2; nonzero result has the dividend sign");
+            element.semantics.put("zeroDivisor", "Arithmetic error/invalid result; never infer zero or an established value");
+        }
         if (operation == null || (operation.equals("NOT") || operation.equals("NEG") ? inputs.size() != 1 : inputs.size() != 2)) {
             pin(element, "$SYMBOL", reference(node.path("SymVa")), "INPUT");
             unresolved(element, "Unsupported SCL expression/access " + kind);
@@ -236,6 +240,7 @@ public final class SclNormalizer {
     private String call(JsonNode source, String resultType) {
         String name = attr(source.path("Sub"), "ODN");
         boolean builtin = "Instruction".equals(attr(source.path("Sub"), "SI")) && !source.has("SymVa");
+        boolean timerCall = SclTimeOperations.timer(source);
         List<JsonNode> parameters = list(source.path("Fold").path("Param"));
         List<String> refs = new ArrayList<>();
         Map<String, StructuredAccess> accesses = new LinkedHashMap<>();
@@ -280,11 +285,19 @@ public final class SclNormalizer {
             element.callBindings.add(binding);
         }
         boolean voidMemoryCall = builtin && SclMemoryAccess.writes(name) && "VOID".equals(resultType);
-        String returnType = builtin && SclMemoryAccess.supports(name) && !SclMemoryAccess.writes(name)
+        boolean voidTimerCall = timerCall && "VOID".equals(resultType);
+        String returnType = builtin && SclTimeOperations.supports(name) ? SclTimeOperations.resultType(name)
+            : builtin && SclMemoryAccess.supports(name) && !SclMemoryAccess.writes(name)
             ? SclMemoryAccess.readType(source, name, resultType) : builtin ? SclBuiltins.resultType(name, resultType) : resultType;
-        String result = voidMemoryCall ? null : virtual(source, "return", returnType);
+        String result = voidMemoryCall || voidTimerCall ? null : virtual(source, "return", returnType);
         if (result != null) pin(element, "RET_VAL", result, "OUTPUT");
-        if (builtin && SclMemoryAccess.supports(name)) {
+        if (timerCall) {
+            if (!voidTimerCall || !SclTimeOperations.normalizeTimer(program, element))
+                unresolved(element, "Invalid SCL TON instance, parameter bindings or void-result use");
+        } else if (builtin && SclTimeOperations.supports(name)) {
+            if (!SclTimeOperations.normalize(program, element, name))
+                unresolved(element, "Invalid SCL clock/time parameter bindings: " + name);
+        } else if (builtin && SclMemoryAccess.supports(name)) {
             if (SclMemoryAccess.writes(name) && !voidMemoryCall || !SclMemoryAccess.normalize(program, element, source, name))
                 unresolved(element, "Invalid SCL memory access type, signature or void-result use: " + name);
         } else if (builtin && parameters.size() == 1 && "ParaIn".equals(attr(parameters.get(0), "SI")) && name.matches("(?i)(BOOL|BYTE|WORD|DWORD|LWORD|SINT|USINT|INT|UINT|DINT|UDINT|LINT|ULINT|REAL|LREAL)_TO_(BOOL|BYTE|WORD|DWORD|LWORD|SINT|USINT|INT|UINT|DINT|UDINT|LINT|ULINT|REAL|LREAL)")) {
@@ -353,7 +366,7 @@ public final class SclNormalizer {
         }
         if (kind.equals("STSub")) {
             JsonNode callSource = source.has("InstCa") ? source.path("InstCa") : source.path("FctCa");
-            call(callSource, SclMemoryAccess.writes(attr(callSource.path("Sub"), "ODN")) ? "VOID" : "UNKNOWN"); return;
+            call(callSource, SclMemoryAccess.writes(attr(callSource.path("Sub"), "ODN")) || SclTimeOperations.timer(callSource) ? "VOID" : "UNKNOWN"); return;
         }
         // Preserve the complete AST and known operands at an uncertain boundary.
         // Do not flatten unknown branch/loop bodies into sequential assignments.

@@ -50,7 +50,7 @@ test.before(async () => {
   renderer = await import(`data:text/javascript;base64,${Buffer.from(generated).toString('base64')}`);
   if (fs.existsSync(path.join(wiredIba, 'ladder.generated.js'))) installedRenderer = wiredModule('ladder.generated.js');
   run(java('javac'), ['-encoding', 'UTF-8', '-cp', classpath, '-d', output, '-sourcepath', output,
-    'src/djera/analyzer/program/LadderRenderer.java', 'src/djera/analyzer/program/SclNormalizer.java', 'src/djera/analyzer/program/SclBuiltins.java', 'src/djera/analyzer/program/SclMemoryAccess.java', 'src/djera/session/manager/SignalExplorer.java',
+    'src/djera/analyzer/program/LadderRenderer.java', 'src/djera/analyzer/program/SclNormalizer.java', 'src/djera/analyzer/program/SclBuiltins.java', 'src/djera/analyzer/program/SclMemoryAccess.java', 'src/djera/analyzer/program/SclTimeOperations.java', 'src/djera/session/manager/SignalExplorer.java',
     'src/djera/session/manager/SignalNameResolver.java',
     'src/djera/session/manager/Session.java', 'src/djera/session/manager/ProgramCallContext.java', 'src/djera/session/manager/CallInputProjection.java', 'src/djera/control/http/ApiServlet.java',
     'src/djera/session/manager/SessionManager.java', 'src/djera/analyzer/models/DBValue.java',
@@ -1750,7 +1750,7 @@ test('SCL arithmetic and assignments use typed existing identities and retain ex
   assert.equal(move.operandRefs.OUT, 'difference'); assert.equal(move.operandRefs.IN, sub.operandRefs.OUT);
   assert.equal(sub.pinTypes.IN1, 'Real'); assert.equal(p.symbols.raw.name, '#raw');
   assert.deepEqual(JSON.parse(n.sclSourceJson), f.source);
-  assert.equal(n.sclNormalizationVersion, 3); assert.equal(n.executionModel, 'CONTROL_FLOW');
+  assert.equal(n.sclNormalizationVersion, 4); assert.equal(n.executionModel, 'CONTROL_FLOW');
   for (const op of ops) { assert.equal(op.sourceStatements[0].blockNumber, 44); assert.equal(op.sourceStatements[0].networkPosition, 2); }
   const snapshot = renderer.captureSnapshot(p, n, [move.id], {}, true, 10000);
   assert.equal(snapshot.evaluationStatus, 'requires_control_flow_evaluation');
@@ -2069,4 +2069,89 @@ test('SCL memory operations reject malformed, ambiguous-width and user-defined c
     assert.ok(operations.some(e => e.instruction === 'UNRESOLVED'), variant);
     assert.ok(!operations.some(e => e.indirectMemoryEffect), variant);
   }
+});
+
+
+test('SCL RD_SYS_T and WR_SYS_T preserve CPU clock effects, exact date types and unknown statuses', () => {
+  for (const name of ['RD_SYS_T', 'WR_SYS_T']) {
+    const f = sclFixture(); f.program.symbols.raw.type = 'Date_And_Time';
+    const formal = name === 'RD_SYS_T' ? 'OUT' : 'IN';
+    const value = f.variable('raw'); value['@Result'] = 'Date_And_Time';
+    f.source.RootStatements.Statement = [f.assign('difference', sclBuiltin(f, name,
+      [[formal, value, formal === 'OUT' ? 'ParaOut' : 'ParaIn']], 'Int'))];
+    const p = normalizeScl(f), operation = Object.values(p.networks[0].elements).find(e => e.instruction === name);
+    assert.equal(operation.clockEffect.resource, 'CPU_SYSTEM_TIME_UTC');
+    assert.equal(operation.clockEffect.direction, name === 'RD_SYS_T' ? 'READ' : 'WRITE');
+    assert.equal(operation.clockEffect.dataSymbolRefId, 'raw');
+    assert.deepEqual(operation.clockEffect.effectCondition, { symbolRef: operation.operandRefs.RET_VAL, operator: '==', value: '0' });
+    assert.equal(operation.executionCondition, null, 'status guards the effect, not invocation');
+    assert.equal(operation.pinDirections[formal], formal === 'OUT' ? 'OUTPUT' : 'INPUT');
+    assert.equal(operation.templateValues.date_type, 'Date_And_Time');
+    assert.equal(p.symbols[operation.operandRefs.RET_VAL].type, 'Int');
+    assert.equal(p.symbols[operation.operandRefs.RET_VAL].runtimeValuePolicy, 'CPU_CAPTURE_ONLY');
+    assert.equal(p.symbols.raw.runtimeValuePolicy, null, 'later writes to the same variable retain their own semantics');
+  }
+});
+
+test('SCL T_DIFF preserves subtraction order, date format and signed TIME without treating encoded timestamps as integers', () => {
+  const f = sclFixture(); f.program.symbols.raw.type = 'Date_And_Time'; f.program.symbols.last.type = 'Date_And_Time';
+  f.source.RootStatements.Statement = [f.assign('difference', sclBuiltin(f, 'T_DIFF',
+    [['IN1', f.variable('raw')], ['IN2', f.variable('last')]], 'Time'))];
+  const p = normalizeScl(f), diff = Object.values(p.networks[0].elements).find(e => e.instruction === 'T_DIFF');
+  assert.equal(diff.operandRefs.IN1, 'raw'); assert.equal(diff.operandRefs.IN2, 'last');
+  assert.equal(diff.templateValues.date_type, 'Date_And_Time'); assert.equal(diff.templateValues.time_type, 'Time');
+  assert.equal(p.symbols[diff.operandRefs.RET_VAL].type, 'Time'); assert.equal(diff.clockEffect, null);
+  assert.match(diff.semantics.calculation, /IN1 minus IN2/); assert.match(diff.semantics.calculation, /milliseconds/);
+  assert.equal(diff.effectsUnknown, false);
+});
+
+function sclTonFixture() {
+  const f = sclFixture();
+  const add = (id, name, type, path) => {
+    f.program.symbols[id] = { refId: id, name, type, scope: 'Local', accessKind: 'InterfaceAccess', interfacePath: path };
+    f.source.Symbols.LocalTag.push({ '@SymID': id, '@RefId': id });
+  };
+  add('timer', '#Delay', 'IEC_Timer', ['Delay']);
+  add('timerQ', '#Delay.Q', 'Bool', ['Delay','Q']); add('timerET', '#Delay.ET', 'Time', ['Delay','ET']);
+  add('otherQ', '#Other.Q', 'Bool', ['Other','Q']);
+  add('preset', '#Preset', 'Time', ['Preset']);
+  const call = sclBuiltin(f, 'TON', [['IN', f.variable('enabled')], ['PT', f.variable('preset')]]).FctCa;
+  call.Sub['@SI'] = 'InstructionInstance'; call.SymVa = { '@SyId': 'timer', '@ODN': '#Delay' };
+  f.source.RootStatements.Statement = [f.node('STSub', { InstCa: call })];
+  return { ...f, call };
+}
+
+test('SCL TON links exact persistent instance Q and ET writes to IN/PT without a fake function return', () => {
+  const f = sclTonFixture(), p = normalizeScl(f), timer = Object.values(p.networks[0].elements).find(e => e.instruction === 'TON');
+  assert.equal(timer.instanceSymbolRefId, 'timer'); assert.equal(timer.instanceName, '#Delay');
+  assert.equal(timer.timerEffect.inputSymbolRefId, 'enabled'); assert.equal(timer.timerEffect.presetSymbolRefId, 'preset');
+  assert.deepEqual(timer.timerEffect.qMemberRefs, ['timerQ']); assert.deepEqual(timer.timerEffect.elapsedMemberRefs, ['timerET']);
+  assert.equal(timer.operandRefs['$Q:timerQ'], 'timerQ'); assert.equal(timer.pinDirections['$Q:timerQ'], 'OUTPUT');
+  assert.equal(timer.pinDirections.$INSTANCE, 'IN_OUT'); assert.equal(timer.operandRefs.$INSTANCE, 'timer');
+  assert.ok(!Object.values(timer.operandRefs).includes('otherQ'));
+  assert.equal(timer.operandRefs.RET_VAL, undefined); assert.ok(!Object.values(p.symbols).some(s => s.refId.endsWith(':return')));
+  assert.match(timer.semantics.runtimeValuePolicy, /do not substitute Q=IN/);
+  assert.equal(p.symbols.timerQ.constantValue, null);
+});
+
+test('SCL malformed time functions and missing timer instances remain explicitly unresolved', () => {
+  const f = sclFixture();
+  f.source.RootStatements.Statement = [f.assign('difference', sclBuiltin(f, 'RD_SYS_T', [['OUT', f.variable('raw')]])),
+    f.assign('difference', sclBuiltin(f, 'WR_SYS_T', [['IN', f.variable('raw')]])),
+    f.assign('difference', sclBuiltin(f, 'T_DIFF', [['IN1', f.variable('raw')], ['IN2', f.variable('last')]]))];
+  assert.equal(Object.values(normalizeScl(f).networks[0].elements).filter(e => e.effectsUnknown).length, 3);
+  const ton = sclTonFixture(); ton.call.SymVa['@SyId'] = 'missing';
+  const operation = Object.values(normalizeScl(ton).networks[0].elements).find(e => e.effectsUnknown);
+  assert.equal(operation.timerEffect, null); assert.equal(operation.instruction, 'UNRESOLVED');
+});
+
+test('SCL ExprTermO normalizes integer MOD with original dividend/divisor references and signed error semantics', () => {
+  const f = sclFixture(); f.program.symbols.raw.type = 'Int';
+  const mod = f.binary('ExprTermO', f.variable('raw'), f.constant(2)); mod['@Result'] = 'Int'; mod.OpMOD = { '@UId': 'mod-token' };
+  f.source.RootStatements.Statement = [f.assign('difference', mod)];
+  const p = normalizeScl(f), operation = Object.values(p.networks[0].elements).find(e => e.instruction === 'MOD');
+  assert.equal(operation.operandRefs.IN1, 'raw'); assert.equal(p.symbols[operation.operandRefs.IN2].constantValue, '2');
+  assert.equal(operation.pinTypes.IN1, 'Int'); assert.equal(operation.templateValues.DestType, 'Int');
+  assert.match(operation.semantics.calculation, /dividend sign/); assert.match(operation.semantics.zeroDivisor, /error/);
+  assert.equal(operation.effectsUnknown, false);
 });

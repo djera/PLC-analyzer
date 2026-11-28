@@ -1,8 +1,8 @@
-# SCL operation export (version 3)
+# SCL operation export (version 4)
 
 SCL networks now use the same `programNodes` / `networks` / `elements` contract as
 STL. The parser lifts Siemens' structured `SCLSource`, rather than parsing the
-display text. `sclNormalizationVersion: 3` identifies the current SCL operation contract;
+display text. `sclNormalizationVersion: 4` identifies the current SCL operation contract;
 it does not change the existing STL normalization version.
 
 For `#Difference := #RawValue - #LastFV`, a typed `SUB` writes a call-scoped
@@ -32,8 +32,8 @@ the exporter does not claim a runtime element value.
 
 Calls whose effects are not established remain `UNRESOLVED`. They retain the
 callee name, any exact instance/callee reference, formal parameter bindings,
-directions, expression JSON, and known operands. This includes timer and
-system-time calls outside the implemented builtin set. Unsupported CASE ranges
+directions, expression JSON, and known operands. Other timer and system-time
+instructions outside the implemented set remain unresolved. Unsupported CASE ranges
 and other unsupported AST forms also remain unresolved.
 Their original bodies remain in the source AST, and known possible writes are
 exported as uncertain `IN_OUT` dependencies. Every unresolved operation is logged
@@ -157,3 +157,51 @@ Siemens references:
 - [PEEK and POKE](https://docs.tia.siemens.cloud/r/simatic_s7_1200_manual_collection_enus_20/basic-instructions/move-operations/read/write-memory-instructions/peek-and-poke-scl-only)
 - [PEEK parameter and width rules](https://docs.tia.siemens.cloud/r/en-us/v21/scl-s7-1200-s7-1500-s7-1200-g2/move-operations-s7-1200-s7-1500-s7-1200-g2/read/write-access-s7-1200-s7-1500-s7-1200-g2/peek-read-memory-address-s7-1200-s7-1500-s7-1200-g2)
 - [POKE parameter rules](https://docs.tia.siemens.cloud/r/en-us/v20/scl-s7-1200-s7-1500/move-operations-s7-1200-s7-1500/read/write-access-s7-1200-s7-1500/poke-write-memory-address-s7-1200-s7-1500?contentId=cudWiW30ajZjiu4aHx5P5Q)
+
+
+## Version 4 clock, timer and remainder operations
+
+The remaining ten operations in the fresh 10.10.11.10 / 10.10.12.10 dumps are now
+normalized: WR_SYS_T (2), RD_SYS_T (2), TON (3), T_DIFF (2), and MOD (1).
+
+`WR_SYS_T` / `RD_SYS_T` retain their typed DT (`Date_And_Time`), DTL or LDT actual
+and INT function status. `clockEffect` identifies the PLC's `CPU_SYSTEM_TIME_UTC`
+resource, direction, data reference and status reference. Only a successful
+status (`RET_VAL == 0`) establishes the clock effect; this status is not a guard
+preventing the call from running. Timestamp output views retain `parameterAccesses`
+when applicable. Clock/status values require established CPU evidence. Exporting
+WR_SYS_T never sets a PLC clock, and RD_SYS_T never substitutes analyzer host time.
+The status symbol is CPU-capture-only; the actual timestamp variable keeps its
+own policy so later verified assignments are not suppressed.
+
+`T_DIFF` retains IN1/IN2 order and the timestamp format. It returns signed TIME
+(milliseconds), subtracting IN2 from IN1 using timestamp semantics rather than
+subtracting encoded date bytes or treating dates as ordinary integers. Missing
+inputs remain unknown; invalid dates and intervals outside TIME's range require
+the source CPU's error/limiting behavior rather than silent arithmetic wrap.
+
+`TON` is accepted only as an explicitly bound InstructionInstance with an exact
+IEC_TIMER / TON_TIME root and valid IN/PT directions and types. It is void.
+`timerEffect` records the instance, IN, PT, and declared Q/ET outputs. Existing
+implicit `#instance.Q` / `#instance.ET` members are linked by exact interface path
+and scope and exported as output operands; unrelated instances are not merged.
+`$INSTANCE` is IN_OUT, preserving persistent-state dependence. Existing instance
+and packed-read binding fields remain available to caller-context resolution.
+This lets backtracing a local timer contact reach the TON and its start inputs.
+Q/ET still require CPU readings or established timer history; there is no initial
+zero, host elapsed-time simulation or Q=IN substitution in SCL normalization.
+
+The exported `ExprTermO` AST form now maps to typed `MOD`, preserving dividend
+and divisor references. Its integer remainder follows truncating division
+(`IN1 - trunc(IN1 / IN2) * IN2`); a nonzero remainder has the dividend's sign.
+Division by zero is an error/unestablished result, not an assumed zero.
+
+These operations remain CONTROL_FLOW exports, separate from runtime readings.
+Consumers must interpret the new effects and stateful operations to evaluate them.
+
+References:
+
+- [RD_SYS_T](https://docs.tia.siemens.cloud/r/en-us/v20/extended-instructions-s7-1200-s7-1500/date-and-time-of-day-s7-1200-s7-1500/time-of-day-functions-s7-1200-s7-1500/rd_sys_t-read-time-of-day-s7-1200-s7-1500)
+- [WR_SYS_T](https://docs.tia.siemens.cloud/r/en-us/v20/extended-instructions-s7-1200-s7-1500/date-and-time-of-day-s7-1200-s7-1500/time-of-day-functions-s7-1200-s7-1500/wr_sys_t-set-time-of-day-s7-1200-s7-1500?contentId=qnANx3CE7OFAIUqJxbFwqw)
+- [T_DIFF](https://docs.tia.siemens.cloud/r/en-us/v20/extended-instructions-s7-1200-s7-1500/date-and-time-of-day-s7-1200-s7-1500/t_diff-time-difference-s7-1200-s7-1500)
+- [TON](https://docs.tia.siemens.cloud/r/en-us/v20/scl-s7-1200-s7-1500/timer-operations-s7-1200-s7-1500/ton-generate-on-delay-s7-1200-s7-1500)
