@@ -1,8 +1,8 @@
-# SCL operation export (version 2)
+# SCL operation export (version 3)
 
 SCL networks now use the same `programNodes` / `networks` / `elements` contract as
 STL. The parser lifts Siemens' structured `SCLSource`, rather than parsing the
-display text. `sclNormalizationVersion: 2` identifies the current SCL operation contract;
+display text. `sclNormalizationVersion: 3` identifies the current SCL operation contract;
 it does not change the existing STL normalization version.
 
 For `#Difference := #RawValue - #LastFV`, a typed `SUB` writes a call-scoped
@@ -117,3 +117,43 @@ constitute CPU-captured readings.
 - [INT conversion](https://docs.tia.siemens.cloud/r/en-us/v20/data-types/data-type-conversion-for-s7-1500-s7-1500/explicit-conversions-s7-1500/integers-s7-1500/explicit-conversion-of-int-s7-1500)
 - [STRING conversion](https://docs.tia.siemens.cloud/r/en-us/v20/data-types/data-type-conversion-for-s7-1500-s7-1500/explicit-conversions-s7-1500/string-s7-1500/explicit-conversion-of-string-s7-1500)
 - [DELETE](https://docs.tia.siemens.cloud/r/en-us/v20/extended-instructions-s7-1200-s7-1500/string-char-s7-1200-s7-1500/delete-delete-characters-in-a-character-string-s7-1200-s7-1500)
+
+
+## Version 3 indirect memory effects
+
+`PEEK`, `PEEK_DWORD`, `POKE_BOOL`, and `POKE` now normalize as dedicated operations.
+The same contract also accepts `PEEK_WORD` and `PEEK_BOOL`. The latest saved
+10.10.14.10 dump has 62 such operations in FB101 `TSA`, network 1, and now has zero
+unresolved SCL operations across all 17 SCL networks. See
+`reports/scl-10.10.14.10-coverage.json` for counts.
+
+Each operation has an `indirectMemoryEffect` containing its direction, typed
+area/DB/byte-offset references, optional bit-offset reference, transfer type and
+width, and its read result or write value reference. Address expressions and
+execution guards retain their normal operation dependencies. Parameter spelling
+is preserved; validation matches formals case-insensitively and rejects duplicate
+spellings. Generic transfer width comes from the compiled `value_type` template
+or an established bit-string type, never from the numeric value's magnitude.
+
+Area `0x01` means peripheral input and `0x02` peripheral output. These are distinct
+from the process-image areas `0x81` and `0x82`. `0x83` means marker memory and
+`0x84` standard DB memory. The consumer must validate the direction/area pairing,
+require DBNUMBER zero outside the DB area, and reject optimized DB physical
+access. BYTEOFFSET uses its low 16 bits. Exact S7CommPlus member IDs, LIDs and
+readable `memAddress` identifiers are not fabricated from physical offsets.
+
+A PEEK result is a raw bit-string read, not a numeric reinterpretation using the
+catalog type at the address. A POKE writes the selected span; POKE_BOOL affects
+one bit and preserves the other bits. Neither write instruction has a function
+return value. If an exact scalar ENO output is supplied, its result conditions
+the memory effect, not the invocation that produces ENO. Access failures and
+unknown addresses/contents stay uncertain, never an assumed zero read or a proven
+successful write. The operations are exported, not executed against the PLC.
+A control-flow consumer still needs the established caller bindings/memory or CPU
+readings to resolve `#IO_Addr_RD` and the actual values.
+
+Siemens references:
+
+- [PEEK and POKE](https://docs.tia.siemens.cloud/r/simatic_s7_1200_manual_collection_enus_20/basic-instructions/move-operations/read/write-memory-instructions/peek-and-poke-scl-only)
+- [PEEK parameter and width rules](https://docs.tia.siemens.cloud/r/en-us/v21/scl-s7-1200-s7-1500-s7-1200-g2/move-operations-s7-1200-s7-1500-s7-1200-g2/read/write-access-s7-1200-s7-1500-s7-1200-g2/peek-read-memory-address-s7-1200-s7-1500-s7-1200-g2)
+- [POKE parameter rules](https://docs.tia.siemens.cloud/r/en-us/v20/scl-s7-1200-s7-1500/move-operations-s7-1200-s7-1500/read/write-access-s7-1200-s7-1500/poke-write-memory-address-s7-1200-s7-1500?contentId=cudWiW30ajZjiu4aHx5P5Q)

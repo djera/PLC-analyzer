@@ -50,7 +50,7 @@ test.before(async () => {
   renderer = await import(`data:text/javascript;base64,${Buffer.from(generated).toString('base64')}`);
   if (fs.existsSync(path.join(wiredIba, 'ladder.generated.js'))) installedRenderer = wiredModule('ladder.generated.js');
   run(java('javac'), ['-encoding', 'UTF-8', '-cp', classpath, '-d', output, '-sourcepath', output,
-    'src/djera/analyzer/program/LadderRenderer.java', 'src/djera/analyzer/program/SclNormalizer.java', 'src/djera/analyzer/program/SclBuiltins.java', 'src/djera/session/manager/SignalExplorer.java',
+    'src/djera/analyzer/program/LadderRenderer.java', 'src/djera/analyzer/program/SclNormalizer.java', 'src/djera/analyzer/program/SclBuiltins.java', 'src/djera/analyzer/program/SclMemoryAccess.java', 'src/djera/session/manager/SignalExplorer.java',
     'src/djera/session/manager/SignalNameResolver.java',
     'src/djera/session/manager/Session.java', 'src/djera/session/manager/ProgramCallContext.java', 'src/djera/session/manager/CallInputProjection.java', 'src/djera/control/http/ApiServlet.java',
     'src/djera/session/manager/SessionManager.java', 'src/djera/analyzer/models/DBValue.java',
@@ -1750,7 +1750,7 @@ test('SCL arithmetic and assignments use typed existing identities and retain ex
   assert.equal(move.operandRefs.OUT, 'difference'); assert.equal(move.operandRefs.IN, sub.operandRefs.OUT);
   assert.equal(sub.pinTypes.IN1, 'Real'); assert.equal(p.symbols.raw.name, '#raw');
   assert.deepEqual(JSON.parse(n.sclSourceJson), f.source);
-  assert.equal(n.sclNormalizationVersion, 2); assert.equal(n.executionModel, 'CONTROL_FLOW');
+  assert.equal(n.sclNormalizationVersion, 3); assert.equal(n.executionModel, 'CONTROL_FLOW');
   for (const op of ops) { assert.equal(op.sourceStatements[0].blockNumber, 44); assert.equal(op.sourceStatements[0].networkPosition, 2); }
   const snapshot = renderer.captureSnapshot(p, n, [move.id], {}, true, 10000);
   assert.equal(snapshot.evaluationStatus, 'requires_control_flow_evaluation');
@@ -1983,5 +1983,90 @@ test('SCL dynamic FOR captures limit and step once, honors positive/negative ran
     body.push(f.node('STEXI'));
     const exited = runSclIntegerCFG(normalizeScl(f), { last: step > 0 ? 2 : 0, raw: step, difference: 0 });
     assert.equal(exited.difference, 1); assert.equal(exited.counter, step > 0 ? 0 : 2, 'EXIT bypasses increment');
+  }
+});
+
+
+test('SCL PEEK reads retain peripheral areas, byte widths and address calculations without invented memory keys', () => {
+  for (const [name, dataType, width] of [['PEEK', 'Byte', 8], ['PEEK_DWORD', 'DWord', 32]]) {
+    const f = sclFixture();
+    const address = f.binary('ExprAdd', f.variable('counter'), f.constant(4));
+    f.source.RootStatements.Statement = [f.assign('difference', sclBuiltin(f, name, [
+      ['area', f.constant('16#1')], ['dbNumber', f.constant(0)], ['byteOffset', address]
+    ], dataType))];
+    const p = normalizeScl(f), n = p.networks[0], read = Object.values(n.elements).find(e => e.instruction === name);
+    assert.equal(read.indirectMemoryEffect.direction, 'READ'); assert.equal(read.indirectMemoryEffect.widthBits, width);
+    assert.equal(read.indirectMemoryEffect.dataType.toUpperCase(), dataType.toUpperCase());
+    assert.equal(p.symbols[read.indirectMemoryEffect.areaSymbolRefId].constantValue, '16#1');
+    const offset = read.indirectMemoryEffect.byteOffsetSymbolRefId;
+    assert.ok(Object.values(n.elements).some(e => e.instruction === 'ADD' && e.operandRefs.OUT === offset));
+    assert.equal(read.indirectMemoryEffect.resultSymbolRefId, read.operandRefs.RET_VAL);
+    assert.equal(read.indirectMemoryEffect.byteOffsetMask, 65535); assert.equal(read.indirectMemoryEffect.requiresStandardDb, true);
+    assert.ok(!p.symbols[read.operandRefs.RET_VAL].memAddress); assert.ok(!p.symbols[read.operandRefs.RET_VAL].constantValue);
+    assert.match(read.semantics.areas, /peripheral input/); assert.match(read.semantics.areas, /input process image/);
+    assert.equal(read.effectsUnknown, false);
+  }
+});
+
+test('SCL POKE_BOOL writes only a selected peripheral bit and has no fabricated return or success value', () => {
+  const f = sclFixture();
+  const expression = sclBuiltin(f, 'POKE_BOOL', [
+    ['area', f.constant('16#2')], ['dbNumber', f.constant(0)], ['byteOffset', f.variable('counter')],
+    ['bitOffset', f.constant(3)], ['value', f.variable('enabled')]
+  ], 'UNKNOWN');
+  f.source.RootStatements.Statement = [f.node('STSub', { FctCa: expression.FctCa })];
+  const p = normalizeScl(f), operation = Object.values(p.networks[0].elements).find(e => e.instruction === 'POKE_BOOL');
+  const effect = operation.indirectMemoryEffect;
+  assert.equal(effect.direction, 'WRITE'); assert.equal(effect.widthBits, 1); assert.equal(effect.dataType, 'Bool');
+  assert.equal(effect.valueSymbolRefId, 'enabled'); assert.equal(effect.byteOffsetSymbolRefId, 'counter');
+  assert.equal(p.symbols[effect.bitOffsetSymbolRefId].constantValue, '3');
+  assert.equal(p.symbols[effect.areaSymbolRefId].constantValue, '16#2');
+  assert.equal(operation.operandRefs.RET_VAL, undefined); assert.equal(effect.resultSymbolRefId, null);
+  assert.ok(operation.callBindings.every(b => b.direction === 'INPUT'));
+  assert.match(operation.semantics.destinationEffect, /other bits/);
+  assert.ok(!Object.values(p.symbols).some(s => s.refId.endsWith(':return')), 'void memory writes have no artificial result symbol');
+  const statement = f.source.RootStatements.Statement[0];
+  f.source.RootStatements.Statement = [f.node('IF', { Fold: { Expression: f.variable('enabled'), Statements: { Statement: statement } } })];
+  const guarded = Object.values(normalizeScl(f).networks[0].elements).find(e => e.instruction === 'POKE_BOOL');
+  assert.equal(guarded.executionCondition.symbolRef, 'enabled', 'POKE effect retains the enclosing source execution guard');
+});
+
+test('SCL generic POKE uses compiled bit-string width, and optional ENO guards effects rather than invocation', () => {
+  const f = sclFixture();
+  const call = sclBuiltin(f, 'POKE', [
+    ['AREA', f.constant('16#84')], ['DBNUMBER', f.constant(7)], ['BYTEOFFSET', f.variable('counter')],
+    ['VALUE', f.constant(255)], ['ENO', f.variable('enabled'), 'ParaOut']
+  ]);
+  call.FctCa.Sub['@Deco'] = "Instruction Template0='value_type _x0033_3554434_x002C_Byte_x002C_Byte'";
+  f.source.RootStatements.Statement = [f.node('STSub', { FctCa: call.FctCa })];
+  const p = normalizeScl(f), operation = Object.values(p.networks[0].elements).find(e => e.instruction === 'POKE');
+  assert.equal(operation.indirectMemoryEffect.widthBits, 8, 'literal INT input must not accidentally cause a 16-bit write');
+  assert.equal(operation.pinTypes.VALUE, 'BYTE');
+  assert.deepEqual(operation.indirectMemoryEffect.effectCondition, { symbolRef: 'enabled', operator: '==', value: 'true' });
+  assert.equal(operation.executionCondition, null, 'call produces ENO before its success can be tested');
+  assert.equal(operation.pinDirections.ENO, 'OUTPUT'); assert.equal(operation.operandRefs.RET_VAL, undefined);
+  assert.ok(!p.symbols.enabled.constantValue);
+});
+
+test('SCL memory operations reject malformed, ambiguous-width and user-defined calls instead of silently normalizing them', () => {
+  const variants = ['missing', 'duplicate', 'unknownWidth', 'userCall', 'voidExpression'];
+  for (const variant of variants) {
+    const f = sclFixture();
+    let call;
+    if (variant === 'voidExpression' || variant === 'unknownWidth') {
+      call = sclBuiltin(f, 'POKE', [['AREA', f.constant('16#2')], ['DBNUMBER', f.constant(0)],
+        ['BYTEOFFSET', f.constant(1)], ['VALUE', f.variable('raw')]]);
+      if (variant === 'voidExpression') call.FctCa.Sub['@Deco'] = "Template0='value_type id_x002C_Byte_x002C_Byte'";
+    } else {
+      const params = [['AREA', f.constant('16#81')], ['DBNUMBER', f.constant(0)]];
+      if (variant !== 'missing') params.push(['BYTEOFFSET', f.constant(1)]);
+      if (variant === 'duplicate') params.push(['byteoffset', f.constant(2)]);
+      call = sclBuiltin(f, 'PEEK', params, 'Byte');
+      if (variant === 'userCall') call.FctCa.Sub['@SI'] = 'FCBlock';
+    }
+    f.source.RootStatements.Statement = variant === 'unknownWidth' ? [f.node('STSub', { FctCa: call.FctCa })] : [f.assign('difference', call)];
+    const operations = Object.values(normalizeScl(f).networks[0].elements);
+    assert.ok(operations.some(e => e.instruction === 'UNRESOLVED'), variant);
+    assert.ok(!operations.some(e => e.indirectMemoryEffect), variant);
   }
 });

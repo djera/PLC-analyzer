@@ -115,6 +115,7 @@ public final class ProgramNode implements Serializable {
         /** By-reference SCL actuals, keyed by formal parameter name. */
         public LinkedHashMap<String, StructuredAccess> parameterAccesses;
         public BlockCopyEffect blockCopyEffect;
+        public IndirectMemoryEffect indirectMemoryEffect;
         public final ArrayList<CallBinding> callBindings = new ArrayList<>();
         public final ArrayList<MemoryAccess> resolvedMemoryAccesses = new ArrayList<>();
         public Condition executionCondition;
@@ -144,6 +145,23 @@ public final class ProgramNode implements Serializable {
         public final LinkedHashMap<String, String> operandRefs = new LinkedHashMap<>();
         public final ArrayList<Connection> incoming = new ArrayList<>();
         public final ArrayList<Connection> outgoing = new ArrayList<>();
+    }
+
+    public static final class IndirectMemoryEffect implements Serializable {
+        private static final long serialVersionUID = 1L;
+        public String direction;
+        public String areaSymbolRefId;
+        public String dbNumberSymbolRefId;
+        public String byteOffsetSymbolRefId;
+        public String bitOffsetSymbolRefId;
+        public String valueSymbolRefId;
+        public String resultSymbolRefId;
+        public String enoSymbolRefId;
+        public String dataType;
+        public int widthBits;
+        public long byteOffsetMask = 0xffffL;
+        public boolean requiresStandardDb = true;
+        public ValueCondition effectCondition;
     }
 
     public static final class BlockCopyEffect implements Serializable {

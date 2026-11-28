@@ -98,6 +98,17 @@ final class CallInputProjection {
                     for (ProgramNode.AccessSelector selector : access.selectors)
                         selector.symbolRef = refs.getOrDefault(selector.symbolRef, selector.symbolRef);
                 }
+                if (element.indirectMemoryEffect != null) {
+                    ProgramNode.IndirectMemoryEffect effect = element.indirectMemoryEffect;
+                    effect.areaSymbolRefId = refs.getOrDefault(effect.areaSymbolRefId, effect.areaSymbolRefId);
+                    effect.dbNumberSymbolRefId = refs.getOrDefault(effect.dbNumberSymbolRefId, effect.dbNumberSymbolRefId);
+                    effect.byteOffsetSymbolRefId = refs.getOrDefault(effect.byteOffsetSymbolRefId, effect.byteOffsetSymbolRefId);
+                    effect.bitOffsetSymbolRefId = refs.getOrDefault(effect.bitOffsetSymbolRefId, effect.bitOffsetSymbolRefId);
+                    effect.valueSymbolRefId = refs.getOrDefault(effect.valueSymbolRefId, effect.valueSymbolRefId);
+                    effect.resultSymbolRefId = refs.getOrDefault(effect.resultSymbolRefId, effect.resultSymbolRefId);
+                    effect.enoSymbolRefId = refs.getOrDefault(effect.enoSymbolRefId, effect.enoSymbolRefId);
+                    if (effect.effectCondition != null) effect.effectCondition.symbolRef = refs.getOrDefault(effect.effectCondition.symbolRef, effect.effectCondition.symbolRef);
+                }
                 if (element.blockCopyEffect != null) {
                     ProgramNode.BlockCopyEffect copyEffect = element.blockCopyEffect;
                     copyEffect.sourceSymbolRefId = refs.getOrDefault(copyEffect.sourceSymbolRefId, copyEffect.sourceSymbolRefId);

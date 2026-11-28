@@ -53,7 +53,7 @@ public final class SclNormalizer {
 
     public static void normalize(ProgramNode program, Network network, JsonNode source) {
         network.executionModel = "CONTROL_FLOW";
-        network.sclNormalizationVersion = 2;
+        network.sclNormalizationVersion = 3;
         network.sclSourceJson = source.toString();
         SclNormalizer normalizer = new SclNormalizer(program, network);
         normalizer.symbols(source.path("Symbols"));
@@ -279,9 +279,15 @@ public final class SclNormalizer {
                 ? "exact structured reference with runtime selectors" : "exact syntax binding";
             element.callBindings.add(binding);
         }
-        String result = virtual(source, "return", builtin ? SclBuiltins.resultType(name, resultType) : resultType);
-        pin(element, "RET_VAL", result, "OUTPUT");
-        if (builtin && parameters.size() == 1 && "ParaIn".equals(attr(parameters.get(0), "SI")) && name.matches("(?i)(BOOL|BYTE|WORD|DWORD|LWORD|SINT|USINT|INT|UINT|DINT|UDINT|LINT|ULINT|REAL|LREAL)_TO_(BOOL|BYTE|WORD|DWORD|LWORD|SINT|USINT|INT|UINT|DINT|UDINT|LINT|ULINT|REAL|LREAL)")) {
+        boolean voidMemoryCall = builtin && SclMemoryAccess.writes(name) && "VOID".equals(resultType);
+        String returnType = builtin && SclMemoryAccess.supports(name) && !SclMemoryAccess.writes(name)
+            ? SclMemoryAccess.readType(source, name, resultType) : builtin ? SclBuiltins.resultType(name, resultType) : resultType;
+        String result = voidMemoryCall ? null : virtual(source, "return", returnType);
+        if (result != null) pin(element, "RET_VAL", result, "OUTPUT");
+        if (builtin && SclMemoryAccess.supports(name)) {
+            if (SclMemoryAccess.writes(name) && !voidMemoryCall || !SclMemoryAccess.normalize(program, element, source, name))
+                unresolved(element, "Invalid SCL memory access type, signature or void-result use: " + name);
+        } else if (builtin && parameters.size() == 1 && "ParaIn".equals(attr(parameters.get(0), "SI")) && name.matches("(?i)(BOOL|BYTE|WORD|DWORD|LWORD|SINT|USINT|INT|UINT|DINT|UDINT|LINT|ULINT|REAL|LREAL)_TO_(BOOL|BYTE|WORD|DWORD|LWORD|SINT|USINT|INT|UINT|DINT|UDINT|LINT|ULINT|REAL|LREAL)")) {
             element.instruction = "CONVERT";
             String[] types = name.toUpperCase(Locale.ROOT).split("_TO_");
             element.templateValues.put("SrcType", types[0]); element.templateValues.put("DestType", types[1]);
@@ -346,7 +352,8 @@ public final class SclNormalizer {
             tails.clear(); return;
         }
         if (kind.equals("STSub")) {
-            call(source.has("InstCa") ? source.path("InstCa") : source.path("FctCa"), "UNKNOWN"); return;
+            JsonNode callSource = source.has("InstCa") ? source.path("InstCa") : source.path("FctCa");
+            call(callSource, SclMemoryAccess.writes(attr(callSource.path("Sub"), "ODN")) ? "VOID" : "UNKNOWN"); return;
         }
         // Preserve the complete AST and known operands at an uncertain boundary.
         // Do not flatten unknown branch/loop bodies into sequential assignments.
