@@ -112,6 +112,9 @@ public final class ProgramNode implements Serializable {
         public boolean effectsUnknown;
         public IoEffect ioEffect;
         public StructuredAccess structuredAccess;
+        /** By-reference SCL actuals, keyed by formal parameter name. */
+        public LinkedHashMap<String, StructuredAccess> parameterAccesses;
+        public BlockCopyEffect blockCopyEffect;
         public final ArrayList<CallBinding> callBindings = new ArrayList<>();
         public final ArrayList<MemoryAccess> resolvedMemoryAccesses = new ArrayList<>();
         public Condition executionCondition;
@@ -141,6 +144,19 @@ public final class ProgramNode implements Serializable {
         public final LinkedHashMap<String, String> operandRefs = new LinkedHashMap<>();
         public final ArrayList<Connection> incoming = new ArrayList<>();
         public final ArrayList<Connection> outgoing = new ArrayList<>();
+    }
+
+    public static final class BlockCopyEffect implements Serializable {
+        private static final long serialVersionUID = 1L;
+        public String sourceSymbolRefId;
+        public String destinationSymbolRefId;
+        public String countSymbolRefId;
+        public String sourceIndexSymbolRefId;
+        public String destinationIndexSymbolRefId;
+        public String statusSymbolRefId;
+        public boolean zeroBasedIndices = true;
+        public ValueCondition writeCondition;
+        public String failureBehavior;
     }
 
     public static final class StructuredAccess implements Serializable {

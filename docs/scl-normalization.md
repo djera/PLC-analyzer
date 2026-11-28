@@ -1,8 +1,8 @@
-# SCL operation export (version 1)
+# SCL operation export (version 2)
 
 SCL networks now use the same `programNodes` / `networks` / `elements` contract as
 STL. The parser lifts Siemens' structured `SCLSource`, rather than parsing the
-display text. `sclNormalizationVersion: 1` identifies this first SCL implementation;
+display text. `sclNormalizationVersion: 2` identifies the current SCL operation contract;
 it does not change the existing STL normalization version.
 
 For `#Difference := #RawValue - #LastFV`, a typed `SUB` writes a call-scoped
@@ -16,7 +16,7 @@ Boolean/word logic, comparisons using the existing `CMP` instructions, numeric
 conversion instructions, and shifts/rotates. Exported input/output pin types are
 the source types; consumers must honor SCL operation/result types and conversions.
 
-`IF`, `ELSIF`, `ELSE`, `CASE` scalar labels, `WHILE`, constant-limit/step `FOR`, and
+`IF`, `ELSIF`, `ELSE`, `CASE` scalar labels, `WHILE`, dynamic `FOR`, and
 loop `EXIT` have control-flow edges. Assignments inside branches retain guards;
 an untaken branch does not assign zero. Loop back edges and exits are explicit.
 `BLOCK_RETURN` and `NETWORK_EXIT` are distinct operations. Unknown statement shapes
@@ -32,9 +32,9 @@ the exporter does not claim a runtime element value.
 
 Calls whose effects are not established remain `UNRESOLVED`. They retain the
 callee name, any exact instance/callee reference, formal parameter bindings,
-directions, expression JSON, and known operands. This includes timer, string,
-system-time and block-copy calls in the current dump. Dynamic `FOR` limits/steps,
-unsupported CASE ranges and other unsupported AST forms also remain unresolved.
+directions, expression JSON, and known operands. This includes timer and
+system-time calls outside the implemented builtin set. Unsupported CASE ranges
+and other unsupported AST forms also remain unresolved.
 Their original bodies remain in the source AST, and known possible writes are
 exported as uncertain `IN_OUT` dependencies. Every unresolved operation is logged
 with program, block, network, element, and reason.
@@ -52,3 +52,68 @@ readings remain separate from this exported logic.
 Re-read/recompile program definitions and rebuild downstream PLC indexes to get
 these operations into existing saved data. This does not require changing the
 PLC program.
+
+
+## Version 2 builtin effects
+
+The latest 10.10.13.10 raw dump now normalizes without unresolved SCL operations.
+The coverage audit is in `reports/scl-10.10.13.10-coverage.json`; this is coverage
+of that dump, not a claim to support every Siemens instruction.
+
+`MOVE_BLK_VARIANT` exports a `blockCopyEffect` with source, destination, element
+count, both range indexes, and the `INT` status result. Indexes are zero-based
+relative to the supplied array/element views, independent of declared lower
+bounds. The destination formal remains OUTPUT. `$DEST_BEFORE` preserves the
+prior destination dependency for unaffected elements and validation failure.
+Only the destination effect is conditional on `RET_VAL == 0`; invocation and
+status production are not guarded by their own future result. The consumer must
+check compatible element types, source/destination ranges, writable destination
+and count. No successful status or copied element value is assumed. An aliased
+source/destination remains one operation: overlapping copies must not be expanded
+using an invented read/write order.
+
+By-reference `SRC` / `DEST` and `CountOfElements(IN)` actuals are not lowered into
+loaded temporary values. `parameterAccesses` maps formal names to their typed
+root/field/index views. Selector expressions are present as typed input pins
+(e.g. `DEST$INDEX1`), and actual types and formal directions remain in
+`callBindings`. Formal types on the operation describe the required implicit
+conversion, separately from actual expression types.
+
+`COUNT_OF_ELEMENTS` returns `UDINT` from established array shape: the product of
+the extents of all dimensions, including the documented fill-element behavior
+for Variant ARRAY OF BOOL. It does not inspect element contents. Unknown shape
+is unknown, not zero. An established non-array variant produces zero and an
+unsuccessful status according to the instruction contract.
+
+`ABS_REAL` lowers to typed `ABS`. `INT_TO_STRING` and `STRING_TO_DINT` lower to
+`CONVERT` with source/destination types and conversion metadata. Integer string
+formatting includes the sign. String-to-integer conversion must follow Siemens
+numeric-prefix and range rules; it must not use a generic unchecked parse or
+replace invalid input with an assumed zero. `LEFT`, `DELETE`, `LEN`, and `CONCAT`
+retain their formal arguments and string semantics. DELETE's position is
+one-based. Consumers must honor declared string capacities and truncation/error
+status; a missing capacity is not an assumed 254 characters.
+
+Dynamic `FOR` initializes the run tag, captures the limit and step at entry,
+and then enters a header/condition/body/increment/back-edge graph. The default
+step is +1. Constant positive/negative steps use the ordinary inclusive CMP
+operation; dynamic steps use `FOR_CONDITION` (positive: counter <= limit,
+negative: counter >= limit). Limit/step expressions and function calls are outside
+the back edge, so body assignments cannot change the captured controls. `EXIT`
+bypasses the increment and targets the loop end. Zero steps remain explicitly
+invalid/unestablished; a consumer must not turn a dynamic zero step into an
+invented false condition. Run-tag overflow and termination must be checked by the
+control-flow evaluator. No loops are unrolled or executed during export.
+
+Version 2 still requires a control-flow consumer to compute results from known
+inputs. The LAD evaluator remains conservative, and exported operations do not
+constitute CPU-captured readings.
+
+### Siemens references
+
+- [MOVE_BLK_VARIANT](https://docs.tia.siemens.cloud/r/en-us/v21/graph-s7-1500/graph-actions-s7-1500/move-operations-s7-1500/move_blk_variant-move-block-s7-1500)
+- [CountOfElements](https://docs.tia.siemens.cloud/r/en-us/v20/fbd-s7-1200-s7-1500/move-operations-s7-1200-s7-1500/variant-s7-1200-s7-1500/countofelements-get-number-of-array-elements-s7-1200-s7-1500)
+- [FOR](https://docs.tia.siemens.cloud/r/en-us/v21/scl-s7-1200-s7-1500-s7-1200-g2/program-control-operations-s7-1200-s7-1500-s7-1200-g2/for-run-in-counting-loop-s7-1200-s7-1500-s7-1200-g2)
+- [INT conversion](https://docs.tia.siemens.cloud/r/en-us/v20/data-types/data-type-conversion-for-s7-1500-s7-1500/explicit-conversions-s7-1500/integers-s7-1500/explicit-conversion-of-int-s7-1500)
+- [STRING conversion](https://docs.tia.siemens.cloud/r/en-us/v20/data-types/data-type-conversion-for-s7-1500-s7-1500/explicit-conversions-s7-1500/string-s7-1500/explicit-conversion-of-string-s7-1500)
+- [DELETE](https://docs.tia.siemens.cloud/r/en-us/v20/extended-instructions-s7-1200-s7-1500/string-char-s7-1200-s7-1500/delete-delete-characters-in-a-character-string-s7-1200-s7-1500)

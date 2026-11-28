@@ -50,7 +50,7 @@ test.before(async () => {
   renderer = await import(`data:text/javascript;base64,${Buffer.from(generated).toString('base64')}`);
   if (fs.existsSync(path.join(wiredIba, 'ladder.generated.js'))) installedRenderer = wiredModule('ladder.generated.js');
   run(java('javac'), ['-encoding', 'UTF-8', '-cp', classpath, '-d', output, '-sourcepath', output,
-    'src/djera/analyzer/program/LadderRenderer.java', 'src/djera/analyzer/program/SclNormalizer.java', 'src/djera/session/manager/SignalExplorer.java',
+    'src/djera/analyzer/program/LadderRenderer.java', 'src/djera/analyzer/program/SclNormalizer.java', 'src/djera/analyzer/program/SclBuiltins.java', 'src/djera/session/manager/SignalExplorer.java',
     'src/djera/session/manager/SignalNameResolver.java',
     'src/djera/session/manager/Session.java', 'src/djera/session/manager/ProgramCallContext.java', 'src/djera/session/manager/CallInputProjection.java', 'src/djera/control/http/ApiServlet.java',
     'src/djera/session/manager/SessionManager.java', 'src/djera/analyzer/models/DBValue.java',
@@ -1750,7 +1750,7 @@ test('SCL arithmetic and assignments use typed existing identities and retain ex
   assert.equal(move.operandRefs.OUT, 'difference'); assert.equal(move.operandRefs.IN, sub.operandRefs.OUT);
   assert.equal(sub.pinTypes.IN1, 'Real'); assert.equal(p.symbols.raw.name, '#raw');
   assert.deepEqual(JSON.parse(n.sclSourceJson), f.source);
-  assert.equal(n.sclNormalizationVersion, 1); assert.equal(n.executionModel, 'CONTROL_FLOW');
+  assert.equal(n.sclNormalizationVersion, 2); assert.equal(n.executionModel, 'CONTROL_FLOW');
   for (const op of ops) { assert.equal(op.sourceStatements[0].blockNumber, 44); assert.equal(op.sourceStatements[0].networkPosition, 2); }
   const snapshot = renderer.captureSnapshot(p, n, [move.id], {}, true, 10000);
   assert.equal(snapshot.evaluationStatus, 'requires_control_flow_evaluation');
@@ -1828,6 +1828,160 @@ test('SCL CASE arms stay mutually exclusive and known conversions reuse instruct
   assert.equal(conversion.templateValues.SrcType, 'DINT'); assert.equal(conversion.templateValues.DestType, 'DWORD');
   f.source.RootStatements.Statement = [f.node('STFOR', { Fold: { Expression: [f.variable('counter'), f.constant(0), f.variable('last')],
     Statements: { Statement: f.assign('difference', f.variable('raw')) } } })];
-  const unsupported = Object.values(normalizeScl(f).networks[0].elements).find(e => e.effectsUnknown);
-  assert.ok(Object.entries(unsupported.operandRefs).some(([pin, ref]) => pin.startsWith('$POSSIBLE_WRITE') && ref === 'difference'));
+  const dynamic = normalizeScl(f).networks[0];
+  assert.ok(!Object.values(dynamic.elements).some(e => e.effectsUnknown));
+  const capture = Object.values(dynamic.elements).find(e => e.semantics.loopEntryCapture === 'for-limit');
+  assert.equal(capture.operandRefs.IN, 'last');
+  assert.ok(Object.values(dynamic.elements).some(e => e.instruction === 'MOVE' && e.operandRefs.OUT === 'difference'));
+});
+
+
+function sclBuiltin(f, name, parameters, resultType = 'Int') {
+  return f.node('ExprPrimD', { '@Result': resultType, FctCa: f.node('Call', {
+    Sub: { '@SI': 'Instruction', '@ODN': name }, Fold: { Param: parameters.map(([formal, expression, direction = 'ParaIn']) =>
+      f.node(direction, { SymPa: { '@FormalName': formal }, Expression: expression })) }
+  }) });
+}
+
+test('SCL MOVE_BLK_VARIANT preserves aliasing, source range, status and conditional destination effect', () => {
+  const f = sclFixture(); f.program.symbols.raw.type = 'Variant';
+  const call = sclBuiltin(f, 'MOVE_BLK_VARIANT', [
+    ['SRC', f.variable('raw')], ['COUNT', f.constant(2)], ['SRC_INDEX', f.constant(1)],
+    ['DEST_INDEX', f.constant(0)], ['DEST', f.variable('raw'), 'ParaOut']
+  ]);
+  f.source.RootStatements.Statement = [f.assign('difference', call)];
+  const p = normalizeScl(f), n = p.networks[0], copy = Object.values(n.elements).find(e => e.instruction === 'MOVE_BLK_VARIANT');
+  assert.equal(copy.blockCopyEffect.sourceSymbolRefId, 'raw');
+  assert.equal(copy.blockCopyEffect.destinationSymbolRefId, 'raw');
+  assert.equal(copy.operandRefs.$DEST_BEFORE, 'raw', 'untouched/failed destination retains its prior dependency');
+  assert.equal(copy.blockCopyEffect.zeroBasedIndices, true);
+  assert.deepEqual(copy.blockCopyEffect.writeCondition, { symbolRef: copy.operandRefs.RET_VAL, operator: '==', value: '0' });
+  assert.equal(copy.executionCondition, null, 'status is an effect guard, not a guard preventing invocation');
+  assert.equal(copy.pinDirections.DEST, 'OUTPUT'); assert.equal(copy.callBindings.find(b => b.formalName === 'DEST').direction, 'OUTPUT');
+  assert.equal(copy.pinTypes.COUNT, 'UDInt'); assert.equal(copy.pinTypes.SRC_INDEX, 'DInt');
+  assert.equal(p.symbols[copy.operandRefs.RET_VAL].type, 'Int');
+  assert.notEqual(p.symbols[copy.operandRefs.RET_VAL].scope, 'Constant', 'successful status is never assumed');
+  assert.equal(p.symbols[copy.blockCopyEffect.countSymbolRefId].constantValue, '2');
+  const assignment = Object.values(n.elements).find(e => e.instruction === 'MOVE' && e.operandRefs.OUT === 'difference');
+  assert.equal(assignment.operandRefs.IN, copy.operandRefs.RET_VAL);
+  assert.equal(copy.effectsUnknown, false);
+});
+
+test('SCL block-copy and CountOfElements keep indexed variant views as references, not loaded temporary values', () => {
+  const f = sclFixture(); f.program.symbols.raw.type = 'Array'; f.program.symbols.last.type = 'Array';
+  const indexed = (name, index) => f.node('ExprInd', { '@Result': 'Struct', Expression: [f.variable(name), index], SymVa: { '@SyId': name } });
+  const call = sclBuiltin(f, 'MOVE_BLK_VARIANT', [
+    ['SRC', indexed('raw', f.variable('counter'))], ['COUNT', f.constant(1)], ['SRC_INDEX', f.constant(0)],
+    ['DEST_INDEX', f.constant(0)], ['DEST', indexed('last', f.binary('ExprAdd', f.variable('counter'), f.constant(1))), 'ParaOut']
+  ]);
+  f.source.RootStatements.Statement = [f.assign('difference', call),
+    f.assign('difference', sclBuiltin(f, 'CountOfElements', [['IN', indexed('raw', f.variable('counter'))]], 'UDInt'))];
+  const p = normalizeScl(f), ops = Object.values(p.networks[0].elements);
+  const copy = ops.find(e => e.instruction === 'MOVE_BLK_VARIANT'), count = ops.find(e => e.instruction === 'COUNT_OF_ELEMENTS');
+  assert.equal(copy.operandRefs.SRC, 'raw'); assert.equal(copy.operandRefs.DEST, 'last');
+  assert.equal(copy.parameterAccesses.SRC.selectors[0].symbolRef, 'counter');
+  const destIndex = copy.parameterAccesses.DEST.selectors[0].symbolRef;
+  assert.ok(ops.some(e => e.instruction === 'ADD' && e.operandRefs.OUT === destIndex));
+  assert.equal(copy.operandRefs['DEST$INDEX1'], destIndex);
+  assert.ok(!ops.some(e => e.instruction === 'STRUCT_READ'), 'variant arguments are addresses/views, not eager member reads');
+  assert.equal(count.operandRefs.IN, 'raw'); assert.equal(count.parameterAccesses.IN.selectors[0].symbolRef, 'counter');
+  assert.equal(p.symbols[count.operandRefs.RET_VAL].type, 'UDInt');
+  assert.match(count.semantics.boolArrayPadding, /byte/); assert.match(count.semantics.shapeEffect, /dimensions/);
+  assert.equal(p.symbols[count.operandRefs.RET_VAL].constantValue, null, 'unknown shape is not replaced with zero');
+});
+
+test('SCL remaining scalar/string builtins retain exact typed inputs and no captured or assumed result', () => {
+  const cases = [
+    ['ABS_REAL', ['IN'], 'ABS', 'Real'], ['INT_TO_STRING', ['IN'], 'CONVERT', 'String'],
+    ['STRING_TO_DINT', ['IN'], 'CONVERT', 'DInt'], ['LEFT', ['IN', 'L'], 'LEFT', 'String'],
+    ['DELETE', ['IN', 'L', 'P'], 'DELETE', 'String'], ['LEN', ['IN'], 'LEN', 'Int'],
+    ['CONCAT', ['IN1', 'IN2'], 'CONCAT', 'String']
+  ];
+  for (const [name, pins, instruction, resultType] of cases) {
+    const f = sclFixture();
+    f.source.RootStatements.Statement = [f.assign('difference', sclBuiltin(f, name, pins.map((pin, i) =>
+      [pin, i ? f.constant(1) : f.variable('raw')]), resultType))];
+    const p = normalizeScl(f), operation = Object.values(p.networks[0].elements).find(e => e.semantics.operation === name);
+    assert.equal(operation.instruction, instruction, name); assert.equal(operation.effectsUnknown, false, name);
+    assert.equal(p.symbols[operation.operandRefs.RET_VAL].type, resultType, name);
+    assert.ok(!p.symbols[operation.operandRefs.RET_VAL].constantValue, name);
+    assert.equal(operation.operandRefs[pins[0]], 'raw', name);
+    for (const pin of pins) assert.equal(operation.pinDirections[pin], 'INPUT', name);
+  }
+});
+
+test('SCL builtin validation leaves malformed and user-defined lookalikes unresolved', () => {
+  const f = sclFixture();
+  f.source.RootStatements.Statement = [f.assign('difference', sclBuiltin(f, 'MOVE_BLK_VARIANT', [['SRC', f.variable('raw')]])),
+    f.assign('difference', sclBuiltin(f, 'CountOfElements', [['IN', f.variable('raw')], ['IN', f.variable('last')]]))];
+  const user = sclBuiltin(f, 'LEFT', [['IN', f.variable('raw')], ['L', f.constant(1)]]);
+  user.FctCa.Sub['@SI'] = 'FCBlock'; f.source.RootStatements.Statement.push(f.assign('difference', user));
+  const operations = Object.values(normalizeScl(f).networks[0].elements).filter(e => e.effectsUnknown);
+  assert.equal(operations.length, 3);
+  assert.ok(operations.every(e => e.instruction === 'UNRESOLVED'));
+});
+
+// Small known-integer execution oracle for exported CFG tests, not a production SCL evaluator.
+function runSclIntegerCFG(program, initial) {
+  const network = program.networks[0], memory = { ...initial };
+  const value = ref => {
+    const symbol = program.symbols[ref];
+    if (symbol.scope === 'Constant') return Number(symbol.constantValue);
+    assert.ok(ref in memory, 'read before established value: ' + ref); return memory[ref];
+  };
+  const next = id => {
+    const edges = network.controlFlowEdges.filter(e => e.fromElementId === id && (!e.condition || Boolean(value(e.condition.symbolRef)) === e.condition.requiredValue));
+    assert.ok(edges.length <= 1, 'ambiguous CFG successor: ' + id); return edges[0]?.toElementId;
+  };
+  let id = next('$power'), steps = 0;
+  while (id) {
+    assert.ok(++steps < 500, 'loop did not terminate');
+    const operation = network.elements[id], pins = operation.operandRefs;
+    if (!operation.executionCondition || Boolean(value(operation.executionCondition.symbolRef)) === operation.executionCondition.requiredValue) {
+      let result;
+      switch (operation.instruction) {
+        case 'MOVE': result = value(pins.IN); break;
+        case 'ADD': result = value(pins.IN1) + value(pins.IN2); break;
+        case 'CMP <=': result = value(pins['<Operand1>']) <= value(pins['<Operand2>']); break;
+        case 'CMP >=': result = value(pins['<Operand1>']) >= value(pins['<Operand2>']); break;
+        case 'FOR_CONDITION': {
+          const step = value(pins.STEP); assert.notEqual(step, 0, 'invalid zero step');
+          result = step > 0 ? value(pins.COUNTER) <= value(pins.LIMIT) : value(pins.COUNTER) >= value(pins.LIMIT); break;
+        }
+        case 'AND': result = value(pins.IN1) && value(pins.IN2); break;
+        case 'NOT': result = !value(pins.IN1); break;
+        case 'NETWORK_EXIT': return memory;
+        case 'LOOP_HEADER': case 'LOOP_END': case 'LOOP_EXIT': case 'BRANCH': case 'MERGE': break;
+        default: throw new Error('unexpected test operation ' + operation.instruction);
+      }
+      if (result !== undefined) memory[pins.OUT] = result;
+    }
+    id = next(id);
+  }
+  return memory;
+}
+
+test('SCL dynamic FOR captures limit and step once, honors positive/negative ranges and EXIT', () => {
+  for (const step of [1, -1]) {
+    const f = sclFixture(); f.program.symbols.counter.type = 'DInt';
+    const body = [f.assign('difference', f.binary('ExprAdd', f.variable('difference'), f.constant(1))),
+      f.assign('last', f.constant(step > 0 ? -20 : 20)), f.assign('raw', f.constant(-step))];
+    f.source.RootStatements.Statement = [f.node('STFOR', { Fold: {
+      Expression: [f.variable('counter'), f.constant(step > 0 ? 0 : 2), f.variable('last'), f.variable('raw')],
+      Statements: { Statement: body }
+    } })];
+    const program = normalizeScl(f), n = program.networks[0], operations = Object.values(n.elements);
+    const limit = operations.find(e => e.semantics.loopEntryCapture === 'for-limit');
+    const increment = operations.find(e => e.semantics.loopEntryCapture === 'for-step');
+    assert.equal(limit.operandRefs.IN, 'last'); assert.equal(increment.operandRefs.IN, 'raw');
+    const condition = operations.find(e => e.instruction === 'FOR_CONDITION');
+    assert.equal(condition.operandRefs.LIMIT, limit.operandRefs.OUT); assert.equal(condition.operandRefs.STEP, increment.operandRefs.OUT);
+    const result = runSclIntegerCFG(program, { last: step > 0 ? 2 : 0, raw: step, difference: 0 });
+    assert.equal(result.difference, 3, 'body mutations must not change captured loop bounds or step');
+    assert.equal(result.counter, step > 0 ? 3 : -1);
+    assert.equal(runSclIntegerCFG(program, { last: step > 0 ? -1 : 3, raw: step, difference: 0 }).difference, 0, 'empty range executes no assignments');
+    body.push(f.node('STEXI'));
+    const exited = runSclIntegerCFG(normalizeScl(f), { last: step > 0 ? 2 : 0, raw: step, difference: 0 });
+    assert.equal(exited.difference, 1); assert.equal(exited.counter, step > 0 ? 0 : 2, 'EXIT bypasses increment');
+  }
 });

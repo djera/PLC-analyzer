@@ -58,6 +58,11 @@ final class CallInputProjection {
                     for (ProgramNode.AccessSelector selector : element.structuredAccess.selectors)
                         if (selector.symbolRef != null) needed.add(selector.symbolRef);
                 }
+                if (element.parameterAccesses != null) for (ProgramNode.StructuredAccess access : element.parameterAccesses.values()) {
+                    needed.add(access.rootSymbolRefId);
+                    for (ProgramNode.AccessSelector selector : access.selectors)
+                        if (selector.symbolRef != null) needed.add(selector.symbolRef);
+                }
                 for (ProgramNode.CallBinding binding : element.callBindings) if (binding.actualSymbolRefId != null) needed.add(binding.actualSymbolRefId);
                 for (ProgramNode.MemoryAccess access : element.resolvedMemoryAccesses) {
                     needed.addAll(access.memberRefs); needed.addAll(access.sourceMemberRefs);
@@ -87,6 +92,21 @@ final class CallInputProjection {
                     element.structuredAccess.rootSymbolRefId = refs.getOrDefault(element.structuredAccess.rootSymbolRefId, element.structuredAccess.rootSymbolRefId);
                     for (ProgramNode.AccessSelector selector : element.structuredAccess.selectors)
                         selector.symbolRef = refs.getOrDefault(selector.symbolRef, selector.symbolRef);
+                }
+                if (element.parameterAccesses != null) for (ProgramNode.StructuredAccess access : element.parameterAccesses.values()) {
+                    access.rootSymbolRefId = refs.getOrDefault(access.rootSymbolRefId, access.rootSymbolRefId);
+                    for (ProgramNode.AccessSelector selector : access.selectors)
+                        selector.symbolRef = refs.getOrDefault(selector.symbolRef, selector.symbolRef);
+                }
+                if (element.blockCopyEffect != null) {
+                    ProgramNode.BlockCopyEffect copyEffect = element.blockCopyEffect;
+                    copyEffect.sourceSymbolRefId = refs.getOrDefault(copyEffect.sourceSymbolRefId, copyEffect.sourceSymbolRefId);
+                    copyEffect.destinationSymbolRefId = refs.getOrDefault(copyEffect.destinationSymbolRefId, copyEffect.destinationSymbolRefId);
+                    copyEffect.countSymbolRefId = refs.getOrDefault(copyEffect.countSymbolRefId, copyEffect.countSymbolRefId);
+                    copyEffect.sourceIndexSymbolRefId = refs.getOrDefault(copyEffect.sourceIndexSymbolRefId, copyEffect.sourceIndexSymbolRefId);
+                    copyEffect.destinationIndexSymbolRefId = refs.getOrDefault(copyEffect.destinationIndexSymbolRefId, copyEffect.destinationIndexSymbolRefId);
+                    copyEffect.statusSymbolRefId = refs.getOrDefault(copyEffect.statusSymbolRefId, copyEffect.statusSymbolRefId);
+                    if (copyEffect.writeCondition != null) copyEffect.writeCondition.symbolRef = refs.getOrDefault(copyEffect.writeCondition.symbolRef, copyEffect.writeCondition.symbolRef);
                 }
                 for (ProgramNode.CallBinding binding : element.callBindings)
                     binding.actualSymbolRefId = refs.getOrDefault(binding.actualSymbolRefId, binding.actualSymbolRefId);

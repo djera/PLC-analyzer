@@ -53,7 +53,7 @@ public final class SclNormalizer {
 
     public static void normalize(ProgramNode program, Network network, JsonNode source) {
         network.executionModel = "CONTROL_FLOW";
-        network.sclNormalizationVersion = 1;
+        network.sclNormalizationVersion = 2;
         network.sclSourceJson = source.toString();
         SclNormalizer normalizer = new SclNormalizer(program, network);
         normalizer.symbols(source.path("Symbols"));
@@ -228,32 +228,59 @@ public final class SclNormalizer {
         }
         return result;
     }
+    private static String formalName(JsonNode parameter, int index) {
+        String formal = attr(parameter.path("SymPa"), "FormalName");
+        if (formal.isEmpty()) formal = attr(parameter.path("SymPa"), "ODN");
+        return formal.isEmpty() ? "$ARG" + index : formal;
+    }
     private String call(JsonNode source, String resultType) {
+        String name = attr(source.path("Sub"), "ODN");
+        boolean builtin = "Instruction".equals(attr(source.path("Sub"), "SI")) && !source.has("SymVa");
         List<JsonNode> parameters = list(source.path("Fold").path("Param"));
         List<String> refs = new ArrayList<>();
-        for (JsonNode parameter : parameters) refs.add("ParaOut".equals(attr(parameter, "SI"))
-            ? lvalue(parameter.path("Expression")) : expression(parameter.path("Expression")));
+        Map<String, StructuredAccess> accesses = new LinkedHashMap<>();
+        for (int i = 0; i < parameters.size(); i++) {
+            JsonNode parameter = parameters.get(i), value = parameter.path("Expression");
+            String formal = formalName(parameter, i), kind = attr(parameter, "SI");
+            if (kind.equals("ParaOut") || kind.equals("ParaInOut") || builtin && SclBuiltins.byReference(name, formal)) {
+                String ref = lvalue(value);
+                StructuredAccess path;
+                if (ref != null) { path = new StructuredAccess(); path.rootSymbolRefId = ref; }
+                else path = access(value);
+                if (path != null) {
+                    path.direction = kind.equals("ParaOut") ? "WRITE" : kind.equals("ParaInOut") ? "READ_WRITE" : "READ";
+                    accesses.put(formal, path); ref = path.rootSymbolRefId;
+                }
+                refs.add(ref);
+            } else refs.add(expression(value));
+        }
         Element element = emit(source, "CALL");
         element.calleeSymbolRefId = reference(source.path("Sub"));
         element.instanceSymbolRefId = reference(source.path("SymVa"));
-        element.semantics.put("calleeName", attr(source.path("Sub"), "ODN"));
+        element.semantics.put("calleeName", name);
+        if (!accesses.isEmpty()) element.parameterAccesses = new LinkedHashMap<>(accesses);
         for (int i = 0; i < parameters.size(); i++) {
             JsonNode parameter = parameters.get(i);
-            String formal = attr(parameter.path("SymPa"), "FormalName");
-            if (formal.isEmpty()) formal = attr(parameter.path("SymPa"), "ODN");
-            if (formal.isEmpty()) formal = "$ARG" + i;
+            String formal = formalName(parameter, i);
             String direction = "ParaOut".equals(attr(parameter, "SI")) ? "OUTPUT"
                 : "ParaInOut".equals(attr(parameter, "SI")) ? "IN_OUT" : "INPUT";
             pin(element, formal, refs.get(i), direction);
+            StructuredAccess path = accesses.get(formal);
+            if (path != null) {
+                int index = 0;
+                for (AccessSelector selector : path.selectors) if (selector.kind.equals("INDEX"))
+                    pin(element, formal + "$INDEX" + (++index), selector.symbolRef, "INPUT");
+            }
             CallBinding binding = new CallBinding(); binding.formalName = formal;
             binding.actualSymbolRefId = refs.get(i); binding.direction = direction;
-            binding.actualType = type(refs.get(i)); binding.expressionJson = parameter.path("Expression").toString();
-            binding.resolutionStatus = refs.get(i) == null ? "unresolved actual" : "exact syntax binding";
+            binding.actualType = path == null ? type(refs.get(i)) : attr(parameter.path("Expression"), "Result");
+            binding.expressionJson = parameter.path("Expression").toString();
+            binding.resolutionStatus = refs.get(i) == null ? "unresolved actual" : path != null && !path.selectors.isEmpty()
+                ? "exact structured reference with runtime selectors" : "exact syntax binding";
             element.callBindings.add(binding);
         }
-        String result = virtual(source, "return", resultType); pin(element, "RET_VAL", result, "OUTPUT");
-        String name = attr(source.path("Sub"), "ODN");
-        boolean builtin = "Instruction".equals(attr(source.path("Sub"), "SI")) && !source.has("SymVa");
+        String result = virtual(source, "return", builtin ? SclBuiltins.resultType(name, resultType) : resultType);
+        pin(element, "RET_VAL", result, "OUTPUT");
         if (builtin && parameters.size() == 1 && "ParaIn".equals(attr(parameters.get(0), "SI")) && name.matches("(?i)(BOOL|BYTE|WORD|DWORD|LWORD|SINT|USINT|INT|UINT|DINT|UDINT|LINT|ULINT|REAL|LREAL)_TO_(BOOL|BYTE|WORD|DWORD|LWORD|SINT|USINT|INT|UINT|DINT|UDINT|LINT|ULINT|REAL|LREAL)")) {
             element.instruction = "CONVERT";
             String[] types = name.toUpperCase(Locale.ROOT).split("_TO_");
@@ -261,7 +288,9 @@ public final class SclNormalizer {
             element.semantics.put("operation", name);
         } else if (builtin && Set.of("SHL", "SHR", "ROL", "ROR").contains(name)) {
             element.instruction = name; element.semantics.put("operation", name);
-        } else unresolved(element, "SCL call effects not established: " + name);
+        } else if (!builtin || !SclBuiltins.normalize(program, element, name)) {
+            unresolved(element, "SCL call effects not established or invalid parameter bindings: " + name);
+        }
         return result;
     }
     private String combined(JsonNode source, String parent, String branch, boolean positive) {
@@ -388,30 +417,47 @@ public final class SclNormalizer {
         loopExit = previousExit;
     }
 
+    private String capture(JsonNode source, String label, String input, String type) {
+        String result = virtual(source, label, type);
+        Element move = emit(source, "MOVE"); pin(move, "IN1", input, "INPUT"); pin(move, "OUT", result, "OUTPUT");
+        move.templateValues.put("SrcType", type(input)); move.templateValues.put("DestType", type);
+        move.semantics.put("loopEntryCapture", label); return result;
+    }
     private void forLoop(JsonNode source) {
         JsonNode fold = source.path("Fold");
         List<JsonNode> args = list(fold.path("Expression"));
-        // Literal limits have no evaluation-order ambiguity between compiler dialects.
-        if ((args.size() != 3 && args.size() != 4) || lvalue(args.get(0)) == null
-                || !"ExprPrimC".equals(attr(args.get(2), "SI"))
-                || args.size() == 4 && !"ExprPrimC".equals(attr(args.get(3), "SI"))) {
+        if ((args.size() != 3 && args.size() != 4) || lvalue(args.get(0)) == null) {
             Element unknown = emit(source, "FOR"); knownOperands(unknown, source);
-            unresolved(unknown, "FOR requires exact counter and literal limit/step; body retained in sclSourceJson"); return;
+            unresolved(unknown, "FOR requires an exact counter and start/limit/optional step expressions"); return;
         }
-        String counter = lvalue(args.get(0)), initial = expression(args.get(1)), limit = expression(args.get(2));
-        String step = args.size() == 4 ? expression(args.get(3)) : literal(attr(source, "UId") + ":step", "1", type(counter));
-        long increment;
-        try { increment = Long.parseLong(program.symbols.get(step).constantValue); }
-        catch (NumberFormatException error) { increment = 0; }
-        if (increment == 0) {
-            Element unknown = emit(source, "FOR"); knownOperands(unknown, source);
-            unresolved(unknown, "Unestablished or zero FOR step"); return;
-        }
+        String counter = lvalue(args.get(0)), initial = expression(args.get(1));
         Element initialize = emit(source, "MOVE"); pin(initialize, "IN1", initial, "INPUT"); pin(initialize, "OUT", counter, "OUTPUT");
+        initialize.templateValues.put("DestType", type(counter));
+        // TIA SCL: establish the run tag, then retain limit and step at loop entry.
+        // Expressions here are outside the back edge, including runtime function calls.
+        String limit = capture(source, "for-limit", expression(args.get(2)), type(counter));
+        String stepInput = args.size() == 4 ? expression(args.get(3)) : literal(attr(source, "UId") + ":step", "1", type(counter));
+        String step = capture(source, "for-step", stepInput, type(counter));
+        Long increment = null;
+        Symbol stepSymbol = program.symbols.get(stepInput);
+        if (stepSymbol != null && "Constant".equals(stepSymbol.scope)) {
+            try { increment = Long.parseLong(stepSymbol.constantValue); }
+            catch (NumberFormatException ignored) { /* The typed evaluator handles non-decimal source literals. */ }
+        }
+        if (increment != null && increment == 0) {
+            Element unknown = emit(source, "FOR"); knownOperands(unknown, source);
+            unresolved(unknown, "Zero FOR step: no loop execution is inferred"); return;
+        }
         String previous = guard, previousExit = loopExit;
         Element header = emit(source, "LOOP_HEADER");
-        Element test = emit(source, increment > 0 ? "LE" : "GE");
-        pin(test, "IN1", counter, "INPUT"); pin(test, "IN2", limit, "INPUT");
+        header.semantics.put("limitEvaluation", "Captured once at loop entry, after run-tag initialization");
+        header.semantics.put("stepEvaluation", "Captured once at loop entry; omitted BY defaults to +1");
+        Element test = emit(source, increment == null ? "FOR_CONDITION" : increment > 0 ? "LE" : "GE");
+        if (increment == null) {
+            pin(test, "COUNTER", counter, "INPUT"); pin(test, "LIMIT", limit, "INPUT"); pin(test, "STEP", step, "INPUT");
+            test.semantics.put("condition", "STEP>0: COUNTER<=LIMIT; STEP<0: COUNTER>=LIMIT");
+            test.semantics.put("zeroStep", "Invalid/unestablished step: report uncertainty or source runtime error, never infer a false condition");
+        } else { pin(test, "IN1", counter, "INPUT"); pin(test, "IN2", limit, "INPUT"); }
         String condition = virtual(source, "for-condition", "Bool"); pin(test, "OUT", condition, "OUTPUT");
         Element branch = emit(source, "BRANCH"); pin(branch, "IN", condition, "INPUT");
         loopExit = "scl:" + attr(source, "UId") + ":LOOP_END";
@@ -419,6 +465,8 @@ public final class SclNormalizer {
         guard = combined(source, previous, condition, true); statements(fold.path("Statements"));
         Element advance = emit(source, "ADD"); pin(advance, "IN1", counter, "INPUT");
         pin(advance, "IN2", step, "INPUT"); pin(advance, "OUT", counter, "OUTPUT");
+        advance.templateValues.put("SrcType", type(counter)); advance.templateValues.put("DestType", type(counter));
+        advance.semantics.put("overflow", "Honor the declared run-tag type and bound evaluation; do not silently assume termination after overflow");
         edge(advance.id, header.id, null);
         tails = new ArrayList<>(); tails.add(new Exit(branch.id, condition(condition, false)));
         guard = previous; emit(source, "LOOP_END"); loopExit = previousExit;
