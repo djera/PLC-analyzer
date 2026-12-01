@@ -95,10 +95,38 @@ public class Session extends RealtimeSerializable implements Serializable, WebSt
     private transient ArrayDeque<SignalRead> signalReads = new ArrayDeque<>();
     private transient SignalRead activeSignalRead;
 
+    /** Monotonic per-request phases; never shared between queued reads. */
+    public static final class TimedSignalRead extends CompletableFuture<Object> {
+        private long phaseAt = System.nanoTime(), queueNanos, plcNanos, decodeNanos;
+        private String phase = "queue";
+        private int batches;
+        private synchronized void phase(String next) {
+            long now = System.nanoTime(), elapsed = now - phaseAt;
+            if ("queue".equals(phase)) queueNanos += elapsed;
+            else if ("plc".equals(phase)) plcNanos += elapsed;
+            else if ("decode".equals(phase)) decodeNanos += elapsed;
+            phaseAt = now; phase = next;
+            if ("plc".equals(next)) batches++;
+        }
+        public synchronized Map<String, Object> timings() {
+            long elapsed = System.nanoTime() - phaseAt;
+            Map<String, Object> values = new LinkedHashMap<>();
+            values.put("queue_ms", (queueNanos + ("queue".equals(phase) ? elapsed : 0)) / 1e6);
+            values.put("plc_read_ms", (plcNanos + ("plc".equals(phase) ? elapsed : 0)) / 1e6);
+            values.put("decode_ms", (decodeNanos + ("decode".equals(phase) ? elapsed : 0)) / 1e6);
+            values.put("batches", batches);
+            values.put("phase", phase);
+            return values;
+        }
+        @Override public boolean complete(Object value) { phase("done"); return super.complete(value); }
+        @Override public boolean completeExceptionally(Throwable error) { phase("done"); return super.completeExceptionally(error); }
+        @Override public boolean cancel(boolean interrupt) { if (!isDone()) phase("cancelled"); return super.cancel(interrupt); }
+    }
+
     private static final class SignalRead {
         final ArrayList<DBValue> values;
         final boolean snapshot;
-        final CompletableFuture<Object> result = new CompletableFuture<>();
+        final TimedSignalRead result = new TimedSignalRead();
         final Map<String, Object> readings = new LinkedHashMap<>();
         ArrayList<DBValue> batch;
         int nextOffset;
@@ -225,6 +253,7 @@ public class Session extends RealtimeSerializable implements Serializable, WebSt
             SignalRead read = signalReads.remove();
             if (read.result.isDone()) continue;
             activeSignalRead = read;
+            read.result.phase("plc");
             int end = (int)Math.min((long)read.values.size(), (long)read.nextOffset + MAX_SIGNAL_REQUESTS);
             read.batch = new ArrayList<>(read.values.subList(read.nextOffset, end));
             read.nextOffset = end;
@@ -262,6 +291,7 @@ public class Session extends RealtimeSerializable implements Serializable, WebSt
         SignalRead read = activeSignalRead;
         activeSignalRead = null;
         if (read == null || read.result.isDone()) return;
+        read.result.phase("decode");
         if (failure != null) { read.result.completeExceptionally(failure); return; }
         try {
             if (response == null || response.rootObject == null || response.rootObject.attributes.size() != read.batch.size())
@@ -341,7 +371,7 @@ public class Session extends RealtimeSerializable implements Serializable, WebSt
             if (read.snapshot) {
                 read.readings.putAll(readings);
                 if (read.nextOffset < read.values.size()) {
-                    if (!read.result.isDone()) signalReads.addFirst(read);
+                    if (!read.result.isDone()) { read.result.phase("queue"); signalReads.addFirst(read); }
                 } else read.result.complete(read.readings);
             }
             else {

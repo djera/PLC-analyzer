@@ -314,15 +314,51 @@ public final class ApiServlet extends HttpServlet {
         completeSignalRead(request, response, read, explore, null);
     }
 
+    private static final java.util.logging.Logger POLL_LOG = java.util.logging.Logger.getLogger(ApiServlet.class.getName());
+
+    private static final class PollingTiming {
+        final String id;
+        final long started = System.nanoTime();
+        final HttpServletResponse response;
+        final AtomicBoolean finished = new AtomicBoolean();
+        CompletableFuture<Object> read;
+        boolean async;
+        long formatStarted;
+        PollingTiming(HttpServletRequest request, HttpServletResponse response) {
+            String supplied = request.getHeader("X-Request-ID");
+            id = supplied != null && supplied.matches("[A-Za-z0-9._-]{1,80}") ? supplied : UUID.randomUUID().toString();
+            this.response = response;
+            response.setHeader("X-Request-ID", id);
+            POLL_LOG.info("poll_start request_id=" + id);
+        }
+        void finish(String outcome) {
+            if (!finished.compareAndSet(false, true)) return;
+            Map<String, Object> fields = new LinkedHashMap<>();
+            if (read instanceof Session.TimedSignalRead) fields.putAll(((Session.TimedSignalRead) read).timings());
+            fields.put("server_ms", (System.nanoTime() - started) / 1e6);
+            if (formatStarted != 0) fields.put("format_ms", (System.nanoTime() - formatStarted) / 1e6);
+            fields.put("outcome", outcome);
+            String json = new Gson().toJson(fields);
+            response.setHeader("X-Poll-Timings", json);
+            POLL_LOG.info("poll_end request_id=" + id + " timings=" + json);
+        }
+    }
+
     private void handleMultiSignalTrace(HttpServletRequest request, HttpServletResponse response) throws IOException {
+        PollingTiming timing = new PollingTiming(request, response);
+        try { handleMultiSignalTrace(request, response, timing); }
+        finally { if (!timing.async) timing.finish("synchronous"); }
+    }
+
+    private void handleMultiSignalTrace(HttpServletRequest request, HttpServletResponse response, PollingTiming timing) throws IOException {
         SessionManager manager = managerSupplier.get();
-        if (manager == null) { error(response, 503, "Session manager is not ready"); return; }
+        if (manager == null) { timing.finish("rejected"); error(response, 503, "Session manager is not ready"); return; }
         Session session;
         ArrayList<DBValue> values = new ArrayList<>();
         String namesOption = request.getParameter("names");
         boolean byName = "true".equalsIgnoreCase(namesOption);
         if (namesOption != null && !byName && !"false".equalsIgnoreCase(namesOption)) {
-            error(response, 400, "names must be true or false"); return;
+            timing.finish("rejected"); error(response, 400, "names must be true or false"); return;
         }
         Map<String, String> requestedNames = byName ? new LinkedHashMap<>() : null;
         JsonArray signalErrors = new JsonArray();
@@ -332,7 +368,7 @@ public final class ApiServlet extends HttpServlet {
             JsonArray addresses = payload.getAsJsonArray("memAddresses");
             if (ip.isEmpty() || addresses == null || addresses.size() == 0) throw new IllegalArgumentException();
             session = manager.getSession(ip);
-            if (session == null) { error(response, 404, "Unknown PLC session"); return; }
+            if (session == null) { timing.finish("rejected"); error(response, 404, "Unknown PLC session"); return; }
             Set<String> seen = new LinkedHashSet<>();
             Set<String> requested = new LinkedHashSet<>();
             for (JsonElement entry : addresses) {
@@ -352,17 +388,19 @@ public final class ApiServlet extends HttpServlet {
                 values.add(value);
             }
         } catch (RuntimeException e) {
-            error(response, 400, "Expected ip and a non-empty memAddresses array"); return;
+            timing.finish("rejected"); error(response, 400, "Expected ip and a non-empty memAddresses array"); return;
         }
         if (values.isEmpty()) {
-            writeSignalBatch(response, session.ip, new JsonObject(), requestedNames, signalErrors); return;
+            writeSignalBatch(response, session.ip, new JsonObject(), requestedNames, signalErrors, timing); return;
         }
         CompletableFuture<Object> read;
         try { read = session.readSignals(values); }
-        catch (IllegalArgumentException e) { error(response, 400, e.getMessage()); return; }
-        catch (IllegalStateException e) { error(response, 503, e.getMessage()); return; }
+        catch (IllegalArgumentException e) { timing.finish("rejected"); error(response, 400, e.getMessage()); return; }
+        catch (IllegalStateException e) { timing.finish("rejected"); error(response, 503, e.getMessage()); return; }
+        timing.read = read;
+        timing.async = true;
         long batches = (values.size() + Session.MAX_SIGNAL_REQUESTS - 1L) / Session.MAX_SIGNAL_REQUESTS;
-        completeSignalRead(request, response, read, false, session.ip, requestedNames, signalErrors, batches * 10000L);
+        completeSignalRead(request, response, read, false, session.ip, requestedNames, signalErrors, batches * 10000L, timing);
     }
 
     private void signalError(JsonArray errors, JsonElement signal, String message) {
@@ -370,7 +408,7 @@ public final class ApiServlet extends HttpServlet {
     }
 
     private void writeSignalBatch(HttpServletResponse response, String ip, JsonObject readings,
-            Map<String, String> requestedNames, JsonArray errors) throws IOException {
+            Map<String, String> requestedNames, JsonArray errors, PollingTiming timing) throws IOException {
         JsonObject body = new JsonObject(); body.addProperty("ip", ip);
         if (requestedNames != null) {
             JsonObject namedReadings = new JsonObject();
@@ -385,7 +423,10 @@ public final class ApiServlet extends HttpServlet {
                     signalError(errors, new com.google.gson.JsonPrimitive(entry.getKey()), problem.getAsString());
             }
         }
-        body.add("readings", readings); body.add("errors", errors); gson.toJson(body, response.getWriter());
+        body.add("readings", readings); body.add("errors", errors);
+        String encoded = gson.toJson(body);
+        if (timing != null) timing.finish("completed");
+        response.getWriter().write(encoded);
     }
 
     private void completeSignalRead(HttpServletRequest request, HttpServletResponse response,
@@ -396,17 +437,24 @@ public final class ApiServlet extends HttpServlet {
     private void completeSignalRead(HttpServletRequest request, HttpServletResponse response,
             CompletableFuture<Object> read, boolean explore, String batchIp, Map<String, String> requestedNames,
             JsonArray signalErrors, long timeoutMillis) {
+        completeSignalRead(request, response, read, explore, batchIp, requestedNames, signalErrors, timeoutMillis, null);
+    }
+
+    private void completeSignalRead(HttpServletRequest request, HttpServletResponse response,
+            CompletableFuture<Object> read, boolean explore, String batchIp, Map<String, String> requestedNames,
+            JsonArray signalErrors, long timeoutMillis, PollingTiming timing) {
         AsyncContext async = request.startAsync();
         AtomicBoolean finished = new AtomicBoolean();
         async.setTimeout(timeoutMillis);
         async.addListener(new AsyncListener() {
             public void onTimeout(AsyncEvent event) throws IOException {
                 if (finished.compareAndSet(false, true)) {
+                    if (timing != null) timing.finish("timeout");
                     read.cancel(false);
                     try { error(response, 504, explore ? "PLC signal snapshot timed out" : "PLC signal read timed out"); } finally { async.complete(); }
                 }
             }
-            public void onError(AsyncEvent event) { finished.set(true); read.cancel(false); }
+            public void onError(AsyncEvent event) { if (timing != null) timing.finish("connection_error"); finished.set(true); read.cancel(false); }
             public void onComplete(AsyncEvent event) { read.cancel(false); }
             public void onStartAsync(AsyncEvent event) { }
         });
@@ -414,20 +462,21 @@ public final class ApiServlet extends HttpServlet {
             if (!finished.compareAndSet(false, true)) return;
             async.start(() -> {
             try {
-                if (failure != null) error(response, 503, "PLC signal read failed: " + failure.getMessage());
+                if (failure != null) { if (timing != null) timing.finish("read_failed"); error(response, 503, "PLC signal read failed: " + failure.getMessage()); }
                 else if (explore) {
                     @SuppressWarnings("unchecked")
                     Map<String, Object> snapshot = (Map<String, Object>) result;
                     gson.toJson(SignalExplorer.render(snapshot), response.getWriter());
                 } else if (batchIp != null) {
-                    writeSignalBatch(response, batchIp, gson.toJsonTree(result).getAsJsonObject(), requestedNames, signalErrors);
+                    if (timing != null) timing.formatStarted = System.nanoTime();
+                    writeSignalBatch(response, batchIp, gson.toJsonTree(result).getAsJsonObject(), requestedNames, signalErrors, timing);
                 } else {
                     JsonObject body = new JsonObject();
                     body.add("trace", gson.toJsonTree(result));
                     gson.toJson(body, response.getWriter());
                 }
             } catch (IOException ignored) { }
-            finally { async.complete(); }
+            finally { if (timing != null) timing.finish("response_finished"); async.complete(); }
             });
         });
     }

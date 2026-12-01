@@ -39,6 +39,11 @@ public final class SignalApiTest {
     private static void check(boolean condition, String message) { if (!condition) throw new AssertionError(message); }
 
     public static void main(String[] args) throws Exception {
+        if (args.length > 0 && args[0].equals("poll-timing")) {
+            pollingTimings(); batchedMultiTrace();
+            System.out.println("Polling correlation, queue/read/decode timings, errors and batching passed"); return;
+        }
+
         if (args.length > 0 && args[0].equals("scl-normalize")) {
             JsonObject input = JsonParser.parseReader(new InputStreamReader(System.in, StandardCharsets.UTF_8)).getAsJsonObject();
             ProgramNode program = GSON.fromJson(input.get("program"), ProgramNode.class);
@@ -1511,6 +1516,39 @@ public final class SignalApiTest {
         boolean[] values=new boolean[size];for(int i=0;i<size;i++)values[i]=(offset+i)%2==0;return response(values);
     }
 
+    private static void pollingTimings() throws Exception {
+        Session session = new Session(); session.connected = true; session.ip = "test-plc";
+        ArrayList<DBValue> values = batchValues(1);
+        HashMap<String,DBValue> index = new HashMap<>(); index.put(values.get(0).memAddress, values.get(0)); session.updateHashMap(index);
+        SessionManager manager = new SessionManager(null); manager.sessions.put(session.ip,session);
+        ApiServlet servlet = new ApiServlet(() -> manager);
+        String body = "{\"ip\":\"test-plc\",\"memAddresses\":[\"batch-0\"]}";
+        Exchange exchange = call(servlet, "/multiSignalTrace", body, Collections.singletonMap("request-id", "timing-test-1"));
+        check("timing-test-1".equals(exchange.headers.get("X-Request-ID")), "request ID echoed");
+        check(session.beginSignalRead().size() == 1, "read starts");
+        session.finishSignalRead(response(true),null);
+        JsonObject timings = JsonParser.parseString(exchange.headers.get("X-Poll-Timings")).getAsJsonObject();
+        for (String key : Arrays.asList("server_ms", "queue_ms", "plc_read_ms", "decode_ms", "format_ms"))
+            check(timings.get(key).getAsDouble() >= 0, "nonnegative " + key);
+        check(timings.get("batches").getAsInt() == 1, "batch count");
+        check("done".equals(timings.get("phase").getAsString()), "completed phase");
+        check(exchange.json().getAsJsonObject("readings").has("batch-0"), "values unchanged");
+        Exchange timeout = call(servlet, "/multiSignalTrace", body, Collections.singletonMap("request-id", "unsafe\r\nID"));
+        check(!timeout.headers.get("X-Request-ID").contains("\r"), "unsafe ID replaced");
+        timeout.listener.onTimeout(null);
+        JsonObject failed = JsonParser.parseString(timeout.headers.get("X-Poll-Timings")).getAsJsonObject();
+        check("timeout".equals(failed.get("outcome").getAsString()), "timeout timings");
+        check("queue".equals(failed.get("phase").getAsString()), "timeout identifies queue phase");
+        check(timeout.status == 504 && session.beginSignalRead() == null, "queued timeout cancels read");
+        CompletableFuture<Object> read = session.readSignals(values);
+        Session.TimedSignalRead timed = (Session.TimedSignalRead)read;
+        check("queue".equals(timed.timings().get("phase")), "initial queue phase");
+        session.beginSignalRead();
+        check("plc".equals(timed.timings().get("phase")), "active PLC phase");
+        session.finishSignalRead(null,new IllegalStateException("test failure"));
+        check(read.isCompletedExceptionally() && "done".equals(timed.timings().get("phase")), "failed read timings completed");
+    }
+
     private static void batchedMultiTrace() throws Exception {
         int limit=Session.MAX_SIGNAL_REQUESTS;
         check(limit>0,"The per-PLC-request limit must be positive");
@@ -1942,6 +1980,7 @@ public final class SignalApiTest {
 
     private static final class Exchange {
         final StringWriter body = new StringWriter();
+        final Map<String,String> headers = new LinkedHashMap<>();
         int status = 200; boolean completed; AsyncListener listener; long timeoutMillis;
         final AsyncContext async;
         final HttpServletRequest request;
@@ -1962,6 +2001,7 @@ public final class SignalApiTest {
             request = proxy(HttpServletRequest.class, (p, method, args) -> {
                 switch (method.getName()) {
                     case "getPathInfo": return path;
+                    case "getHeader": return "X-Request-ID".equals(args[0]) ? query.get("request-id") : null;
                     case "getParameter": return query.get((String)args[0]);
                     case "getReader": return new BufferedReader(new StringReader(input));
                     case "startAsync": return async;
@@ -1971,6 +2011,7 @@ public final class SignalApiTest {
             response = proxy(HttpServletResponse.class, (p, method, args) -> {
                 if (method.getName().equals("getWriter")) return new PrintWriter(body);
                 if (method.getName().equals("setStatus")) status = (Integer) args[0];
+                if (method.getName().equals("setHeader")) headers.put((String)args[0], (String)args[1]);
                 return null;
             });
         }

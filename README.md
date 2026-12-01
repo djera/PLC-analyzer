@@ -437,3 +437,17 @@ Exported `S_Move` gates map to `S_MOVE` string assignment. Copies honor declared
 S5 box gates Sd/Sf/Sp use exported S (start), R (reset), TV (preset), TIMER (instance), Q (status), RT and RTBCD pins. These map to explicit input/output directions and power connections; Q flow is separate from start input flow. NContact exports its power input as `pre`, which maps to the contact input.
 
 STL is exported as text and indexed operations in the existing `programNodes` structure. `executionModel=CONTROL_FLOW` requires following conditional edges rather than replaying source order. Unsupported operations/call effects are explicit, and STL output values are not inferred from assumed local zeros. See [the normalization contract](docs/stl-normalization.md) and [dump coverage](reports/stl-instruction-coverage.md).
+
+
+### Polling request IDs and timings
+
+`multiSignalTrace` echoes a validated `X-Request-ID` (or generates a UUID) and returns
+`X-Poll-Timings` as JSON. Durations use a monotonic clock: `server_ms` covers endpoint
+processing up to response writing, `queue_ms` covers collector waits including waits
+between batches, `plc_read_ms` covers batch activation through response delivery to
+Session, `decode_ms` covers value decoding, and `format_ms` covers response preparation.
+The PLC duration includes collector/transport work; it is not pure PLC CPU time.
+`batches`, `phase` and `outcome` explain partial/failed reads. Start/end logs share the
+request ID, including timeouts and asynchronous errors. No live values or freshness
+rules are changed. Final socket transfer and servlet/proxy queuing before entry are
+outside `server_ms`; compare against the backend HTTP duration, not wall-clock timestamps.
