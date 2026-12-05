@@ -105,10 +105,7 @@ public final class WsServer implements Runnable, AutoCloseable {
                 final LenzeSnapshot.Request capture = request;
                 driveSnapshots.execute(() -> {
                     try {
-                        Map<String, Object> result = LenzeSnapshot.read(capture);
-                        try { fuArchive.save(result); }
-                        catch (IOException error) { result.put("archiveError", "Snapshot could not be saved: " + error.getMessage()); }
-                        broadcastFuResult(result);
+                        broadcastFuResult(LenzeSnapshot.capture(capture));
                     }
                     catch (RuntimeException error) { broadcastFuError(capture, error.getMessage()); }
                 });

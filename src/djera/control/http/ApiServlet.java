@@ -21,6 +21,9 @@ import java.sql.SQLException;
 import java.util.Collections;
 import java.util.UUID;
 import java.util.function.Supplier;
+import java.util.function.Function;
+import java.util.concurrent.Semaphore;
+import djera.analyzer.drive.LenzeSnapshot;
 import javax.servlet.ServletException;
 import javax.servlet.http.HttpServlet;
 import javax.servlet.http.HttpServletRequest;
@@ -48,6 +51,8 @@ public final class ApiServlet extends HttpServlet {
     private static final long serialVersionUID = 1L;
     private static final long MACHINE_DATA_DISCOVERY_WAIT_MILLIS = 110_000L;
     private final Supplier<SessionManager> managerSupplier;
+    private final Function<LenzeSnapshot.Request, Map<String, Object>> fuCapture;
+    private final Semaphore fuReads = new Semaphore(2);
     private final Gson gson = new GsonBuilder().serializeNulls().create();
     private final Gson dbGson = new GsonBuilder().setPrettyPrinting().create();
     private final Gson machineGson = new GsonBuilder().serializeNulls().setPrettyPrinting()
@@ -59,7 +64,13 @@ public final class ApiServlet extends HttpServlet {
         }).create();
 
     public ApiServlet(Supplier<SessionManager> managerSupplier) {
+        this(managerSupplier, LenzeSnapshot::capture);
+    }
+
+    public ApiServlet(Supplier<SessionManager> managerSupplier,
+            Function<LenzeSnapshot.Request, Map<String, Object>> fuCapture) {
         this.managerSupplier = managerSupplier;
+        this.fuCapture = fuCapture;
     }
 
     @Override
@@ -74,6 +85,16 @@ public final class ApiServlet extends HttpServlet {
                 int count;
                 while ((count = reader.read(buffer)) != -1) response.getWriter().write(buffer, 0, count);
             }
+            return;
+        }
+        if ("/fuParameters".equals(request.getPathInfo())) {
+            try {
+                Map<String, Object> envelope = new LinkedHashMap<>();
+                String profile = request.getParameter("profile");
+                envelope.put("identifier", "fu-parameters"); envelope.put("profile", profile);
+                envelope.put("data", LenzeSnapshot.parameters(profile));
+                gson.toJson(envelope, response.getWriter());
+            } catch (IllegalArgumentException error) { error(response, 400, error.getMessage()); }
             return;
         }
         if ("/getMachineData".equals(request.getPathInfo())) {
@@ -143,6 +164,10 @@ public final class ApiServlet extends HttpServlet {
     @Override
     protected void doPost(HttpServletRequest request, HttpServletResponse response) throws IOException {
         prepareJsonResponse(response);
+        if ("/fuSnapshot".equals(request.getPathInfo())) {
+            handleFuSnapshot(request, response);
+            return;
+        }
         if ("/programCall".equals(request.getPathInfo())) {
             handleProgramCall(request, response);
             return;
@@ -216,6 +241,27 @@ public final class ApiServlet extends HttpServlet {
             return;
         }
         error(response, HttpServletResponse.SC_NOT_FOUND, "no such DB present");
+    }
+
+    private void handleFuSnapshot(HttpServletRequest request, HttpServletResponse response) throws IOException {
+        LenzeSnapshot.Request capture;
+        try {
+            capture = gson.fromJson(request.getReader(), LenzeSnapshot.Request.class);
+            if (capture == null) throw new IllegalArgumentException("FU snapshot request is required");
+            capture.validate();
+        } catch (JsonParseException | IllegalArgumentException failure) {
+            error(response, 400, failure.getMessage()); return;
+        }
+        if (!fuReads.tryAcquire()) {
+            error(response, 503, "FU snapshot workers are busy; retry after the current read completes"); return;
+        }
+        try {
+            Map<String, Object> envelope = new LinkedHashMap<>();
+            envelope.put("ip", capture.ip);
+            envelope.put("profile", capture.profile);
+            envelope.put("data", fuCapture.apply(capture));
+            gson.toJson(envelope, response.getWriter());
+        } finally { fuReads.release(); }
     }
 
     private boolean waitForAddressBook(Session session, long timeoutMillis) {

@@ -7,6 +7,7 @@ import java.net.Socket;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
@@ -100,6 +101,17 @@ public final class LenzeSnapshot {
             selectedParameters(this);
             if (requestId == null || requestId.isEmpty() || requestId.length() > 100) throw new IllegalArgumentException("requestId is required");
         }
+    }
+
+    /** Shared HTTP/WebSocket capture, including identical archive metadata and errors. */
+    public static Map<String, Object> capture(Request request) {
+        Map<String, Object> result = read(request);
+        try {
+            new FuSnapshotArchive(Paths.get(System.getProperty("iba.fuSnapshotDirectory", "fu-snapshots"))).save(result);
+        } catch (IOException error) {
+            result.put("archiveError", "Snapshot could not be saved: " + error.getMessage());
+        }
+        return result;
     }
 
     public static Map<String, Object> read(Request request) {

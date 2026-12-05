@@ -21,6 +21,8 @@ import javax.xml.parsers.DocumentBuilderFactory;
 import com.google.gson.*;
 import djera.analyzer.models.*;
 import djera.analyzer.PLCS7PlusConn;
+import djera.analyzer.drive.LenzeSnapshot;
+import java.util.concurrent.Semaphore;
 import djera.control.dbstorage.SessionStore;
 import djera.analyzer.helpers.ProgramRawDump;
 import djera.analyzer.program.LadderRenderer;
@@ -44,6 +46,41 @@ public final class SignalApiTest {
             System.out.println("Polling correlation, queue/read/decode timings, errors and batching passed"); return;
         }
 
+        if (args.length > 0 && args[0].equals("fu-api")) {
+            Map<String, Object> snapshot = new LinkedHashMap<>();
+            snapshot.put("ip", "127.0.0.1"); snapshot.put("profile", "9400-gci");
+            snapshot.put("requestId", "fu-test"); snapshot.put("ok", true);
+            snapshot.put("values", Arrays.asList(Collections.singletonMap("rawHex", "01000000")));
+            snapshot.put("snapshotId", "saved-snapshot");
+            AtomicLong calls = new AtomicLong();
+            ApiServlet servlet = new ApiServlet(() -> null, capture -> {
+                check(capture.parameters.equals(Arrays.asList("183:0", "168:0")), "Selected parameters forwarded unchanged");
+                calls.incrementAndGet(); return snapshot;
+            });
+            String payload = "{\"ip\":\"127.0.0.1\",\"profile\":\"9400-gci\",\"requestId\":\"fu-test\",\"parameters\":[\"183:0\",\"168:0\"]}";
+            Exchange result = call(servlet, "/fuSnapshot", payload);
+            JsonObject body = result.json();
+            check(result.status == 200 && calls.get() == 1, "FU endpoint works without a PLC session manager");
+            check(body.size() == 3 && !body.has("identifier"), "Response contains only ip, profile and data");
+            check(body.get("ip").getAsString().equals("127.0.0.1") && body.get("profile").getAsString().equals("9400-gci"), "Response identifies drive");
+            check(body.get("data").equals(GSON.toJsonTree(snapshot)), "HTTP retains the complete WebSocket snapshot data");
+            for (String invalid : Arrays.asList("null", "{", "{}", payload.replace("9400-gci", "unsupported"), payload.replace("183:0", "99999:0")))
+                check(call(servlet, "/fuSnapshot", invalid).status == 400, "Invalid FU request rejected before reading");
+            Field field = ApiServlet.class.getDeclaredField("fuReads"); field.setAccessible(true);
+            Semaphore permits = (Semaphore)field.get(servlet); permits.acquire(2);
+            try { check(call(servlet, "/fuSnapshot", payload).status == 503, "Concurrent drive reads are bounded"); }
+            finally { permits.release(2); }
+            check(calls.get() == 1, "Rejected requests never read a drive");
+            check(call(servlet, "/fuSnapshot", payload).status == 200, "Capacity remains usable after rejection");
+            Method get = ApiServlet.class.getDeclaredMethod("doGet", HttpServletRequest.class, HttpServletResponse.class);
+            get.setAccessible(true);
+            for (String profile : Arrays.asList("9400-gci", "i550-gci")) {
+                Exchange catalog = new Exchange("/fuParameters", "", Collections.singletonMap("profile", profile));
+                get.invoke(servlet, catalog.request, catalog.response);
+                check(catalog.status == 200 && catalog.json().get("data").equals(GSON.toJsonTree(LenzeSnapshot.parameters(profile))), "Complete FU parameter catalog returned");
+            }
+            System.out.println("FU API payload, snapshot parity, validation, catalog and capacity tests passed"); return;
+        }
         if (args.length > 0 && args[0].equals("scl-normalize")) {
             JsonObject input = JsonParser.parseReader(new InputStreamReader(System.in, StandardCharsets.UTF_8)).getAsJsonObject();
             ProgramNode program = GSON.fromJson(input.get("program"), ProgramNode.class);

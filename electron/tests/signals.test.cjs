@@ -54,6 +54,7 @@ test.before(async () => {
     'src/djera/session/manager/SignalNameResolver.java',
     'src/djera/session/manager/Session.java', 'src/djera/session/manager/ProgramCallContext.java', 'src/djera/session/manager/CallInputProjection.java', 'src/djera/control/http/ApiServlet.java',
     'src/djera/session/manager/SessionManager.java', 'src/djera/analyzer/models/DBValue.java',
+    'src/djera/analyzer/drive/LenzeSnapshot.java', 'src/djera/analyzer/drive/FuSnapshotArchive.java',
     'src/djera/analyzer/models/Device.java',
     'src/djera/analyzer/models/HardwareConfiguration.java', 'src/djera/control/dbstorage/SessionStore.java',
     'src/djera/analyzer/helpers/ProgramRawDump.java',
@@ -2164,4 +2165,10 @@ test('SCL ExprTermO normalizes integer MOD with original dividend/divisor refere
   assert.equal(operation.pinTypes.IN1, 'Int'); assert.equal(operation.templateValues.DestType, 'Int');
   assert.match(operation.semantics.calculation, /dividend sign/); assert.match(operation.semantics.zeroDivisor, /error/);
   assert.equal(operation.effectsUnknown, false);
+});
+
+
+test('FU HTTP API preserves snapshot data and validates standalone drive requests', () => {
+  assert.match(run(java('java'), [...javaOptions, '-cp', classpath, 'SignalApiTest', 'fu-api']),
+    /FU API payload, snapshot parity, validation, catalog and capacity tests passed/);
 });
