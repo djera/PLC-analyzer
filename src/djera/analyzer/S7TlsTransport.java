@@ -26,7 +26,7 @@ final class S7TlsTransport {
     private ByteBuffer tcp = ByteBuffer.allocate(131072);
     private ByteBuffer encrypted = ByteBuffer.allocate(131072);
     private ByteBuffer application = ByteBuffer.allocate(131072);
-    private final ByteArrayOutputStream fragments = new ByteArrayOutputStream();
+    private ByteArrayOutputStream fragments = new ByteArrayOutputStream();
     private boolean ready;
     private final long deadline = System.nanoTime() + 15000000000L;
 
@@ -198,8 +198,10 @@ final class S7TlsTransport {
             fragments.write(packet, 0, packet.length);
             if (fragments.size() > 16 * 1024 * 1024) throw new SSLException("S7 response exceeds 16 MiB");
             if (last) {
-                plaintext.accept(PLCS7PlusConn.cleanupStitchedPackets(fragments.toByteArray()));
-                fragments.reset();
+                byte[] stitched = fragments.toByteArray();
+                if (fragments.size() > 64 * 1024) fragments = new ByteArrayOutputStream();
+                else fragments.reset();
+                plaintext.accept(PLCS7PlusConn.cleanupStitchedPackets(stitched));
             }
         }
         application.compact();

@@ -14,6 +14,8 @@ import djera.control.serialization.WebStatusSnapshots;
 import java.io.IOException;
 import java.io.ObjectInputStream;
 import java.io.Serializable;
+import java.lang.ref.SoftReference;
+import java.util.concurrent.Semaphore;
 import java.math.BigInteger;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -47,6 +49,8 @@ import djera.control.serialization.RealtimeSerializable;
 public class Session extends RealtimeSerializable implements Serializable, WebStatusSnapshotProvider {
 
     public static final int MAX_SIGNAL_REQUESTS = 50;
+    // Avoid simultaneous full export allocation for every PLC in a bulk pull.
+    private static final Semaphore MACHINE_EXPORT_BUILDS = new Semaphore(2);
 
 	/**
 	 * 
@@ -140,8 +144,9 @@ public class Session extends RealtimeSerializable implements Serializable, WebSt
         return current != null && current.addressBookCompiled;
     }
 
-    /** One shared definition export per published address book/program generation. */
-    private transient MachineDefinitions machineDefinitions;
+    /** Reclaimable completed exports; in-flight builds stay strongly shared until completion. */
+    private transient SoftReference<MachineDefinitions> machineDefinitions;
+    private transient MachineDefinitions buildingMachineDefinitions;
 
     private static final class MachineDefinitions {
         final List<ProgramNode> programs;
@@ -167,19 +172,23 @@ public class Session extends RealtimeSerializable implements Serializable, WebSt
             result.put("addressBookReady", isAddressBookReady());
             online = connected;
             deviceSnapshot = devices == null ? new ArrayList<>() : new ArrayList<>(devices);
-            build = machineDefinitions == null || machineDefinitions.programs != programNodes
-                || machineDefinitions.values != flatList || machineDefinitions.blocks != dbList;
+            definitions = buildingMachineDefinitions != null ? buildingMachineDefinitions
+                : machineDefinitions == null ? null : machineDefinitions.get();
+            build = definitions == null || definitions.programs != programNodes
+                || definitions.values != flatList || definitions.blocks != dbList;
             if (build) {
                 programs = new ArrayList<>(programNodes);
                 values = new LinkedHashMap<>(flatList);
                 if (signalWriters == null) signalWriters = SignalExplorer.index(programNodes);
                 writerSnapshot = new LinkedHashMap<>(signalWriters);
-                machineDefinitions = new MachineDefinitions(programNodes, flatList, dbList);
+                definitions = new MachineDefinitions(programNodes, flatList, dbList);
+                buildingMachineDefinitions = definitions;
+                machineDefinitions = new SoftReference<>(definitions);
             }
-            definitions = machineDefinitions;
         }
         // Concurrent callers share the same build; no evaluation or waiting holds the session monitor.
         if (build) {
+            MACHINE_EXPORT_BUILDS.acquireUninterruptibly();
             try {
                 Map<String, Object> exported = new LinkedHashMap<>();
                 exported.put("programNodes", SignalExplorer.blockDefinitions(programs, values, online));
@@ -204,9 +213,14 @@ public class Session extends RealtimeSerializable implements Serializable, WebSt
             } catch (RuntimeException | Error failure) {
                 definitions.result.completeExceptionally(failure);
                 synchronized (this) {
-                    if (machineDefinitions == definitions) machineDefinitions = null;
+                    if (machineDefinitions != null && machineDefinitions.get() == definitions) machineDefinitions = null;
                 }
                 throw failure;
+            } finally {
+                MACHINE_EXPORT_BUILDS.release();
+                synchronized (this) {
+                    if (buildingMachineDefinitions == definitions) buildingMachineDefinitions = null;
+                }
             }
         }
         result.put("flatList", definitions.values);
@@ -710,6 +724,7 @@ public class Session extends RealtimeSerializable implements Serializable, WebSt
         synchronized (this) {
             dbList = published;
             machineDefinitions = null;
+            buildingMachineDefinitions = null;
             schemaHash = hash;
         }
     }
@@ -718,6 +733,7 @@ public class Session extends RealtimeSerializable implements Serializable, WebSt
 		programNodes = new ArrayList<>(values);
         signalWriters = SignalExplorer.index(values);
         machineDefinitions = null;
+        buildingMachineDefinitions = null;
 	}
 
 	@Override
@@ -749,6 +765,7 @@ public class Session extends RealtimeSerializable implements Serializable, WebSt
 	public synchronized void updateHashMap(HashMap<String, DBValue> flatList) {
 		this.flatList = flatList;
         machineDefinitions = null;
+        buildingMachineDefinitions = null;
 	}
 
 	public void updateActualValues(S7CommPlusPacket rootObject, S7CommPlusPacket values, RecordingSession recording) {

@@ -23,6 +23,7 @@ import djera.analyzer.models.*;
 import djera.analyzer.PLCS7PlusConn;
 import djera.analyzer.drive.LenzeSnapshot;
 import java.util.concurrent.Semaphore;
+import java.lang.ref.Reference;
 import djera.control.dbstorage.SessionStore;
 import djera.analyzer.helpers.ProgramRawDump;
 import djera.analyzer.program.LadderRenderer;
@@ -117,6 +118,13 @@ public final class SignalApiTest {
             Object shared = concurrent.get(0).get(5, TimeUnit.SECONDS).get("programNodes");
             for (CompletableFuture<Map<String, Object>> future : concurrent)
                 check(future.get(5, TimeUnit.SECONDS).get("programNodes") == shared, "concurrent callers share one build");
+            Field cached = Session.class.getDeclaredField("machineDefinitions"); cached.setAccessible(true);
+            ((Reference<?>)cached.get(session)).clear();
+            Object reclaimed = session.getMachineData().get("programNodes");
+            check(reclaimed != shared, "Reclaimed export is rebuilt from retained discovery definitions");
+            check(reclaimed == session.getMachineData().get("programNodes"), "Rebuilt export is cached again");
+            Field building = Session.class.getDeclaredField("buildingMachineDefinitions"); building.setAccessible(true);
+            check(building.get(session) == null, "Completed exports have no strong in-flight cache reference");
             System.out.println("Machine definition cache reuse, invalidation and concurrent sharing passed"); return;
         }
 

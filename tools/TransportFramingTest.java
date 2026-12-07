@@ -3,6 +3,9 @@ package djera.analyzer;
 import java.io.ByteArrayOutputStream;
 import java.nio.ByteBuffer;
 import java.util.Arrays;
+import java.lang.reflect.Field;
+import java.lang.reflect.Method;
+import djera.session.manager.Session;
 import djera.analyzer.PLCS7PlusConn;
 
 public final class TransportFramingTest {
@@ -25,7 +28,22 @@ public final class TransportFramingTest {
         return result;
     }
 
-    public static void main(String[] args) {
+    public static void main(String[] args) throws Exception {
+        PLCS7PlusConn connection = new PLCS7PlusConn(new Session(), "test", "127.0.0.1", (short)5);
+        Field received = PLCS7PlusConn.class.getDeclaredField("byteBuffer"); received.setAccessible(true);
+        Method resize = PLCS7PlusConn.class.getDeclaredMethod("resizeReceiveBuffer"); resize.setAccessible(true);
+        ByteBuffer initial = (ByteBuffer)received.get(connection);
+        check(initial.capacity() == 65536, "Idle connections reserve 64 KiB rather than 16 MiB");
+        initial.put(new byte[initial.capacity()]); initial.put(0, (byte)42);
+        resize.invoke(connection);
+        ByteBuffer grown = (ByteBuffer)received.get(connection);
+        check(grown.capacity() == 131072 && grown.position() == 65536 && grown.get(0) == 42,
+            "Full receive buffer grows without dropping incomplete response bytes");
+        resize.invoke(connection);
+        check(received.get(connection) == grown, "Pending fragments prevent shrinking");
+        grown.clear(); resize.invoke(connection);
+        check(((ByteBuffer)received.get(connection)).capacity() == 65536, "Drained large buffer is released");
+
         byte[] complete = packet(true);
         ByteBuffer buffer = ByteBuffer.allocate(complete.length);
         for (int i = 0; i < complete.length - 1; i++) {
@@ -66,6 +84,21 @@ public final class TransportFramingTest {
         try { PLCS7PlusConn.tryReadTelegram(ByteBuffer.wrap(invalid), invalid.length); }
         catch (IllegalArgumentException expected) { rejected = true; }
         check(rejected, "invalid framing is rejected rather than treated as incomplete");
+        ByteArrayOutputStream decoded = new ByteArrayOutputStream();
+        S7TlsTransport tls = new S7TlsTransport("127.0.0.1", 1021, bytes -> {}, bytes -> decoded.write(bytes));
+        Field appField = S7TlsTransport.class.getDeclaredField("application"); appField.setAccessible(true);
+        Field fragmentsField = S7TlsTransport.class.getDeclaredField("fragments"); fragmentsField.setAccessible(true);
+        Method dispatch = S7TlsTransport.class.getDeclaredMethod("dispatchFrames"); dispatch.setAccessible(true);
+        Object oldFragments = fragmentsField.get(tls);
+        ByteBuffer app = (ByteBuffer)appField.get(tls);
+        for (int i = 0; i < 4; i++) {
+            app.put(new byte[]{0x72, 1, 0x75, 0x30}); app.put(new byte[30000]);
+        }
+        app.put(new byte[]{0x72, 1, 0, 0});
+        dispatch.invoke(tls);
+        check(decoded.size() > 120000, "Large TLS discovery still reaches the packet decoder");
+        check(fragmentsField.get(tls) != oldFragments, "Large TLS assembly allocation is released after completion");
+        check(((ByteArrayOutputStream)fragmentsField.get(tls)).size() == 0, "TLS assembly starts empty for next response");
         System.out.println("Transport framing tests passed");
     }
 }

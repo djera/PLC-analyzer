@@ -151,7 +151,21 @@ public class PLCS7PlusConn implements Runnable {
 	private Socket tcpSocket;
 	private DataInputStream inStream;
 	private DataOutputStream outStream;
-	private ByteBuffer byteBuffer = ByteBuffer.allocate(16384 * 1024);
+	private static final int RECEIVE_BUFFER_BYTES = 64 * 1024;
+    private static final int MAX_RECEIVE_BUFFER_BYTES = 16 * 1024 * 1024;
+    private ByteBuffer byteBuffer = ByteBuffer.allocate(RECEIVE_BUFFER_BYTES);
+
+    /** Write-mode buffer: preserve incomplete frames, release large completed discovery buffers. */
+    private void resizeReceiveBuffer() throws IOException {
+        if (byteBuffer.position() == 0 && byteBuffer.capacity() > RECEIVE_BUFFER_BYTES) {
+            byteBuffer = ByteBuffer.allocate(RECEIVE_BUFFER_BYTES);
+        } else if (!byteBuffer.hasRemaining()) {
+            if (byteBuffer.capacity() >= MAX_RECEIVE_BUFFER_BYTES)
+                throw new IOException("PLC response exceeds 16 MiB receive buffer");
+            ByteBuffer larger = ByteBuffer.allocate(Math.min(MAX_RECEIVE_BUFFER_BYTES, byteBuffer.capacity() * 2));
+            byteBuffer.flip(); larger.put(byteBuffer); byteBuffer = larger;
+        }
+    }
 	private S7TlsTransport tlsTransport;
 	private final ArrayDeque<byte[]> tlsResponses = new ArrayDeque<>();
 	private final String communicationMode;
@@ -197,7 +211,7 @@ public class PLCS7PlusConn implements Runnable {
         encryptionEstablished = false;
         sequenceNumber = 0;
         waitingOnResponses = 0;
-        byteBuffer.clear();
+        byteBuffer = ByteBuffer.allocate(RECEIVE_BUFFER_BYTES);
         SocketAddress sockaddr = new InetSocketAddress(PLCIp, 102);
         this.lastError=0;
         try {                       
@@ -843,6 +857,7 @@ public class PLCS7PlusConn implements Runnable {
 				        && System.nanoTime() > secureHandshakeDeadline) throw new IOException("PLC secure handshake timed out");
 				if (tlsTransport != null) tlsTransport.checkTimeout();
 				int bytesRead = 0;
+                resizeReceiveBuffer();
                 DataInputStream input = this.inStream;
                 if (input != null && this.byteBuffer.hasRemaining()) {
                     try {
@@ -868,6 +883,7 @@ public class PLCS7PlusConn implements Runnable {
 					this.processTelegram(telegram);
 				}
 				this.byteBuffer.compact();
+                resizeReceiveBuffer();
                 while (connected && !tlsResponses.isEmpty()) {
                     byte[] response = tlsResponses.removeFirst();
                     processTelegram(new Telegram(getTelegramType(response), response));
