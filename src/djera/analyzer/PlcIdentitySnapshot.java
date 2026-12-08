@@ -40,7 +40,8 @@ public final class PlcIdentitySnapshot {
         result.put("tsapAttempts", attempts);
         List<Map<String, Object>> values = new ArrayList<>();
         result.put("values", values);
-        boolean connected = false;
+        byte[] winningSrcTsap = null;
+        byte[] winningDstTsap = null;
         for (Object[] candidate : TSAP_CANDIDATES) {
             String label = (String) candidate[0];
             byte[] srcTsap = (byte[]) candidate[1];
@@ -65,25 +66,59 @@ public final class PlcIdentitySnapshot {
                 if (!isS7(setupResponse) || (setupResponse[8] & 255) != 0x03)
                     throw new IOException("Setup Communication rejected: " + hex(setupResponse));
 
-                attempt.put("ok", true);
-                connected = true;
-
-                byte[] szl0011 = szlRequest(2, 0x0011, 0x0001);
-                socket.getOutputStream().write(szl0011);
-                byte[] response0011 = readTpkt(input);
-                values.add(decodeSzlRecords("Module identification (SZL 0x0011/0x0001)", response0011, PlcIdentitySnapshot::decodeModuleIdentification));
-
-                byte[] szl001c = szlRequest(3, 0x001C, 0x0005);
-                socket.getOutputStream().write(szl001c);
-                byte[] response001c = readTpkt(input);
-                values.add(decodeSzlRecords("Serial number of the module (SZL 0x001C/0x0005)", response001c, PlcIdentitySnapshot::decodeAsciiRecord));
+                attempt.put("connectionOk", true);
+                winningSrcTsap = srcTsap;
+                winningDstTsap = dstTsap;
             } catch (IOException e) {
-                attempt.put("ok", false);
+                attempt.put("connectionOk", false);
                 attempt.put("error", e.getMessage());
             }
-            if (connected) break;
+            if (winningSrcTsap != null) break;
         }
-        result.put("ok", connected && values.stream().noneMatch(value -> value.containsKey("error")));
+        if (winningSrcTsap != null) {
+            List<Map<String, Object>> szlAttempts = new ArrayList<>();
+            result.put("szlRequestVariants", szlAttempts);
+            // The SZL request itself gets a TCP reset rather than a protocol error, so the exact
+            // Userdata data-block encoding is still unconfirmed; try the plausible variants.
+            Object[][] dataVariants = {
+                {"return_code=0x00, transport_size=0x09 (octet string)", new byte[] {0x00, 0x09}},
+                {"return_code=0x00, transport_size=0x00", new byte[] {0x00, 0x00}},
+                {"return_code=0xFF, transport_size=0x09", new byte[] {(byte) 0xFF, 0x09}}
+            };
+            for (Object[] variant : dataVariants) {
+                Map<String, Object> szlAttempt = new LinkedHashMap<>();
+                szlAttempt.put("variant", variant[0]);
+                szlAttempts.add(szlAttempt);
+                try (Socket socket = new Socket()) {
+                    socket.connect(new InetSocketAddress(ip, 102), 2500);
+                    socket.setSoTimeout(2500);
+                    DataInputStream input = new DataInputStream(socket.getInputStream());
+                    byte[] cr = Cotp.connectionRequest(0x0000, 0x0001, Cotp.TPDU_SIZE_1024, winningSrcTsap, winningDstTsap);
+                    socket.getOutputStream().write(cr);
+                    readTpkt(input);
+                    byte[] setupRequest = classicS7Packet(0x01, 1, new byte[] {(byte) 0xF0, 0x00, 0x00, 0x01, 0x00, 0x01, 0x01, (byte) 0xE0}, null);
+                    socket.getOutputStream().write(setupRequest);
+                    readTpkt(input);
+
+                    byte[] szl0011 = szlRequest(2, 0x0011, 0x0001, (byte[]) variant[1]);
+                    socket.getOutputStream().write(szl0011);
+                    byte[] response0011 = readTpkt(input);
+                    Map<String, Object> decoded = decodeSzlRecords("Module identification (SZL 0x0011/0x0001)", response0011, PlcIdentitySnapshot::decodeModuleIdentification);
+                    szlAttempt.put("result", decoded);
+                    if (!decoded.containsKey("error")) {
+                        values.add(decoded);
+                        byte[] szl001c = szlRequest(3, 0x001C, 0x0005, (byte[]) variant[1]);
+                        socket.getOutputStream().write(szl001c);
+                        byte[] response001c = readTpkt(input);
+                        values.add(decodeSzlRecords("Serial number of the module (SZL 0x001C/0x0005)", response001c, PlcIdentitySnapshot::decodeAsciiRecord));
+                        break;
+                    }
+                } catch (IOException e) {
+                    szlAttempt.put("error", e.getMessage());
+                }
+            }
+        }
+        result.put("ok", !values.isEmpty() && values.stream().noneMatch(value -> value.containsKey("error")));
         result.put("completedAt", System.currentTimeMillis());
         result.put("note", "Draft classic-S7 Read-SZL implementation, not yet verified against live hardware. Raw bytes retained for verification.");
         return result;
@@ -119,9 +154,9 @@ public final class PlcIdentitySnapshot {
     }
 
     /** Read-SZL is a Userdata (rosctr 0x07) request; same parameter head on both directions, distinguished by the type/funcgroup byte. */
-    private static byte[] szlRequest(int pduRef, int szlId, int szlIndex) {
+    private static byte[] szlRequest(int pduRef, int szlId, int szlIndex, byte[] returnCodeAndTransportSize) {
         byte[] parameter = {0x00, 0x01, 0x12, 0x04, 0x44, 0x01, (byte) pduRef, 0x00};
-        byte[] data = new WireWriter().u8(0x00).u8(0x09).u16(4).u16(szlId).u16(szlIndex).toByteArray();
+        byte[] data = new WireWriter().bytes(returnCodeAndTransportSize).u16(4).u16(szlId).u16(szlIndex).toByteArray();
         return classicS7Packet(0x07, pduRef, parameter, data);
     }
 
