@@ -955,7 +955,7 @@ public class PLCS7PlusConn implements Runnable {
             if (tlsRequired || code < 0 || (code & 0xffff0000L) == 0xfff50000L) throw new IOException(String.format("CreateObject rejected: 0x%016X", code));
             if (tlsTransport != null) {
                 S7CommPlusPacket created = S7CommPlusPacket.parseTcpPayload(telegram.data, e -> owner.lastException = e.toString(), true);
-                logConnectionInformation(created);
+                logConnectionInformation(created, telegram.data);
                 authData = new AuthorizationData(created, true);
                 connectionState = ConnectionState.V1_ESTABLISHED;
                 sequenceNumber++;
@@ -1011,7 +1011,7 @@ public class PLCS7PlusConn implements Runnable {
 			case S7PLUS_V1:
 				if (!this.encryptionEstablished) {
 					S7CommPlusPacket p = S7CommPlusPacket.parseTcpPayload(telegram.data, e -> owner.lastException = e.toString());
-					logConnectionInformation(p);
+					logConnectionInformation(p, telegram.data);
 					this.authData = p.extractSessionKey();				
 					this.connectionState = ConnectionState.V1_ESTABLISHED;
 					this.sequenceNumber++;
@@ -1074,11 +1074,17 @@ public class PLCS7PlusConn implements Runnable {
         return true;
     }
 
-    private void logConnectionInformation(S7CommPlusPacket packet) {
+    private void logConnectionInformation(S7CommPlusPacket packet, byte[] response) {
         logger.info("PLC {} connection setup: transport={}, endpoint={}:102", PLCIp,
             tlsTransport == null ? "S7CommPlus" : "S7CommPlus/TLS", PLCIp);
         if (packet.rootObject == null) {
             logger.info("PLC {} CPU/session information unavailable in CreateObject response", PLCIp);
+            StringBuilder hex = new StringBuilder(response.length * 3);
+            for (byte value : response) {
+                if (hex.length() > 0) hex.append(' ');
+                hex.append(String.format(Locale.ROOT, "%02X", value & 255));
+            }
+            logger.info("PLC {} CreateObject response payload ({} bytes, hex): {}", PLCIp, response.length, hex);
             return;
         }
         S7CommPlusPacket.S7Value keyDescriptor = null;

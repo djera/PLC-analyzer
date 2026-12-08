@@ -1,7 +1,10 @@
 package djera.analyzer;
 
 import java.io.FileNotFoundException;
+import java.io.ByteArrayOutputStream;
+import java.io.PrintStream;
 import java.lang.reflect.Method;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
@@ -38,9 +41,28 @@ public final class AuthorizationDiagnosticsSmokeTest {
 
         S7CommPlusPacket missing = response("00:TEST-MISSING-PUBLIC-KEY");
         PLCS7PlusConn connection = new PLCS7PlusConn(new Session(), "diagnostic-test", "127.0.0.1", (short)5);
-        Method log = PLCS7PlusConn.class.getDeclaredMethod("logConnectionInformation", S7CommPlusPacket.class);
+        Method log = PLCS7PlusConn.class.getDeclaredMethod("logConnectionInformation", S7CommPlusPacket.class, byte[].class);
         log.setAccessible(true);
-        log.invoke(connection, missing);
+        byte[] rawResponse = new byte[] {0, 1, 2, 0x7f, (byte)0x80, (byte)0xff};
+        log.invoke(connection, missing, rawResponse);
+        S7CommPlusPacket noObject = response("00:" + keyId);
+        noObject.rootObject = null;
+        ByteArrayOutputStream capturedLog = new ByteArrayOutputStream();
+        PrintStream previousError = System.err;
+        try (PrintStream diagnostics = new PrintStream(capturedLog, true, StandardCharsets.UTF_8.name())) {
+            System.setErr(diagnostics);
+            log.invoke(connection, missing, rawResponse);
+            check(!capturedLog.toString(StandardCharsets.UTF_8.name()).contains("response payload"),
+                "Normal CreateObject response does not dump authentication bytes");
+            capturedLog.reset();
+            log.invoke(connection, noObject, rawResponse);
+        } finally {
+            System.setErr(previousError);
+        }
+        String missingObjectLog = capturedLog.toString(StandardCharsets.UTF_8.name());
+        check(missingObjectLog.contains("CPU/session information unavailable in CreateObject response")
+                && missingObjectLog.contains("PLC 127.0.0.1 CreateObject response payload (6 bytes, hex): 00 01 02 7F 80 FF"),
+            "Missing CreateObject root logs the complete original response, byte count and PLC IP");
         try {
             missing.extractSessionKey();
             throw new AssertionError("Missing key must fail before authentication");
