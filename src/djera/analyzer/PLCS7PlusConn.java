@@ -955,6 +955,7 @@ public class PLCS7PlusConn implements Runnable {
             if (tlsRequired || code < 0 || (code & 0xffff0000L) == 0xfff50000L) throw new IOException(String.format("CreateObject rejected: 0x%016X", code));
             if (tlsTransport != null) {
                 S7CommPlusPacket created = S7CommPlusPacket.parseTcpPayload(telegram.data, e -> owner.lastException = e.toString(), true);
+                logConnectionInformation(created);
                 authData = new AuthorizationData(created, true);
                 connectionState = ConnectionState.V1_ESTABLISHED;
                 sequenceNumber++;
@@ -1010,6 +1011,7 @@ public class PLCS7PlusConn implements Runnable {
 			case S7PLUS_V1:
 				if (!this.encryptionEstablished) {
 					S7CommPlusPacket p = S7CommPlusPacket.parseTcpPayload(telegram.data, e -> owner.lastException = e.toString());
+					logConnectionInformation(p);
 					this.authData = p.extractSessionKey();				
 					this.connectionState = ConnectionState.V1_ESTABLISHED;
 					this.sequenceNumber++;
@@ -1070,6 +1072,37 @@ public class PLCS7PlusConn implements Runnable {
             connectionState = ConnectionState.V3_GETVARSUBSTREAMED_ESTABLISHED;
         }
         return true;
+    }
+
+    private void logConnectionInformation(S7CommPlusPacket packet) {
+        logger.info("PLC {} connection setup: transport={}, endpoint={}:102", PLCIp,
+            tlsTransport == null ? "S7CommPlus" : "S7CommPlus/TLS", PLCIp);
+        if (packet.rootObject == null) {
+            logger.info("PLC {} CPU/session information unavailable in CreateObject response", PLCIp);
+            return;
+        }
+        S7CommPlusPacket.S7Value keyDescriptor = null;
+        if (tlsTransport == null && !packet.rootObject.attributes.isEmpty()
+                && packet.rootObject.attributes.get(0).value instanceof S7CommPlusPacket.StringValue) {
+            keyDescriptor = packet.rootObject.attributes.get(0).value;
+            logger.info("PLC {} public-key descriptor: {}", PLCIp, packet.rootObject.attributes.get(0).getString());
+        }
+        logCpuStrings(packet.rootObject, keyDescriptor);
+        for (S7CommPlusPacket.Attribute attribute : packet.rootObject.attributes)
+            if (attribute.getId() == AuthorizationData.SESSION_VERSION) {
+                if (attribute.value instanceof S7CommPlusPacket.Struct) {
+                    for (S7CommPlusPacket.S7Value field : ((S7CommPlusPacket.Struct)attribute.value).getValues())
+                        logger.info("PLC {} server session version field {}: {}", PLCIp, field.idNumber, field.inspection().get("value"));
+                } else logger.info("PLC {} server session version: {}", PLCIp, attribute.getString());
+            }
+    }
+
+    private void logCpuStrings(S7CommPlusPacket.S7Object object, S7CommPlusPacket.S7Value keyDescriptor) {
+        for (S7CommPlusPacket.Attribute attribute : object.attributes)
+            if (attribute.value != keyDescriptor && attribute.value instanceof S7CommPlusPacket.StringValue)
+                logger.info("PLC {} CPU/session information: object={}, attribute={}, value={}", PLCIp,
+                    object.getRelationId(), attribute.getId(), attribute.getString());
+        for (S7CommPlusPacket.S7Object child : object.children) logCpuStrings(child, keyDescriptor);
     }
 
 	private void processV3(S7CommPlusPacket v3p) {

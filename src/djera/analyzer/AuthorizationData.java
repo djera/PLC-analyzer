@@ -431,22 +431,30 @@ public class AuthorizationData {
             }
         }
 		if (tls) return;
-		if (p.rootObject != null && p.rootObject.attributes.size() >= 4) {
+		if (p.rootObject == null || p.rootObject.attributes.size() < 4
+                || !(p.rootObject.attributes.get(0).value instanceof StringValue)
+                || !(p.rootObject.attributes.get(3).value instanceof USintArr)) {
+            throw new IllegalArgumentException("CreateObject response is missing the public-key descriptor or authentication challenge");
+        }
+		{
 			StringValue publicKey = (StringValue) p.rootObject.attributes.get(0).value;
 			USintArr challenge = (USintArr) p.rootObject.attributes.get(3).value;
 			this.challenge = challenge.value;
-			String[] parts = publicKey.value.split(":");
+			String[] parts = publicKey.value.split(":", -1);
 			this.primaryObject = decodeBiasedVlq((byte[]) p.requestData.get("object_id_1"));
-			if (parts.length != expectedArguments) {
+			if (parts.length != expectedArguments || parts[0].isEmpty() || parts[1].isEmpty()) {
 				throw new IllegalArgumentException("No or incorrect public key/family string");	
 			} else {
 				this.publicKeyFamily = parts[0];
 				this.family = Family.fromCode(Integer.parseInt(this.publicKeyFamily));
+                if (this.family == Family.UNKNOWN)
+                    throw new IllegalArgumentException("Unsupported PLC public-key family: " + this.publicKeyFamily);
 				this.publicKeyString = parts[1];
 				try {
 					this.actualPublicKey = PublicKeyLoader.read(this.publicKeyFamily, this.publicKeyString);
 				} catch (IOException e) {
-					e.printStackTrace();
+					throw new IllegalStateException("Cannot load PLC public key: family=" + this.publicKeyFamily
+                        + ", keyId=" + this.publicKeyString + ": " + e.getMessage(), e);
 				}
 			}
 		}
