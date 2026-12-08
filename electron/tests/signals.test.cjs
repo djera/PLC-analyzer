@@ -317,9 +317,9 @@ function packedTimerFixture() {
   return input;
 }
 
-test('TON and TOF honor captured Q and preserve their fallback when Q is unavailable', async () => {
+test('TON and TOF honor captured Q and stay unknown when Q is unavailable', async () => {
   const input = packedTimerFixture(),timer=input.network.elements.timer;
-  input.readings['timer-db'] = { timerValues: { IN: 'true', PT: '1000', Q: 'false', ET: '250' }, lastUpdateTime: input.capturedAt, provisional: true };
+  input.readings['timer-db'] = { timerValues: { IN: 'true', PT: '1000', Q: 'false', ET: '250' }, lastUpdateTime: input.capturedAt };
   const originalReadings=JSON.parse(JSON.stringify(input.readings));
   let result = compare(input);
   assert.equal(result.snapshot.nodes.coil.expectedValue, 'OFF');
@@ -329,7 +329,8 @@ test('TON and TOF honor captured Q and preserve their fallback when Q is unavail
   assert.notEqual(result.snapshot.nodes.timer.timer.assumed,true);
   assert.deepEqual(input.readings,originalReadings,'A snapshot must not overwrite the captured packed timer values');
   assert.deepEqual(compare(input).snapshot,result.snapshot,'Repeated captures of the same input must agree');
-  assert.equal(result.snapshot.nodes.timer.timer.status, 'PROVISIONAL');
+  assert.equal(result.snapshot.nodes.timer.timer.status, 'OK');
+  assert.equal(Object.hasOwn(result.snapshot.nodes.timer.timer,'provisional'),false);
   assert.equal(result.snapshot.nodes.timer.dataOutputs.ET, '250');
   assert.ok(!result.svg.includes('provisional') && !result.svg.includes('250/1000'), 'timer diagnostics are disabled while snapshot data remains available');
   input.readings['timer-db'].timerValues.Q = 'true'; input.readings['timer-db'].timerValues.ET = '1000';
@@ -345,9 +346,20 @@ test('TON and TOF honor captured Q and preserve their fallback when Q is unavail
   assert.equal(result.snapshot.nodes.coil.expectedValue, 'OFF', 'Captured TOF Q stays false while IN is false');
   input.readings.a.actualValue='true';
   assert.equal(compare(input).snapshot.nodes.coil.expectedValue,'OFF');
+  for (const instruction of ['TON','TOF']) for (const incoming of ['true','false']) for (const q of [undefined,'UNKNOWN','invalid']) {
+    timer.instruction=instruction;
+    input.readings.a.actualValue=incoming;
+    input.readings['timer-db'].timerValues={IN:incoming,PT:'1000',ET:'250',...(q===undefined?{}:{Q:q})};
+    result=compare(input);
+    assert.equal(result.snapshot.nodes.coil.expectedValue,'UNKNOWN',`${instruction}: missing Q cannot follow IN=${incoming}`);
+    assert.equal(result.snapshot.nodes.timer.timer.status,'UNKNOWN');
+    assert.notEqual(result.snapshot.nodes.timer.timer.assumed,true);
+    assert.deepEqual(result.snapshot.nodes.timer.timer.values,input.readings['timer-db'].timerValues);
+    assert.equal(result.snapshot.nodes.timer.dataOutputs.ET,'250','Known ET is retained when Q is unavailable');
+  }
   delete input.readings['timer-db'];
   result = compare(input);
-  assert.equal(result.snapshot.nodes.coil.expectedValue, 'OFF');
+  assert.equal(result.snapshot.nodes.coil.expectedValue, 'UNKNOWN');
   assert.equal(result.snapshot.nodes.timer.dataOutputs.ET,'UNKNOWN');
   delete input.readings.a;
   result = compare(input);
@@ -364,7 +376,7 @@ test('TON and TOF honor captured Q and preserve their fallback when Q is unavail
     post: async (endpoint, body) => {
       calls.push({ endpoint, body });
       return { data: { readings: { a: { actualValue: 'false' }, 'timer-db': {
-        timerValues: { IN: 'false', PT: '1000', Q: 'true', ET: '250' }, provisional: true, lastUpdateTime: 1234
+        timerValues: { IN: 'false', PT: '1000', Q: 'true', ET: '250' }, lastUpdateTime: 1234
       } } } };
     }
   });
@@ -383,6 +395,10 @@ test('captured IEC TON packets decode PT ET IN Q and propagate real Q through Ja
     assert.deepEqual(sample.timerValues,{IN:'true',PT:'5000',Q:index===1?'false':'true',ET:index===1?'1880':'5000'});
     assert.equal(result.nodes.coil.expectedValue,index===1?'OFF':'ON',sample.capture);
     assert.equal(result.nodes.timer.timer.values.Q,sample.timerValues.Q);
+    assert.equal(result.nodes.timer.timer.status,'OK');
+    assert.equal(Object.hasOwn(sample,'provisional'),false);
+    assert.equal(sample.timerDecoding.status,'OK');
+    assert.doesNotMatch(JSON.stringify(sample),/provisional/i);
     assert.equal(result.nodes.timer.dataOutputs.ET,sample.timerValues.ET);
   }
 });
@@ -892,7 +908,8 @@ test('packed IEC timer member symbols select IN PT Q ET from one root reading wi
     program.symbols[member]={name:`"IEC_Timer_0_DB_69".${member}`,type,memAddress:'root',timerMemAddress:'root',timerMember:member};
     const sample=renderer.sample(member,program,readings,true,10000,samples);
     assert.equal(sample.value,readings.root.timerValues[member]);assert.equal(sample.timerMember,member);
-    assert.equal(sample.provisional,true);
+    assert.equal(Object.hasOwn(sample,'provisional'),false);
+    assert.equal(sample.source,'Packed IEC_TIMER member');
   }
   assert.equal(samples.Q.state,'OFF');assert.equal(samples.IN.state,'ON');
   assert.notEqual(renderer.localKey(program,'IN'),renderer.localKey(program,'Q'));
@@ -1554,7 +1571,7 @@ test('IEC_TIMER inspection shows members without enabling individual actions', (
   assert.equal(formatted[1].offset, 'ODB123.DBX736');
   assert.equal(formatted[2].children[0].offset, 'ODB123.DBD352');
   const decoded = { ...rootInspection, capturedAt: 101, decoding: {
-    status: 'PROVISIONAL', values: { IN: 'true', PT: '1000', Q: 'false', ET: '250' }
+    status: 'OK', values: { IN: 'true', PT: '1000', Q: 'false', ET: '250' }
   } };
   const decodedSchema = { dbList: [{ memAddress: 'DB1', values: children }] };
   const hydrated = helper.exports.mergePackedInspection({ packedInspection: decoded }, decodedSchema);

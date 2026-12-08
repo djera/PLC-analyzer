@@ -211,9 +211,6 @@ function MonitoringNode({
           </>
         )}
         {valueEntry && <ReadingField ip={keyPath[0]} value={value} label={displayLabel} hidden={structEntry} />}
-        {SHOW_PACKED_INSPECTION_DEBUG && value?.packedOnly && String(value.actualValue ?? '').length > 0 && (
-          <small title="Unverified IEC_TIMER packed offsets; TIME values are milliseconds" style={{ color: '#d6ad62', marginLeft: 4 }}>provisional</small>
-        )}
         {databaseEntry && (
           <button
             className="iba-db-download"

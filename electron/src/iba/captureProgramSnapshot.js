@@ -24,7 +24,7 @@ export async function captureProgramSnapshot({ program, network, coilId, readSym
   if (
     program.instanceContext ||
     Object.values(initial.nodes).some((node) => node.timer) ||
-    Object.values(initial.samples).some((sample) => sample.timerMember || sample.source === 'Provisional packed IEC_TIMER')
+    Object.values(initial.samples).some((sample) => sample.timerMember || sample.source === 'Packed IEC_TIMER')
   ) {
     if (!addresses.length) return initial;
     for (let start = 0; start < addresses.length; start += 100) {

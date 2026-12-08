@@ -14,7 +14,7 @@ public final class IecTimerInspection {
     public static Map<String, Object> decode(S7CommPlusPacket.S7Value response) {
         Map<String, Object> result = new LinkedHashMap<>();
         Map<String, Object> layout = new LinkedHashMap<>();
-        layout.put("name", "IEC_TIMER provisional v2"); layout.put("headerBytes", HEADER_BYTES);
+        layout.put("name", "IEC_TIMER verified 24-byte layout"); layout.put("headerBytes", HEADER_BYTES);
         layout.put("offsetOrigin", "after header"); layout.put("byteOrder", "LITTLE_ENDIAN");
         layout.put("PT", PT_OFFSET); layout.put("ET", ET_OFFSET); layout.put("flagsByte", FLAGS_OFFSET);
         layout.put("IN_bit", IN_BIT); layout.put("Q_bit", Q_BIT); layout.put("Q_source", "flags");
@@ -39,7 +39,7 @@ public final class IecTimerInspection {
         values.put("PT", Integer.toString(data.getInt(HEADER_BYTES + PT_OFFSET)));
         values.put("Q", Boolean.toString((flags & (1 << Q_BIT)) != 0));
         values.put("ET", Integer.toString(data.getInt(HEADER_BYTES + ET_OFFSET)));
-        result.put("status", "PROVISIONAL"); result.put("values", values);
+        result.put("status", "OK"); result.put("values", values);
         return result;
     }
 

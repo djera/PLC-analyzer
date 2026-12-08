@@ -1,7 +1,10 @@
 package djera.analyzer.program;
 
+import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 
 import djera.analyzer.models.ProgramNode;
@@ -13,18 +16,21 @@ import djera.analyzer.models.ProgramNode.ValueCondition;
 
 /** Verified SCL builtin contracts. Evaluation belongs to the control-flow consumer. */
 final class SclBuiltins {
-    private static final Map<String, List<String>> INPUTS = Map.of(
-        "MOVE_BLK_VARIANT", List.of("SRC", "COUNT", "SRC_INDEX", "DEST_INDEX", "DEST"),
-        "CountOfElements", List.of("IN"), "ABS_REAL", List.of("IN"),
-        "INT_TO_STRING", List.of("IN"), "STRING_TO_DINT", List.of("IN"),
-        "LEFT", List.of("IN", "L"), "DELETE", List.of("IN", "L", "P"),
-        "LEN", List.of("IN"), "CONCAT", List.of("IN1", "IN2"));
+    private static final Map<String, List<String>> INPUTS = Map.ofEntries(
+        Map.entry("MOVE_BLK_VARIANT", List.of("SRC", "COUNT", "SRC_INDEX", "DEST_INDEX", "DEST")),
+        Map.entry("CountOfElements", List.of("IN")), Map.entry("ABS_REAL", List.of("IN")),
+        Map.entry("INT_TO_STRING", List.of("IN")), Map.entry("STRING_TO_DINT", List.of("IN")),
+        Map.entry("LEFT", List.of("IN", "L")), Map.entry("DELETE", List.of("IN", "L", "P")),
+        Map.entry("LEN", List.of("IN")), Map.entry("CONCAT", List.of("IN1", "IN2")),
+        Map.entry("LOWER_BOUND", List.of("ARR", "DIM")), Map.entry("UPPER_BOUND", List.of("ARR", "DIM")),
+        Map.entry("FLOOR", List.of("IN")), Map.entry("LIMIT", List.of("MN", "IN", "MX")));
 
     private SclBuiltins() { }
 
     static boolean byReference(String name, String formal) {
         return name.equals("MOVE_BLK_VARIANT") && Set.of("SRC", "DEST").contains(formal)
-            || name.equals("CountOfElements") && formal.equals("IN");
+            || name.equals("CountOfElements") && formal.equals("IN")
+            || (name.equals("LOWER_BOUND") || name.equals("UPPER_BOUND")) && formal.equals("ARR");
     }
 
     static String resultType(String name, String declared) {
@@ -33,13 +39,52 @@ final class SclBuiltins {
             case "CountOfElements": return "UDInt";
             case "ABS_REAL": return "Real";
             case "INT_TO_STRING": case "LEFT": case "DELETE": case "CONCAT": return "String";
-            case "STRING_TO_DINT": return "DInt";
+            case "STRING_TO_DINT": case "LOWER_BOUND": case "UPPER_BOUND": return "DInt";
             default: return declared;
         }
     }
 
+    static boolean normalizeRisingEdge(ProgramNode program, Element element) {
+        Symbol instance = program.symbols.get(element.instanceSymbolRefId);
+        if (instance == null || !("R_TRIG".equalsIgnoreCase(instance.type)
+                || "MultiInstanceAccess".equals(instance.accessKind))) return false;
+        if (element.callBindings.size() < 1 || element.callBindings.size() > 2) return false;
+        Set<String> parameters = new HashSet<>();
+        for (CallBinding binding : element.callBindings) {
+            if (!parameters.add(binding.formalName) || !"BOOL".equalsIgnoreCase(binding.actualType)) return false;
+            if ("CLK".equals(binding.formalName) && "INPUT".equals(binding.direction)
+                    && binding.actualSymbolRefId != null) continue;
+            if (!"Q".equals(binding.formalName) || !"OUTPUT".equals(binding.direction)
+                    || binding.actualSymbolRefId == null) return false;
+        }
+        if (!parameters.contains("CLK")) return false;
+
+        element.instruction = "R_TRIG";
+        element.instanceName = instance.name;
+        StlNormalizer.pin(element, "$INSTANCE", element.instanceSymbolRefId, instance.type, "IN_OUT");
+        if (!instance.interfacePath.isEmpty()) {
+            List<String> qPath = new ArrayList<>(instance.interfacePath);
+            qPath.add("Q");
+            for (Symbol member : program.symbols.values()) {
+                if (Objects.equals(member.scope, instance.scope) && qPath.equals(member.interfacePath)
+                        && "BOOL".equalsIgnoreCase(member.type) && !member.refId.equals(element.operandRefs.get("Q")))
+                    StlNormalizer.pin(element, "$Q:" + member.refId, member.refId, member.type, "OUTPUT");
+            }
+        }
+        element.semantics.put("operation", "R_TRIG");
+        element.semantics.put("edgeClassification", "rising");
+        element.semantics.put("instanceState", "Q depends on CLK and the previous CLK saved in this instance. The call stores the current CLK in the same instance.");
+        element.semantics.put("runtimeValuePolicy", "Use established instance history or a CPU reading. No initial edge memory is assumed.");
+        return true;
+    }
+
     static boolean normalize(ProgramNode program, Element element, String name) {
         List<String> required = INPUTS.get(name);
+        if (name.equals("MIN") || name.equals("MAX")) {
+            if (element.callBindings.size() < 2) return false;
+            required = new ArrayList<>();
+            for (int i = 1; i <= element.callBindings.size(); i++) required.add("IN" + i);
+        }
         if (required == null || element.callBindings.size() != required.size()) return false;
         for (String formal : required) {
             CallBinding selected = null;
@@ -56,6 +101,21 @@ final class SclBuiltins {
         element.semantics.put("runtimeValuePolicy", "Evaluate only from established inputs, types and shape; no initial or captured values are invented");
         element.semantics.put("implicitConversions", "Apply formal parameter types before the operation; actual input types remain on callBindings");
         switch (name) {
+            case "LOWER_BOUND": case "UPPER_BOUND":
+                element.pinTypes.put("DIM", "UDInt");
+                element.semantics.put("calculation", "Read the declared " + (name.equals("LOWER_BOUND") ? "lower" : "upper")
+                    + " bound of the one-based dimension DIM in ARR. The result depends on the array shape.");
+                break;
+            case "MIN": case "MAX":
+                element.semantics.put("calculation", name.equals("MIN")
+                    ? "Select the smallest of the numbered inputs" : "Select the largest of the numbered inputs");
+                break;
+            case "FLOOR":
+                element.semantics.put("calculation", "Round IN toward negative infinity to the declared result type");
+                break;
+            case "LIMIT":
+                element.semantics.put("calculation", "Limit IN to the interval from MN through MX");
+                break;
             case "MOVE_BLK_VARIANT":
                 element.pinTypes.put("SRC", "Variant"); element.pinTypes.put("DEST", "Variant");
                 element.pinTypes.put("COUNT", "UDInt");
