@@ -35,6 +35,8 @@ public final class SclNormalizer {
     private final ProgramNode program;
     private final Network network;
     private final Map<String, String> symbols = new LinkedHashMap<>();
+    private final Map<String, String> instanceInstructionRefs = new LinkedHashMap<>();
+    private final List<String> regions = new ArrayList<>();
     private List<Exit> tails = new ArrayList<>();
     private String guard;
     private String loopExit;
@@ -101,6 +103,11 @@ public final class SclNormalizer {
                     symbols.put(id, literal(id, attr(entry, "Name"), attr(entry, "Typ")));
             }
         });
+        for (JsonNode instance : list(table.path("Instance"))) {
+            String instruction = symbols.get(attr(instance, "TypeSymID"));
+            if (instruction == null) instruction = symbols.get(attr(instance, "BlockInterfaceSymID"));
+            if (instruction != null) instanceInstructionRefs.put(attr(instance, "SymID"), instruction);
+        }
     }
     private String reference(JsonNode variable) { return symbols.get(attr(variable, "SyId")); }
     private void pin(Element element, String pin, String ref, String direction) {
@@ -126,6 +133,7 @@ public final class SclNormalizer {
         location.networkRefId = network.refId; location.networkPosition = network.position;
         location.text = attr(source, "TE");
         if (location.text.isEmpty()) location.text = text(source);
+        if (!regions.isEmpty()) location.regionIds = new ArrayList<>(regions);
         element.sourceStatements.add(location);
         for (Exit tail : tails) edge(tail.id, element.id, tail.condition);
         tails = new ArrayList<>(); tails.add(new Exit(element.id, null));
@@ -237,10 +245,20 @@ public final class SclNormalizer {
         if (formal.isEmpty()) formal = attr(parameter.path("SymPa"), "ODN");
         return formal.isEmpty() ? "$ARG" + index : formal;
     }
+    private String edgeInstruction(JsonNode source) {
+        JsonNode callee = source.path("Sub");
+        String ref = instanceInstructionRefs.get(attr(callee, "SyId"));
+        if (ref == null && "InstructionInstance".equals(attr(callee, "SI")) && source.has("SymVa"))
+            ref = reference(callee);
+        Symbol instruction = program.symbols.get(ref);
+        return instruction != null && "Instruction".equals(instruction.scope) && "R_TRIG".equals(instruction.name)
+            ? ref : null;
+    }
     private String call(JsonNode source, String resultType) {
         String name = attr(source.path("Sub"), "ODN");
         boolean builtin = "Instruction".equals(attr(source.path("Sub"), "SI")) && !source.has("SymVa");
         boolean timerCall = SclTimeOperations.timer(source);
+        String edgeInstruction = edgeInstruction(source);
         List<JsonNode> parameters = list(source.path("Fold").path("Param"));
         List<String> refs = new ArrayList<>();
         Map<String, StructuredAccess> accesses = new LinkedHashMap<>();
@@ -262,6 +280,10 @@ public final class SclNormalizer {
         Element element = emit(source, "CALL");
         element.calleeSymbolRefId = reference(source.path("Sub"));
         element.instanceSymbolRefId = reference(source.path("SymVa"));
+        if (edgeInstruction != null) {
+            element.calleeSymbolRefId = edgeInstruction;
+            if (!source.has("SymVa")) element.instanceSymbolRefId = reference(source.path("Sub"));
+        }
         element.semantics.put("calleeName", name);
         if (!accesses.isEmpty()) element.parameterAccesses = new LinkedHashMap<>(accesses);
         for (int i = 0; i < parameters.size(); i++) {
@@ -285,15 +307,18 @@ public final class SclNormalizer {
             element.callBindings.add(binding);
         }
         boolean voidMemoryCall = builtin && SclMemoryAccess.writes(name) && "VOID".equals(resultType);
-        boolean voidTimerCall = timerCall && "VOID".equals(resultType);
+        boolean voidInstanceCall = (timerCall || edgeInstruction != null) && "VOID".equals(resultType);
         String returnType = builtin && SclTimeOperations.supports(name) ? SclTimeOperations.resultType(name)
             : builtin && SclMemoryAccess.supports(name) && !SclMemoryAccess.writes(name)
             ? SclMemoryAccess.readType(source, name, resultType) : builtin ? SclBuiltins.resultType(name, resultType) : resultType;
-        String result = voidMemoryCall || voidTimerCall ? null : virtual(source, "return", returnType);
+        String result = voidMemoryCall || voidInstanceCall ? null : virtual(source, "return", returnType);
         if (result != null) pin(element, "RET_VAL", result, "OUTPUT");
         if (timerCall) {
-            if (!voidTimerCall || !SclTimeOperations.normalizeTimer(program, element))
+            if (!voidInstanceCall || !SclTimeOperations.normalizeTimer(program, element))
                 unresolved(element, "Invalid SCL TON instance, parameter bindings or void-result use");
+        } else if (edgeInstruction != null) {
+            if (!voidInstanceCall || !SclBuiltins.normalizeRisingEdge(program, element))
+                unresolved(element, "Invalid SCL R_TRIG instance, parameter bindings or void-result use");
         } else if (builtin && SclTimeOperations.supports(name)) {
             if (!SclTimeOperations.normalize(program, element, name))
                 unresolved(element, "Invalid SCL clock/time parameter bindings: " + name);
@@ -327,31 +352,73 @@ public final class SclNormalizer {
     private void statements(JsonNode container) {
         for (JsonNode statement : list(container.path("Statement"))) statement(statement);
     }
+    private static String assignmentOperation(String kind) {
+        switch (kind) {
+            case "STAss": return "MOVE";
+            case "STMinAss": return "SUB";
+            case "STPlAss": case "STPlusAss": return "ADD";
+            default: return null;
+        }
+    }
+    private static List<JsonNode> assignmentOperands(JsonNode statement) {
+        List<JsonNode> args = list(statement.path("Expression"));
+        return args.size() == 1 ? list(args.get(0).path("Expression")) : args;
+    }
+    private void assignment(JsonNode source, JsonNode destination, JsonNode input, String operation) {
+        String target = lvalue(destination);
+        StructuredAccess path = target == null ? access(destination) : null;
+        String targetType = target == null ? attr(destination, "Result") : type(target);
+        if (path != null && !operation.equals("MOVE")) {
+            StructuredAccess readPath = new StructuredAccess();
+            readPath.rootSymbolRefId = path.rootSymbolRefId;
+            readPath.selectors.addAll(path.selectors);
+            Element read = emit(source, "STRUCT_READ"); accessPins(read, readPath, "READ");
+            target = virtual(source, "prior", targetType); pin(read, "OUT", target, "OUTPUT");
+        }
+        String value = expression(input);
+        if (operation.equals("MOVE") && path != null) {
+            Element write = emit(source, "STRUCT_WRITE"); accessPins(write, path, "WRITE");
+            pin(write, "IN", value, "INPUT");
+            write.templateValues.put("SrcType", type(value)); write.templateValues.put("DestType", targetType);
+            return;
+        }
+        Element element = emit(source, operation);
+        pin(element, "IN1", operation.equals("MOVE") ? value : target, "INPUT");
+        if (!operation.equals("MOVE")) pin(element, "IN2", value, "INPUT");
+        element.templateValues.put("SrcType", type(value)); element.templateValues.put("DestType", targetType);
+        if (target == null) {
+            knownOperands(element, source);
+            unresolved(element, "SCL assignment target is not an exact reference");
+        } else if (path == null) {
+            pin(element, "OUT", target, "OUTPUT");
+        } else {
+            String result = virtual(source, "assigned", targetType); pin(element, "OUT", result, "OUTPUT");
+            Element write = emit(source, "STRUCT_WRITE"); accessPins(write, path, "WRITE");
+            pin(write, "IN", result, "INPUT");
+            write.templateValues.put("SrcType", targetType); write.templateValues.put("DestType", targetType);
+        }
+    }
+    private void regionStatements(JsonNode container) {
+        if (container.has("Statement")) statements(container);
+        else if (container.isContainerNode()) container.forEach(this::regionStatements);
+    }
+    private void region(JsonNode source) {
+        regions.add(attr(source, "UId"));
+        try {
+            regionStatements(source);
+        } finally {
+            regions.remove(regions.size() - 1);
+        }
+    }
     private void statement(JsonNode source) {
         String kind = attr(source, "SI");
         if (kind.equals("STSim")) { emit(source, "NOP"); return; }
-        if (kind.equals("STAss") || kind.equals("STMinAss") || kind.equals("STPlusAss")) {
-            JsonNode assignment = kind.equals("STAss") ? source : source.path("Expression");
-            List<JsonNode> args = list(assignment.path("Expression"));
+        if (kind.equals("STRegion")) { region(source); return; }
+        String operation = assignmentOperation(kind);
+        if (operation != null) {
+            List<JsonNode> args = assignmentOperands(source);
             if (args.size() == 2) {
-                String value = expression(args.get(1)), target = lvalue(args.get(0));
-                StructuredAccess targetPath = target == null ? access(args.get(0)) : null;
-                String targetAccess = target == null && targetPath == null ? expression(args.get(0)) : null;
-                Element element = emit(source, kind.equals("STAss") ? "MOVE" : kind.equals("STMinAss") ? "SUB" : "ADD");
-                pin(element, "IN1", kind.equals("STAss") ? value : target, "INPUT");
-                if (!kind.equals("STAss")) pin(element, "IN2", value, "INPUT");
-                pin(element, "OUT", target, "OUTPUT");
-                element.templateValues.put("SrcType", type(value));
-                element.templateValues.put("DestType", target == null ? attr(args.get(0), "Result") : type(target));
-                if (target == null) {
-                    if (targetPath != null && kind.equals("STAss")) {
-                        element.instruction = "STRUCT_WRITE"; accessPins(element, targetPath, "WRITE");
-                    } else {
-                        pin(element, "$TARGET", targetAccess, "INPUT");
-                        unresolved(element, "SCL assignment target is not an exact scalar reference");
-                    }
-                }
-                return;
+                assignment(source, args.get(0), args.get(1), operation); return;
             }
         }
         if (kind.startsWith("IF")) { branch(source); return; }
@@ -366,7 +433,9 @@ public final class SclNormalizer {
         }
         if (kind.equals("STSub")) {
             JsonNode callSource = source.has("InstCa") ? source.path("InstCa") : source.path("FctCa");
-            call(callSource, SclMemoryAccess.writes(attr(callSource.path("Sub"), "ODN")) || SclTimeOperations.timer(callSource) ? "VOID" : "UNKNOWN"); return;
+            boolean voidCall = SclMemoryAccess.writes(attr(callSource.path("Sub"), "ODN"))
+                || SclTimeOperations.timer(callSource) || edgeInstruction(callSource) != null;
+            call(callSource, voidCall ? "VOID" : "UNKNOWN"); return;
         }
         // Preserve the complete AST and known operands at an uncertain boundary.
         // Do not flatten unknown branch/loop bodies into sequential assignments.
@@ -376,9 +445,8 @@ public final class SclNormalizer {
     private void knownOperands(Element element, JsonNode node) {
         if (node.has("SymVa")) pin(element, "$KNOWN" + element.operandRefs.size(), reference(node.path("SymVa")), "INPUT");
         String kind = attr(node, "SI");
-        if (kind.equals("STAss") || kind.equals("STMinAss") || kind.equals("STPlusAss")) {
-            JsonNode assignment = kind.equals("STAss") ? node : node.path("Expression");
-            List<JsonNode> args = list(assignment.path("Expression"));
+        if (assignmentOperation(kind) != null) {
+            List<JsonNode> args = assignmentOperands(node);
             if (!args.isEmpty()) possibleWrite(element, args.get(0));
         }
         if (kind.equals("ParaOut") || kind.equals("ParaInOut")) possibleWrite(element, node.path("Expression"));
@@ -492,6 +560,38 @@ public final class SclNormalizer {
         guard = previous; emit(source, "LOOP_END"); loopExit = previousExit;
     }
 
+    private String caseComparison(JsonNode label, String operation, String selector, String bound, String resultName) {
+        Element test = emit(label, operation);
+        pin(test, "IN1", selector, "INPUT");
+        pin(test, "IN2", bound, "INPUT");
+        String result = virtual(label, resultName, "Bool");
+        pin(test, "OUT", result, "OUTPUT");
+        return result;
+    }
+
+    private String caseMatch(JsonNode label, String selector) {
+        List<JsonNode> values = list(label.path("Expression"));
+        if (values.size() == 1) return caseComparison(label, "EQ", selector, expression(values.get(0)), "case-equal");
+        if (values.size() == 2) {
+            String lower = expression(values.get(0));
+            String upper = expression(values.get(1));
+            String atLeast = caseComparison(label, "GE", selector, lower, "case-lower");
+            String atMost = caseComparison(label, "LE", selector, upper, "case-upper");
+            Element both = emit(label, "AND");
+            pin(both, "IN1", atLeast, "INPUT");
+            pin(both, "IN2", atMost, "INPUT");
+            String result = virtual(label, "case-range", "Bool");
+            pin(both, "OUT", result, "OUTPUT");
+            return result;
+        }
+        Element unknown = emit(label, "CASE_RANGE");
+        knownOperands(unknown, label);
+        String result = virtual(label, "match", "Bool");
+        pin(unknown, "OUT", result, "OUTPUT");
+        unresolved(unknown, "Unrecognized CASE label or range");
+        return result;
+    }
+
     private void caseStatement(JsonNode source) {
         JsonNode fold = source.path("Fold");
         String selector = expression(fold.path("Expression")), previous = guard;
@@ -503,19 +603,10 @@ public final class SclNormalizer {
             List<JsonNode> ranges = list(item.path("CaseRange"));
             String match = null;
             for (JsonNode range : ranges) {
-                List<JsonNode> values = list(range.path("Expression"));
-                if (values.size() != 1) {
-                    Element unknown = emit(range, "CASE_RANGE"); knownOperands(unknown, range);
-                    match = virtual(range, "match", "Bool"); pin(unknown, "OUT", match, "OUTPUT");
-                    unresolved(unknown, "Unsupported CASE range; arm selection remains uncertain");
-                    break;
-                }
-                String value = expression(values.get(0));
-                Element test = emit(range, "EQ"); pin(test, "IN1", selected, "INPUT"); pin(test, "IN2", value, "INPUT");
-                String equal = virtual(range, "case-equal", "Bool"); pin(test, "OUT", equal, "OUTPUT");
-                if (match == null) match = equal;
+                String label = caseMatch(range, selected);
+                if (match == null) match = label;
                 else {
-                    Element either = emit(range, "OR"); pin(either, "IN1", match, "INPUT"); pin(either, "IN2", equal, "INPUT");
+                    Element either = emit(range, "OR"); pin(either, "IN1", match, "INPUT"); pin(either, "IN2", label, "INPUT");
                     match = virtual(range, "case-any", "Bool"); pin(either, "OUT", match, "OUTPUT");
                 }
             }

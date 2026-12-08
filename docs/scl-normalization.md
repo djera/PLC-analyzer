@@ -15,12 +15,15 @@ Supported operations include scalar assignments, `+=`/`-=` AST forms, arithmetic
 Boolean/word logic, comparisons using the existing `CMP` instructions, numeric
 conversion instructions, and shifts/rotates. Exported input/output pin types are
 the source types; consumers must honor SCL operation/result types and conversions.
+`MIN`, `MAX`, `FLOOR`, and `LIMIT` export their inputs and result. `LOWER_BOUND`
+and `UPPER_BOUND` retain the array view and one-based dimension as dependencies.
 
-`IF`, `ELSIF`, `ELSE`, `CASE` scalar labels, `WHILE`, dynamic `FOR`, and
+`IF`, `ELSIF`, `ELSE`, `CASE` scalar labels and inclusive ranges, `WHILE`, dynamic `FOR`, and
 loop `EXIT` have control-flow edges. Assignments inside branches retain guards;
 an untaken branch does not assign zero. Loop back edges and exits are explicit.
 `BLOCK_RETURN` and `NETWORK_EXIT` are distinct operations. Unknown statement shapes
 are unresolved boundaries, never flattened into unconditional assignments.
+Regions retain the source UIDs of their enclosing groups on each emitted statement.
 
 Indexed structure access uses `STRUCT_READ` / `STRUCT_WRITE` with a
 `structuredAccess` descriptor: an existing root symbol followed by ordered
@@ -33,8 +36,10 @@ the exporter does not claim a runtime element value.
 Calls whose effects are not established remain `UNRESOLVED`. They retain the
 callee name, any exact instance/callee reference, formal parameter bindings,
 directions, expression JSON, and known operands. Other timer and system-time
-instructions outside the implemented set remain unresolved. Unsupported CASE ranges
-and other unsupported AST forms also remain unresolved.
+instructions outside the implemented set remain unresolved. `R_TRIG` with a
+compiler-bound instance exports `CLK`, the bound `Q` outputs and the instance as
+`IN_OUT`. Its rising-edge result depends on the instance's prior clock state.
+Unrecognized CASE label shapes and other unsupported AST forms remain unresolved.
 Their original bodies remain in the source AST, and known possible writes are
 exported as uncertain `IN_OUT` dependencies. Every unresolved operation is logged
 with program, block, network, element, and reason.

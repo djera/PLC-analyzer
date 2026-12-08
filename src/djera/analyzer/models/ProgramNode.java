@@ -306,6 +306,7 @@ public final class ProgramNode implements Serializable {
         public int blockNumber;
         public String networkRefId;
         public int networkPosition;
+        public ArrayList<String> regionIds;
     }
 
     public static final class Operand implements Serializable {
