@@ -1103,6 +1103,7 @@ public final class SignalApiTest {
             byte[] raw=DataBlock.packedData(value).getValue().clone();
             Map<String,Object> decoding=IecTimerInspection.decode(value);
             Map<?,?> values=(Map<?,?>)decoding.get("values"),layout=(Map<?,?>)decoding.get("layout");
+            check(decoding.get("status").equals("OK")&&!GSON.toJson(decoding).toLowerCase(Locale.ROOT).contains("provisional"),"Verified layout has no provisional decoding labels");
             check(values.get("PT").equals("5000")&&values.get("ET").equals(elapsed[i])&&values.get("IN").equals("true")&&values.get("Q").equals(outputs[i]),"Captured timer TIME fields and actual Q bit agree with known PLC values: "+files[i]);
             check(layout.get("PT").equals(8)&&layout.get("ET").equals(12)&&layout.get("flagsByte").equals(16)&&layout.get("Q_bit").equals(2)&&layout.get("Q_source").equals("flags"),"Published layout uses offsets after the type header and the actual Q bit");
             session.peekItem=timer;session.activePeekItem=timer;connection.connectionState=PLCS7PlusConn.ConnectionState.V3_GET_MULTIVARIABLE_PEEK_SENT;process.invoke(connection,packet);
@@ -1112,6 +1113,7 @@ public final class SignalApiTest {
             CompletableFuture<Object> read=session.readSignals(new ArrayList<>(Arrays.asList(timer)));session.beginSignalRead();session.finishSignalRead(packet,null);
             @SuppressWarnings("unchecked") Map<String,Object> sample=(Map<String,Object>)((Map<?,?>)read.get()).get(timer.memAddress);
             check(sample.get("timerValues").equals(values),"Snapshot acquisition returns the captured Q independently from IN");
+            check(!sample.containsKey("provisional"),"Timer API samples have no provisional flag");
             check(Arrays.equals(capture,original)&&Arrays.equals(raw,DataBlock.packedData(value).getValue()),"Decoding and Peek leave the original timer bytes unchanged");
             Map<String,Object> exported=new LinkedHashMap<>(sample);exported.put("capture",files[i]);samples.add(exported);
         }
@@ -1205,7 +1207,7 @@ public final class SignalApiTest {
         check(session.beginSignalRead().get(0) == timer, "timer root can be queued without invented member LIDs");
         S7CommPlusPacket timerResponse = response(); timerResponse.rootObject.add(new S7CommPlusPacket.Attribute(1, parsed));
         session.finishSignalRead(timerResponse, null);
-        check(GSON.toJson(timerRead.get()).contains("timerValues"), "fresh packed reading exposes provisional timer fields to ladder snapshots");
+        check(GSON.toJson(timerRead.get()).contains("timerValues"), "fresh packed reading exposes decoded timer fields to ladder snapshots");
         S7CommPlusPacket capturedPacket = response();
         capturedPacket.rootObject.add(new S7CommPlusPacket.Attribute(1, parsed));
         session.captureTimerInspection(timer, capturedPacket);
@@ -1219,28 +1221,28 @@ public final class SignalApiTest {
         DBValue nestedInspection = new DBValue(); nestedInspection.lid = new long[] {17};
         check(Session.packedLayout(nestedInspection, parsed) == null, "nested packed responses cannot classify the containing DB");
         session.captureTimerInspection(timer, capturedPacket);
-        check(fields.get(0).actualValue.equals("false") && fields.get(1).actualValue.equals("0"), "CPU zero capture receives provisional values");
-        byte[] provisional = new byte[] {31, 0, 0, 2, 0, 0, 0, 0, 77, 66, 55, 44, (byte)232, 3, 0, 0, (byte)250, 0, 0, 0, 6, 0, 0, 0};
+        check(fields.get(0).actualValue.equals("false") && fields.get(1).actualValue.equals("0"), "CPU zero capture receives decoded values");
+        byte[] verified = new byte[] {31, 0, 0, 2, 0, 0, 0, 0, 77, 66, 55, 44, (byte)232, 3, 0, 0, (byte)250, 0, 0, 0, 6, 0, 0, 0};
         S7CommPlusPacket known = response();
-        known.rootObject.add(new S7CommPlusPacket.Attribute(1, new S7CommPlusPacket.BlobValue(0, provisional)));
+        known.rootObject.add(new S7CommPlusPacket.Attribute(1, new S7CommPlusPacket.BlobValue(0, verified)));
         session.captureTimerInspection(timer, known);
-        check(fields.get(0).actualValue.equals("true") && fields.get(2).actualValue.equals("true"), "provisional IN and Q bit masks");
-        check(fields.get(1).actualValue.equals("1000") && fields.get(3).actualValue.equals("250"), "provisional little-endian TIME values in milliseconds");
-        check(GSON.toJson(block.packedInspection).contains("PROVISIONAL"), "export labels guessed layout");
-        check(Arrays.equals(provisional, ((S7CommPlusPacket.BlobValue)known.rootObject.attributes.get(0).value).getValue()), "decoding never changes raw bytes");
-        provisional[20] = 2;
-        java.nio.ByteBuffer.wrap(provisional).order(java.nio.ByteOrder.LITTLE_ENDIAN).putInt(12, -1000);
-        known = response(); known.rootObject.add(new S7CommPlusPacket.Attribute(1, new S7CommPlusPacket.BlobValue(0, provisional)));
+        check(fields.get(0).actualValue.equals("true") && fields.get(2).actualValue.equals("true"), "verified IN and Q bit masks");
+        check(fields.get(1).actualValue.equals("1000") && fields.get(3).actualValue.equals("250"), "verified little-endian TIME values in milliseconds");
+        check(((Map<?,?>)block.packedInspection.get("decoding")).get("status").equals("OK"), "export identifies the verified layout");
+        check(Arrays.equals(verified, ((S7CommPlusPacket.BlobValue)known.rootObject.attributes.get(0).value).getValue()), "decoding never changes raw bytes");
+        verified[20] = 2;
+        java.nio.ByteBuffer.wrap(verified).order(java.nio.ByteOrder.LITTLE_ENDIAN).putInt(12, -1000);
+        known = response(); known.rootObject.add(new S7CommPlusPacket.Attribute(1, new S7CommPlusPacket.BlobValue(0, verified)));
         session.captureTimerInspection(timer, known);
         check(fields.get(0).actualValue.equals("true") && fields.get(2).actualValue.equals("false") && fields.get(1).actualValue.equals("-1000"), "Q is independent of IN and TIME remains signed");
-        provisional[20] = 4; // Q bit set while IN is clear.
-        known = response(); known.rootObject.add(new S7CommPlusPacket.Attribute(1, new S7CommPlusPacket.BlobValue(0, provisional)));
+        verified[20] = 4; // Q bit set while IN is clear.
+        known = response(); known.rootObject.add(new S7CommPlusPacket.Attribute(1, new S7CommPlusPacket.BlobValue(0, verified)));
         session.captureTimerInspection(timer, known);
         check(fields.get(0).actualValue.equals("false") && fields.get(2).actualValue.equals("true"), "Captured Q stays true when IN is false");
-        check(Arrays.equals(provisional, ((S7CommPlusPacket.BlobValue)known.rootObject.attributes.get(0).value).getValue()), "Bit decoding preserves raw payload");
+        check(Arrays.equals(verified, ((S7CommPlusPacket.BlobValue)known.rootObject.attributes.get(0).value).getValue()), "Bit decoding preserves raw payload");
         session.captureTimerInspection(timer, packet);
         check(Boolean.TRUE.equals(block.optimized), "direct unclassified blob preserves the previously established DB layout");
-        check(fields.get(0).actualValue.isEmpty() && fields.get(1).lastUpdateTime == 0, "unsupported payload clears stale provisional readings and retains raw capture");
+        check(fields.get(0).actualValue.isEmpty() && fields.get(1).lastUpdateTime == 0, "unsupported payload clears stale readings and retains raw capture");
     }
 
     private static void optimizedDB123() throws Exception {

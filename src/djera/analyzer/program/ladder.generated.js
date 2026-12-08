@@ -754,8 +754,7 @@ const integerComparison = (first, second, operator, type) => {
         put(result, "source", constant ? "Constant" : fresh ? "Actual values" : "Unavailable");
         if (!eq(timerMember, "")) {
             put(result, "timerMember", timerMember); put(result, "timerMemAddress", address);
-            put(result, "provisional", true);
-            put(result, "source", fresh ? "Provisional packed IEC_TIMER member" : "Unavailable packed IEC_TIMER member");
+            put(result, "source", fresh ? "Packed IEC_TIMER member" : "Unavailable packed IEC_TIMER member");
         }
         if (constant) put(result, "value", constantText(symbol));
         let literal = normalized(text(symbol, "name"));
@@ -791,13 +790,13 @@ const integerComparison = (first, second, operator, type) => {
         let result = object(); let address = text(element, "timerMemAddress");
         let reading = child(readings, address); let values = copy(child(reading, "timerValues"));
         put(result, "memAddress", address); put(result, "values", values);
-        put(result, "provisional", true); put(result, "lastUpdateTime", reading["lastUpdateTime"]);
+        put(result, "lastUpdateTime", reading["lastUpdateTime"]);
         let q = normalized(text(values, "Q"));
         let output = eq(q, "true") || eq(q, "1") ? "ON" : eq(q, "false") || eq(q, "0") ? "OFF" : "UNKNOWN";
         put(result, "output", output); put(result, "state", output);
-        put(result, "status", eq(output, "UNKNOWN") ? "UNKNOWN" : "PROVISIONAL");
-        put(result, "reason", eq(output, "UNKNOWN") ? "Packed timer reading or instance binding is unavailable" : "Q from provisional packed IEC_TIMER decoding; timing history is not simulated");
-        put(result, "source", "Provisional packed IEC_TIMER");
+        put(result, "status", eq(output, "UNKNOWN") ? "UNKNOWN" : "OK");
+        put(result, "reason", eq(output, "UNKNOWN") ? "Captured timer Q is unavailable" : "Q from captured packed IEC_TIMER decoding");
+        put(result, "source", "Packed IEC_TIMER");
         return result;
     }
 
@@ -931,22 +930,7 @@ const integerComparison = (first, second, operator, type) => {
         let calculation = object();
         if (packedTimer(element)) {
             calculation = timerReading(element, readings);
-            let timerInput = "UNKNOWN";
-            for (const inputPin of keys(pinStates)) if (eq(pinName(inputPin), "in")) timerInput = any(list(pinStates, inputPin));
-            if (has(dataValues, "in")) {
-                let rawInput = normalized(text(dataValues, "in"));
-                timerInput = eq(rawInput, "true") || eq(rawInput, "1") ? "ON" : eq(rawInput, "false") || eq(rawInput, "0") ? "OFF" : "UNKNOWN";
-            }
             output = text(calculation, "output");
-            if (eq(output, "UNKNOWN")) {
-                output = eq(text(element, "instruction"), "TON") ? timerInput : invert(timerInput);
-                let timerValues = child(calculation, "values");
-                if (eq(timerInput, "UNKNOWN")) put(timerValues, "IN", "UNKNOWN"); else put(timerValues, "IN", eq(timerInput, "ON"));
-                if (eq(output, "UNKNOWN")) put(timerValues, "Q", "UNKNOWN"); else put(timerValues, "Q", eq(output, "ON"));
-                put(calculation, "values", timerValues); put(calculation, "output", output); put(calculation, "state", output);
-                put(calculation, "assumed", true); put(calculation, "status", "PROVISIONAL");
-                put(calculation, "reason", "Temporary assumption without a captured Q: TON Q follows IN; TOF Q inverts IN. Timing is not evaluated.");
-            }
             condition = output;
             put(samples, "$timer:" + id, copy(calculation));
             if (eq(output, "UNKNOWN") || timerDiagnosticsEnabled()) add(issues, text(element, "instruction") + " " + id + ": " + text(calculation, "reason"));
@@ -1660,9 +1644,9 @@ const integerComparison = (first, second, operator, type) => {
         if (eq(text(element, "instruction"), "CALCULATE") || eq(text(element, "instruction"), "OR")) svg += svgText(0, bottom + 16, "middle", "#155b8c", 11, "OUT: " + (eq(text(calculation, "status"), "OK") ? eq(text(element, "instruction"), "OR") ? text(calculation, "value") : numeric(number(calculation, "value")) : "UNKNOWN"));
         if (packedTimer(element) && timerDiagnosticsEnabled()) {
             let values = child(calculation, "values");
-            svg += "<title>Provisional packed timer: IN=" + escape(text(values, "IN")) + " PT=" + escape(text(values, "PT")) + "ms Q=" + escape(text(values, "Q")) + " ET=" + escape(text(values, "ET")) + "ms</title>";
-            svg += svgText(0, bottom + 14, "middle", "#946611", 9, eq(text(calculation, "status"), "PROVISIONAL") ? "IN=" + text(values, "IN") + " Q=" + text(values, "Q") + " (provisional)" : "Timer: UNKNOWN");
-            if (eq(text(calculation, "status"), "PROVISIONAL")) svg += svgText(0, bottom + 26, "middle", "#946611", 9, "ET/PT=" + text(values, "ET") + "/" + text(values, "PT") + " ms");
+            svg += "<title>Packed timer: IN=" + escape(text(values, "IN")) + " PT=" + escape(text(values, "PT")) + "ms Q=" + escape(text(values, "Q")) + " ET=" + escape(text(values, "ET")) + "ms</title>";
+            svg += svgText(0, bottom + 14, "middle", "#946611", 9, eq(text(calculation, "status"), "OK") ? "IN=" + text(values, "IN") + " Q=" + text(values, "Q") : "Timer: UNKNOWN");
+            if (eq(text(calculation, "status"), "OK")) svg += svgText(0, bottom + 26, "middle", "#946611", 9, "ET/PT=" + text(values, "ET") + "/" + text(values, "PT") + " ms");
         }
         return svg + "</g>";
     }

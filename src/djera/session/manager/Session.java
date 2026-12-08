@@ -324,7 +324,7 @@ public class Session extends RealtimeSerializable implements Serializable, WebSt
                     Map<String, Object> sample = new LinkedHashMap<>();
                     Map<String, Object> timer = IecTimerInspection.decode(response.rootObject.attributes.get(i).value);
                     sample.put("timerValues", timer.get("values"));
-                    sample.put("timerDecoding", timer); sample.put("provisional", true);
+                    sample.put("timerDecoding", timer);
                     sample.put("lastUpdateTime", capturedAt);
                     readings.put(value.memAddress, sample);
                     continue;
