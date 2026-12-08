@@ -981,13 +981,17 @@ public final class LadderRenderer {
                 String rawInput = normalized(text(dataValues, "in"));
                 timerInput = eq(rawInput, "true") || eq(rawInput, "1") ? "ON" : eq(rawInput, "false") || eq(rawInput, "0") ? "OFF" : "UNKNOWN";
             }
-            output = eq(text(element, "instruction"), "TON") ? timerInput : invert(timerInput); condition = output;
-            JsonObject timerValues = child(calculation, "values");
-            if (eq(timerInput, "UNKNOWN")) put(timerValues, "IN", "UNKNOWN"); else put(timerValues, "IN", eq(timerInput, "ON"));
-            if (eq(output, "UNKNOWN")) put(timerValues, "Q", "UNKNOWN"); else put(timerValues, "Q", eq(output, "ON"));
-            put(calculation, "values", timerValues); put(calculation, "output", output); put(calculation, "state", output);
-            put(calculation, "assumed", true); put(calculation, "status", "PROVISIONAL");
-            put(calculation, "reason", "Temporary assumption: TON Q follows IN; TOF Q inverts IN. Timing is not evaluated.");
+            output = text(calculation, "output");
+            if (eq(output, "UNKNOWN")) {
+                output = eq(text(element, "instruction"), "TON") ? timerInput : invert(timerInput);
+                JsonObject timerValues = child(calculation, "values");
+                if (eq(timerInput, "UNKNOWN")) put(timerValues, "IN", "UNKNOWN"); else put(timerValues, "IN", eq(timerInput, "ON"));
+                if (eq(output, "UNKNOWN")) put(timerValues, "Q", "UNKNOWN"); else put(timerValues, "Q", eq(output, "ON"));
+                put(calculation, "values", timerValues); put(calculation, "output", output); put(calculation, "state", output);
+                put(calculation, "assumed", true); put(calculation, "status", "PROVISIONAL");
+                put(calculation, "reason", "Temporary assumption without a captured Q: TON Q follows IN; TOF Q inverts IN. Timing is not evaluated.");
+            }
+            condition = output;
             put(samples, "$timer:" + id, copy(calculation));
             if (eq(output, "UNKNOWN") || timerDiagnosticsEnabled()) add(issues, text(element, "instruction") + " " + id + ": " + text(calculation, "reason"));
         }

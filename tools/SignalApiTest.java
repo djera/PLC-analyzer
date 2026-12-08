@@ -42,6 +42,9 @@ public final class SignalApiTest {
     private static void check(boolean condition, String message) { if (!condition) throw new AssertionError(message); }
 
     public static void main(String[] args) throws Exception {
+        if (args.length > 0 && args[0].equals("iec-timer-captures")) {
+            System.out.print(GSON.toJson(iecTimerCaptures())); return;
+        }
         if (args.length > 0 && args[0].equals("poll-timing")) {
             pollingTimings(); batchedMultiTrace();
             System.out.println("Polling correlation, queue/read/decode timings, errors and batching passed"); return;
@@ -1079,6 +1082,49 @@ public final class SignalApiTest {
         System.out.println("Hardware configuration: " + devices.size() + " devices; IP, IO mappings and compressed restoration passed");
     }
 
+    private static List<Map<String,Object>> iecTimerCaptures() throws Exception {
+        ArrayList<DBValue> fields=IecTimerInspection.members();
+        DataBlock block=new DataBlock(126,"TON-test",fields,0x8a0e007eL);
+        HashMap<String,DBValue> index=new HashMap<>();
+        Method indexRoot=SessionManager.class.getDeclaredMethod("indexBlockRoot",DataBlock.class,HashMap.class);indexRoot.setAccessible(true);indexRoot.invoke(null,block,index);
+        DBValue timer=index.get(block.memAddress);
+        Session session=new Session();session.ip="test-plc";session.connected=true;session.dbList.add(block);session.updateHashMap(index);
+        PLCS7PlusConn connection=new PLCS7PlusConn(session,"timer-captures","127.0.0.1",(short)5);
+        Method process=PLCS7PlusConn.class.getDeclaredMethod("processV3",S7CommPlusPacket.class);process.setAccessible(true);
+        List<Map<String,Object>> samples=new ArrayList<>();
+        String[] files={"iec-ton-complete-response.hex","iec-ton-running-response.hex","iec-ton-complete-later-response.hex"};
+        String[] elapsed={"5000","1880","5000"},outputs={"true","false","true"};
+        for(int i=0;i<files.length;i++) {
+            byte[] capture=readHexFixture(files[i]),original=capture.clone();
+            int ipBytes=(capture[0]&15)*4,tcpBytes=((capture[ipBytes+12]&255)>>>4)*4;
+            S7CommPlusPacket packet=S7CommPlusPacket.parseTcpPayload(Arrays.copyOfRange(capture,ipBytes+tcpBytes,capture.length));
+            check(packet.getMultiVariableError()==null&&packet.rootObject.attributes.size()==1,"Timer capture parses as one successful read");
+            S7CommPlusPacket.S7Value value=packet.rootObject.attributes.get(0).value;
+            byte[] raw=DataBlock.packedData(value).getValue().clone();
+            Map<String,Object> decoding=IecTimerInspection.decode(value);
+            Map<?,?> values=(Map<?,?>)decoding.get("values"),layout=(Map<?,?>)decoding.get("layout");
+            check(values.get("PT").equals("5000")&&values.get("ET").equals(elapsed[i])&&values.get("IN").equals("true")&&values.get("Q").equals(outputs[i]),"Captured timer TIME fields and actual Q bit agree with known PLC values: "+files[i]);
+            check(layout.get("PT").equals(8)&&layout.get("ET").equals(12)&&layout.get("flagsByte").equals(16)&&layout.get("Q_bit").equals(2)&&layout.get("Q_source").equals("flags"),"Published layout uses offsets after the type header and the actual Q bit");
+            session.peekItem=timer;session.activePeekItem=timer;connection.connectionState=PLCS7PlusConn.ConnectionState.V3_GET_MULTIVARIABLE_PEEK_SENT;process.invoke(connection,packet);
+            check(session.lastException.isEmpty()&&session.peekItem==null&&session.activePeekItem==null,"Captured timer Peek completes normally");
+            check(fields.get(0).actualValue.equals("true")&&fields.get(1).actualValue.equals("5000")&&fields.get(2).actualValue.equals(outputs[i])&&fields.get(3).actualValue.equals(elapsed[i]),"Peek display fields use the same capture decoding");
+            check(fields.stream().allMatch(field->field.lastUpdateTime>0),"Peek publishes fresh display timestamps");
+            CompletableFuture<Object> read=session.readSignals(new ArrayList<>(Arrays.asList(timer)));session.beginSignalRead();session.finishSignalRead(packet,null);
+            @SuppressWarnings("unchecked") Map<String,Object> sample=(Map<String,Object>)((Map<?,?>)read.get()).get(timer.memAddress);
+            check(sample.get("timerValues").equals(values),"Snapshot acquisition returns the captured Q independently from IN");
+            check(Arrays.equals(capture,original)&&Arrays.equals(raw,DataBlock.packedData(value).getValue()),"Decoding and Peek leave the original timer bytes unchanged");
+            Map<String,Object> exported=new LinkedHashMap<>(sample);exported.put("capture",files[i]);samples.add(exported);
+        }
+        byte[] raw=java.util.HexFormat.of().parseHex("1f000002000000009dd9cd4c881300005807000003000000");
+        raw[20]=4;
+        Map<?,?> independent=(Map<?,?>)IecTimerInspection.decode(new S7CommPlusPacket.BlobValue(0,raw)).get("values");
+        check(independent.get("IN").equals("false")&&independent.get("Q").equals("true"),"Q remains independent when IN is false");
+        byte[] unsupported=raw.clone();unsupported[0]=0;
+        check(IecTimerInspection.decode(new S7CommPlusPacket.BlobValue(0,unsupported)).get("status").equals("UNSUPPORTED"),"Unrecognized timer type remains unsupported");
+        check(IecTimerInspection.decode(new S7CommPlusPacket.BlobValue(0,Arrays.copyOf(raw,23))).get("status").equals("UNSUPPORTED"),"Truncated timer image remains unsupported");
+        return samples;
+    }
+
     private static void timerInspection() throws Exception {
         ObjectMapper mapper = new ObjectMapper();
         ArrayList<JsonNode> nodes = new ArrayList<>();
@@ -1174,7 +1220,7 @@ public final class SignalApiTest {
         check(Session.packedLayout(nestedInspection, parsed) == null, "nested packed responses cannot classify the containing DB");
         session.captureTimerInspection(timer, capturedPacket);
         check(fields.get(0).actualValue.equals("false") && fields.get(1).actualValue.equals("0"), "CPU zero capture receives provisional values");
-        byte[] provisional = new byte[] {31, 0, 0, 2, 0, 0, 0, 0, (byte)232, 3, 0, 0, (byte)250, 0, 0, 0, 6, 0, 0, 0, 0, 0, 0, 0};
+        byte[] provisional = new byte[] {31, 0, 0, 2, 0, 0, 0, 0, 77, 66, 55, 44, (byte)232, 3, 0, 0, (byte)250, 0, 0, 0, 6, 0, 0, 0};
         S7CommPlusPacket known = response();
         known.rootObject.add(new S7CommPlusPacket.Attribute(1, new S7CommPlusPacket.BlobValue(0, provisional)));
         session.captureTimerInspection(timer, known);
@@ -1182,16 +1228,16 @@ public final class SignalApiTest {
         check(fields.get(1).actualValue.equals("1000") && fields.get(3).actualValue.equals("250"), "provisional little-endian TIME values in milliseconds");
         check(GSON.toJson(block.packedInspection).contains("PROVISIONAL"), "export labels guessed layout");
         check(Arrays.equals(provisional, ((S7CommPlusPacket.BlobValue)known.rootObject.attributes.get(0).value).getValue()), "decoding never changes raw bytes");
-        provisional[16] = 2;
-        java.nio.ByteBuffer.wrap(provisional).order(java.nio.ByteOrder.LITTLE_ENDIAN).putInt(8, -1000);
+        provisional[20] = 2;
+        java.nio.ByteBuffer.wrap(provisional).order(java.nio.ByteOrder.LITTLE_ENDIAN).putInt(12, -1000);
         known = response(); known.rootObject.add(new S7CommPlusPacket.Attribute(1, new S7CommPlusPacket.BlobValue(0, provisional)));
         session.captureTimerInspection(timer, known);
-        check(fields.get(0).actualValue.equals("true") && fields.get(2).actualValue.equals("true") && fields.get(1).actualValue.equals("-1000"), "provisional Q follows IN and TIME remains signed");
-        provisional[16] = 4; // Candidate Q bit set while IN is clear.
+        check(fields.get(0).actualValue.equals("true") && fields.get(2).actualValue.equals("false") && fields.get(1).actualValue.equals("-1000"), "Q is independent of IN and TIME remains signed");
+        provisional[20] = 4; // Q bit set while IN is clear.
         known = response(); known.rootObject.add(new S7CommPlusPacket.Attribute(1, new S7CommPlusPacket.BlobValue(0, provisional)));
         session.captureTimerInspection(timer, known);
-        check(fields.get(0).actualValue.equals("false") && fields.get(2).actualValue.equals("false"), "provisional Q follows false IN regardless of candidate Q bit");
-        check(Arrays.equals(provisional, ((S7CommPlusPacket.BlobValue)known.rootObject.attributes.get(0).value).getValue()), "Q override preserves raw payload");
+        check(fields.get(0).actualValue.equals("false") && fields.get(2).actualValue.equals("true"), "Captured Q stays true when IN is false");
+        check(Arrays.equals(provisional, ((S7CommPlusPacket.BlobValue)known.rootObject.attributes.get(0).value).getValue()), "Bit decoding preserves raw payload");
         session.captureTimerInspection(timer, packet);
         check(Boolean.TRUE.equals(block.optimized), "direct unclassified blob preserves the previously established DB layout");
         check(fields.get(0).actualValue.isEmpty() && fields.get(1).lastUpdateTime == 0, "unsupported payload clears stale provisional readings and retains raw capture");

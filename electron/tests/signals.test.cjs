@@ -295,7 +295,7 @@ test('blocking contacts and negated operands', () => {
   assert.equal(result.snapshot.nodes['10'].expectedValue, 'ON');
 });
 
-test('provisional TON and TOF follow IN and expose PT/ET without mutating captured readings', async () => {
+function packedTimerFixture() {
   const input = fixture();
   const elements = {};
   const node = (id, kind, refs = {}) => elements[id] = { id, kind, gate: kind, operandRefs: refs, incoming: [], outgoing: [], negatedPins: [] };
@@ -314,13 +314,19 @@ test('provisional TON and TOF follow IN and expose PT/ET without mutating captur
   input.network.executionOrder = ['$power', 'input', 'timer', 'coil'];
   input.network.rungs = [{ elementIds: ['input', 'timer', 'coil'] }];
   input.writerIds = ['coil'];
+  return input;
+}
+
+test('TON and TOF honor captured Q and preserve their fallback when Q is unavailable', async () => {
+  const input = packedTimerFixture(),timer=input.network.elements.timer;
   input.readings['timer-db'] = { timerValues: { IN: 'true', PT: '1000', Q: 'false', ET: '250' }, lastUpdateTime: input.capturedAt, provisional: true };
   const originalReadings=JSON.parse(JSON.stringify(input.readings));
   let result = compare(input);
-  assert.equal(result.snapshot.nodes.coil.expectedValue, 'ON');
-  assert.equal(result.snapshot.nodes.timer.timer.state, 'ON');
-  assert.equal(result.snapshot.nodes.timer.timer.output, 'ON');
-  assert.equal(result.snapshot.nodes.timer.timer.values.Q,true);
+  assert.equal(result.snapshot.nodes.coil.expectedValue, 'OFF');
+  assert.equal(result.snapshot.nodes.timer.timer.state, 'OFF');
+  assert.equal(result.snapshot.nodes.timer.timer.output, 'OFF');
+  assert.equal(result.snapshot.nodes.timer.timer.values.Q,'false');
+  assert.notEqual(result.snapshot.nodes.timer.timer.assumed,true);
   assert.deepEqual(input.readings,originalReadings,'A snapshot must not overwrite the captured packed timer values');
   assert.deepEqual(compare(input).snapshot,result.snapshot,'Repeated captures of the same input must agree');
   assert.equal(result.snapshot.nodes.timer.timer.status, 'PROVISIONAL');
@@ -333,10 +339,10 @@ test('provisional TON and TOF follow IN and expose PT/ET without mutating captur
   input.readings['timer-db'].timerValues = { IN: 'false', PT: '1000', Q: 'true', ET: '250' };
   result = compare(input);
   assert.equal(result.snapshot.nodes.timer.input, 'OFF');
-  assert.equal(result.snapshot.nodes.coil.expectedValue, 'ON', 'Provisional TOF Q inverts IN');
+  assert.equal(result.snapshot.nodes.coil.expectedValue, 'ON', 'Captured TOF Q stays true while IN is false');
   input.readings['timer-db'].timerValues.Q = 'false';
   result = compare(input);
-  assert.equal(result.snapshot.nodes.coil.expectedValue, 'ON', 'Cached Q does not replace the provisional IN rule');
+  assert.equal(result.snapshot.nodes.coil.expectedValue, 'OFF', 'Captured TOF Q stays false while IN is false');
   input.readings.a.actualValue='true';
   assert.equal(compare(input).snapshot.nodes.coil.expectedValue,'OFF');
   delete input.readings['timer-db'];
@@ -365,6 +371,20 @@ test('provisional TON and TOF follow IN and expose PT/ET without mutating captur
   assert.equal(calls[0].endpoint, 'multiSignalTrace');
   assert.deepEqual(new Set(calls[0].body.memAddresses), new Set(['a', 'timer-db']));
   assert.equal(snapshot.nodes.coil.expectedValue, 'ON', 'local-coil capture uses fresh packed timer state');
+});
+
+test('captured IEC TON packets decode PT ET IN Q and propagate real Q through Java and frontend snapshots', () => {
+  const samples=JSON.parse(run(java('java'),[...javaOptions,'-cp',classpath,'SignalApiTest','iec-timer-captures']));
+  assert.equal(samples.length,3);
+  for(const [index,sample] of samples.entries()) {
+    const input=packedTimerFixture();
+    input.readings['timer-db']=sample;input.capturedAt=sample.lastUpdateTime;
+    const result=compare(input).snapshot;
+    assert.deepEqual(sample.timerValues,{IN:'true',PT:'5000',Q:index===1?'false':'true',ET:index===1?'1880':'5000'});
+    assert.equal(result.nodes.coil.expectedValue,index===1?'OFF':'ON',sample.capture);
+    assert.equal(result.nodes.timer.timer.values.Q,sample.timerValues.Q);
+    assert.equal(result.nodes.timer.dataOutputs.ET,sample.timerValues.ET);
+  }
 });
 test('addressless operands 1 and 0 resolve as constants without PLC readings', () => {
   const input = fixture();
