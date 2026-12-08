@@ -45,11 +45,12 @@ public final class LenzeSnapshot {
             }
             String[] components = {"control card", "power section", "MXI1", "MXI2", "memory module", "safety module"};
             for (int i = 0; i < components.length; i++) {
-                result.add(new Parameter(profile, "Hardware type · " + components[i], 203, i + 1, 1, false));
-                result.add(new Parameter(profile, "Serial number · " + components[i], 204, i + 1, 1, false));
+                boolean selected = components[i].equals("control card");
+                result.add(new Parameter(profile, "Hardware type · " + components[i], 203, i + 1, 1, selected));
+                result.add(new Parameter(profile, "Serial number · " + components[i], 204, i + 1, 1, selected));
             }
-            result.add(new Parameter(profile, "MAC address · PROFINET MXI1", 13003, 0, 1, false));
-            result.add(new Parameter(profile, "MAC address · PROFINET MXI2", 14003, 0, 1, false));
+            result.add(new Parameter(profile, "MAC address · PROFINET MXI1", 13003, 0, 1, true));
+            result.add(new Parameter(profile, "MAC address · PROFINET MXI2", 14003, 0, 1, true));
         } else if ("i550-gci".equals(profile)) {
             int[] indices = {0x2DDD, 0x2B0E, 0x2D88, 0x2D89, 0x2D87, 0x6077, 0x2D4F, 0x603F};
             String[] names = {"Output frequency", "Frequency setpoint", "Motor current", "Motor voltage", "DC-bus voltage", "Actual torque", "Motor thermal utilisation", "Error code"};
@@ -64,10 +65,10 @@ public final class LenzeSnapshot {
             result.add(new Parameter(profile, "Firmware version · network option", 0x2000, 15, 1, true));
             result.add(new Parameter(profile, "Firmware subtype · control unit", 0x2000, 17, 1, true));
             result.add(new Parameter(profile, "Manufacturer device name · interface dependent", 0x1008, 0, 1, false));
-            result.add(new Parameter(profile, "Manufacturer hardware version · interface dependent", 0x1009, 0, 1, false));
+            result.add(new Parameter(profile, "Manufacturer hardware version · interface dependent", 0x1009, 0, 1, true));
             result.add(new Parameter(profile, "Manufacturer software version · interface dependent", 0x100A, 0, 1, false));
-            result.add(new Parameter(profile, "MAC address · PROFINET", 0x2382, 5, 1, false));
-            result.add(new Parameter(profile, "MAC address · EtherNet/IP", 0x23A2, 5, 1, false));
+            result.add(new Parameter(profile, "MAC address · PROFINET", 0x2382, 5, 1, true));
+            result.add(new Parameter(profile, "MAC address · EtherNet/IP", 0x23A2, 5, 1, true));
         } else throw new IllegalArgumentException("Select i550 GCI or 9400 GCI");
         return result;
     }
