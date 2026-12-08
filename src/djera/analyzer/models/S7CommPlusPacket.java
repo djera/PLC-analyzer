@@ -1620,7 +1620,11 @@ public final class S7CommPlusPacket extends RealtimeSerializable {
 				int readBytes = in.peekU8() == 0 ? 1 : 9;
 				ret.put("retCode", in.readBytes(readBytes));
 				int numberOfIds = in.readU8();
-				for (int i=0; i<numberOfIds; i++) ret.put("object_id_" + (i+1),in.readBytes(5));
+				for (int i = 0; i < numberOfIds; i++) {
+                    int idStart = in.position();
+                    in.readVlq();
+                    ret.put("object_id_" + (i + 1), Arrays.copyOfRange(in.data, idStart, in.position()));
+                }
 				break;
 			case GET_MULTIVARIABLES:
                 int start = in.position();

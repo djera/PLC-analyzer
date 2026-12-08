@@ -62,6 +62,7 @@ test.before(async () => {
     'src/djera/session/manager/SessionSchemaHash.java',
     'src/djera/analyzer/models/DataBlock.java', 'src/djera/analyzer/models/S7AddressList.java', 'src/djera/analyzer/models/IecTimerInspection.java', 'src/djera/analyzer/models/DtlValue.java',
     'src/djera/analyzer/models/S7CommPlusPacket.java',
+    'src/djera/analyzer/AuthorizationData.java', 'src/djera/analyzer/PublicKeyLoader.java',
     'src/djera/analyzer/program/elements/ElementRegistry.java', 'src/djera/analyzer/helpers/ProgramNodeParser.java',
     'src/djera/analyzer/models/ProgramNode.java', 'src/djera/analyzer/program/elements/ProgramElementFactory.java',
     'src/djera/analyzer/program/elements/instructions/CalculateElement.java',
@@ -69,7 +70,18 @@ test.before(async () => {
     'src/djera/analyzer/program/elements/instructions/PositiveEdgeContactElement.java',
     'src/djera/analyzer/program/elements/instructions/NormallyOpenContactElement.java',
     'src/djera/analyzer/program/elements/instructions/NormallyClosedContactElement.java',
-    'src/djera/analyzer/PLCS7PlusConn.java', 'src/djera/control/ws/WsServer.java', 'tools/SignalApiTest.java', 'tools/NetworkViewTest.java', 'tools/PackedValuesSmokeTest.java', 'tools/SafetySymbolsSmokeTest.java']);
+    'src/djera/analyzer/PLCS7PlusConn.java', 'src/djera/control/ws/WsServer.java', 'tools/SignalApiTest.java', 'tools/NetworkViewTest.java', 'tools/PackedValuesSmokeTest.java', 'tools/SafetySymbolsSmokeTest.java',
+    'tools/CreateObjectParserSmokeTest.java', 'tools/AuthorizationDiagnosticsSmokeTest.java']);
+});
+
+test('CreateObject variable-length object IDs preserve captured CPU information and authentication', () => {
+  assert.match(run(java('java'), [...javaOptions, '-cp', classpath, 'djera.analyzer.models.CreateObjectParserSmokeTest']),
+    /CreateObject variable-length IDs, captured CPU identity and authentication passed/);
+});
+
+test('PLC authorization diagnostics preserve public-key lookup and missing-response payload errors', () => {
+  assert.match(run(java('java'), [...javaOptions, '-cp', classpath, 'djera.analyzer.AuthorizationDiagnosticsSmokeTest']),
+    /Public-key lookup, CPU diagnostics and authentication failures passed/);
 });
 
 function fixture() {
