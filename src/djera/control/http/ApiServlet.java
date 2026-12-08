@@ -24,6 +24,7 @@ import java.util.function.Supplier;
 import java.util.function.Function;
 import java.util.concurrent.Semaphore;
 import djera.analyzer.drive.LenzeSnapshot;
+import djera.analyzer.PlcIdentitySnapshot;
 import javax.servlet.ServletException;
 import javax.servlet.http.HttpServlet;
 import javax.servlet.http.HttpServletRequest;
@@ -99,6 +100,12 @@ public final class ApiServlet extends HttpServlet {
         }
         if ("/getMachineData".equals(request.getPathInfo())) {
             handleMachineData(request, response);
+            return;
+        }
+        if ("/plcIdentity".equals(request.getPathInfo())) {
+            String ip = request.getParameter("ip");
+            if (ip == null || ip.trim().isEmpty()) { error(response, 400, "ip is required"); return; }
+            gson.toJson(PlcIdentitySnapshot.read(ip.trim()), response.getWriter());
             return;
         }
         if ("/network".equals(request.getPathInfo())) {
