@@ -25,47 +25,65 @@ import java.util.Map;
 public final class PlcIdentitySnapshot {
     private PlcIdentitySnapshot() { }
 
-    private static final byte[] SRC_TSAP = "\0\0".getBytes(StandardCharsets.UTF_8);
-    private static final byte[] DST_TSAP = "SIMATIC-ROOT-ES".getBytes(StandardCharsets.UTF_8);
+    private static final Object[][] TSAP_CANDIDATES = {
+        {"PG, rack 0 slot 1", new byte[] {0x01, 0x00}, new byte[] {0x03, 0x01}},
+        {"PG, rack 0 slot 2", new byte[] {0x01, 0x00}, new byte[] {0x03, 0x02}},
+        {"PG, rack 0 slot 0", new byte[] {0x01, 0x00}, new byte[] {0x03, 0x00}},
+        {"Engineering-station TSAP (known to be in use by live monitoring)", "\0\0".getBytes(StandardCharsets.UTF_8), "SIMATIC-ROOT-ES".getBytes(StandardCharsets.UTF_8)}
+    };
 
     public static Map<String, Object> read(String ip) {
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("ip", ip);
         result.put("startedAt", System.currentTimeMillis());
+        List<Map<String, Object>> attempts = new ArrayList<>();
+        result.put("tsapAttempts", attempts);
         List<Map<String, Object>> values = new ArrayList<>();
         result.put("values", values);
-        try (Socket socket = new Socket()) {
-            socket.connect(new InetSocketAddress(ip, 102), 2500);
-            socket.setSoTimeout(2500);
-            DataInputStream input = new DataInputStream(socket.getInputStream());
+        boolean connected = false;
+        for (Object[] candidate : TSAP_CANDIDATES) {
+            String label = (String) candidate[0];
+            byte[] srcTsap = (byte[]) candidate[1];
+            byte[] dstTsap = (byte[]) candidate[2];
+            Map<String, Object> attempt = new LinkedHashMap<>();
+            attempt.put("tsap", label);
+            attempts.add(attempt);
+            try (Socket socket = new Socket()) {
+                socket.connect(new InetSocketAddress(ip, 102), 2500);
+                socket.setSoTimeout(2500);
+                DataInputStream input = new DataInputStream(socket.getInputStream());
 
-            byte[] cr = Cotp.connectionRequest(0x0000, 0x0001, Cotp.TPDU_SIZE_1024, SRC_TSAP, DST_TSAP);
-            socket.getOutputStream().write(cr);
-            byte[] cc = readTpkt(input);
-            if (cc.length < 6 || (cc[5] & 0xf0) != 0xd0) throw new IOException("COTP connection refused: " + hex(cc));
+                byte[] cr = Cotp.connectionRequest(0x0000, 0x0001, Cotp.TPDU_SIZE_1024, srcTsap, dstTsap);
+                socket.getOutputStream().write(cr);
+                byte[] cc = readTpkt(input);
+                if (cc.length < 6 || (cc[5] & 0xf0) != 0xd0) throw new IOException("COTP connection refused: " + hex(cc));
 
-            byte[] setupRequest = classicS7Packet(0x01, 1, new byte[] {(byte) 0xF0, 0x00, 0x00, 0x01, 0x00, 0x01, 0x01, (byte) 0xE0}, null);
-            socket.getOutputStream().write(setupRequest);
-            byte[] setupResponse = readTpkt(input);
-            values.add(row("Setup communication", setupResponse, null));
-            if (!isS7(setupResponse) || (setupResponse[8] & 255) != 0x03)
-                throw new IOException("Setup Communication rejected: " + hex(setupResponse));
+                byte[] setupRequest = classicS7Packet(0x01, 1, new byte[] {(byte) 0xF0, 0x00, 0x00, 0x01, 0x00, 0x01, 0x01, (byte) 0xE0}, null);
+                socket.getOutputStream().write(setupRequest);
+                byte[] setupResponse = readTpkt(input);
+                attempt.put("setupResponseHex", hex(setupResponse));
+                if (!isS7(setupResponse) || (setupResponse[8] & 255) != 0x03)
+                    throw new IOException("Setup Communication rejected: " + hex(setupResponse));
 
-            byte[] szl0011 = szlRequest(2, 0x0011, 0x0001);
-            socket.getOutputStream().write(szl0011);
-            byte[] response0011 = readTpkt(input);
-            values.add(decodeSzlRecords("Module identification (SZL 0x0011/0x0001)", response0011, PlcIdentitySnapshot::decodeModuleIdentification));
+                attempt.put("ok", true);
+                connected = true;
 
-            byte[] szl001c = szlRequest(3, 0x001C, 0x0005);
-            socket.getOutputStream().write(szl001c);
-            byte[] response001c = readTpkt(input);
-            values.add(decodeSzlRecords("Serial number of the module (SZL 0x001C/0x0005)", response001c, PlcIdentitySnapshot::decodeAsciiRecord));
+                byte[] szl0011 = szlRequest(2, 0x0011, 0x0001);
+                socket.getOutputStream().write(szl0011);
+                byte[] response0011 = readTpkt(input);
+                values.add(decodeSzlRecords("Module identification (SZL 0x0011/0x0001)", response0011, PlcIdentitySnapshot::decodeModuleIdentification));
 
-            result.put("ok", values.stream().noneMatch(value -> value.containsKey("error")));
-        } catch (IOException e) {
-            result.put("ok", false);
-            result.put("error", e.getMessage());
+                byte[] szl001c = szlRequest(3, 0x001C, 0x0005);
+                socket.getOutputStream().write(szl001c);
+                byte[] response001c = readTpkt(input);
+                values.add(decodeSzlRecords("Serial number of the module (SZL 0x001C/0x0005)", response001c, PlcIdentitySnapshot::decodeAsciiRecord));
+            } catch (IOException e) {
+                attempt.put("ok", false);
+                attempt.put("error", e.getMessage());
+            }
+            if (connected) break;
         }
+        result.put("ok", connected && values.stream().noneMatch(value -> value.containsKey("error")));
         result.put("completedAt", System.currentTimeMillis());
         result.put("note", "Draft classic-S7 Read-SZL implementation, not yet verified against live hardware. Raw bytes retained for verification.");
         return result;
@@ -174,14 +192,6 @@ public final class PlcIdentitySnapshot {
 
     private static int u16(byte[] data, int offset) {
         return ((data[offset] & 255) << 8) | (data[offset + 1] & 255);
-    }
-
-    private static Map<String, Object> row(String name, byte[] packet, String error) {
-        Map<String, Object> value = new LinkedHashMap<>();
-        value.put("name", name);
-        if (error != null) value.put("error", error);
-        value.put("rawHex", hex(packet));
-        return value;
     }
 
     private static String hex(byte[] bytes) {
