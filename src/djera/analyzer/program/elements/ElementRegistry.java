@@ -165,6 +165,7 @@ public final class ElementRegistry {
         FACTORIES.put("CEIL", CeilElement::new);
         FACTORIES.put("FLOOR", FloorElement::new);
         FACTORIES.put("TRUNC", TruncElement::new);
+        FACTORIES.put("Scale", ScaleXElement::new);
         FACTORIES.put("SCALE_X", ScaleXElement::new);
     }
     private ElementRegistry() { }

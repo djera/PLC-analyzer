@@ -63,15 +63,17 @@ test.before(async () => {
     'src/djera/analyzer/models/DataBlock.java', 'src/djera/analyzer/models/S7AddressList.java', 'src/djera/analyzer/models/IecTimerInspection.java', 'src/djera/analyzer/models/DtlValue.java',
     'src/djera/analyzer/models/S7CommPlusPacket.java',
     'src/djera/analyzer/AuthorizationData.java', 'src/djera/analyzer/PublicKeyLoader.java',
+    'src/djera/analyzer/PlcIdentitySnapshot.java',
     'src/djera/analyzer/program/elements/ElementRegistry.java', 'src/djera/analyzer/helpers/ProgramNodeParser.java',
     'src/djera/analyzer/models/ProgramNode.java', 'src/djera/analyzer/program/elements/ProgramElementFactory.java',
     'src/djera/analyzer/program/elements/instructions/CalculateElement.java',
     'src/djera/analyzer/program/elements/instructions/OrElement.java',
+    'src/djera/analyzer/program/elements/instructions/ScaleXElement.java',
     'src/djera/analyzer/program/elements/instructions/PositiveEdgeContactElement.java',
     'src/djera/analyzer/program/elements/instructions/NormallyOpenContactElement.java',
     'src/djera/analyzer/program/elements/instructions/NormallyClosedContactElement.java',
     'src/djera/analyzer/PLCS7PlusConn.java', 'src/djera/control/ws/WsServer.java', 'tools/SignalApiTest.java', 'tools/NetworkViewTest.java', 'tools/PackedValuesSmokeTest.java', 'tools/SafetySymbolsSmokeTest.java',
-    'tools/CreateObjectParserSmokeTest.java', 'tools/AuthorizationDiagnosticsSmokeTest.java']);
+    'tools/CreateObjectParserSmokeTest.java', 'tools/AuthorizationDiagnosticsSmokeTest.java', 'tools/ScaleXSmokeTest.java']);
 });
 
 test('CreateObject variable-length object IDs preserve captured CPU information and authentication', () => {
@@ -1075,6 +1077,97 @@ test('S_MOVE Java and browser snapshots copy strings and preserve disabled desti
   input.program.symbols.literal.constantValue='';result=compare(input).snapshot;assert.equal(result.localValues['#text'].value,'');
   move.incoming=[];move.operandRefs.EN='b';input.program.symbols.literal.constantValue='new';result=compare(input).snapshot;
   assert.equal(result.localValues['#text'].value,'');assert.equal(result.nodes['20'].output,'OFF');
+});
+
+test('Scale and SCALE_X gates preserve scaling types, operands and enable wiring', () => {
+  for (const gate of ['Scale', 'SCALE_X']) {
+    const directions = { min: 'INPUT', value: 'INPUT', max: 'INPUT', out: 'OUTPUT' };
+    const document = {
+      IdentContainer: { Ident: Object.keys(directions).map(ref => ({
+        '@RefId': ref, '@Name': '#' + ref, '@Scope': 'Local',
+        Access: { InterfaceAccess: { '@Type': ref === 'value' ? 'Real' : 'Int' } }
+      })) },
+      Network: {
+        '@Lang': 'LAD_CLASSIC', '@NetPos': '4', '@RefID': 'scale-network',
+        FlgNet: {
+          Parts: {
+            // Same gate/templates as the CPU-exported Scale in FB26, network 4.
+            Part: { '@DisableENO': 'true', '@Gate': gate, '@UId': '22', TemplateValue: [
+              { '@Name': 'SrcType', '@Type': 'Type', '#text': 'Real' },
+              { '@Name': 'DestType', '@Type': 'Type', '#text': 'Int' }
+            ] },
+            ORef: Object.keys(directions).map(ref => ({ '@UId': 'operand-' + ref, '@RefId': ref }))
+          },
+          Wires: { Wire: [
+            { '@UId': 'enable', Powerrail: '', PCon: { '@UId': '22', '@PinName': 'en' } },
+            ...Object.keys(directions).map(ref => ({
+              '@UId': 'wire-' + ref, PCon: { '@UId': '22', '@PinName': ref }, OCon: { '@UId': 'operand-' + ref }
+            }))
+          ] }
+        }
+      }
+    };
+    const program = JSON.parse(run(java('java'), [...javaOptions, '-cp', classpath, 'SignalApiTest', 'stl-normalize'], {
+      input: JSON.stringify({ documents: [document], name: 'Scale gate test', blockNumber: 26, relationId: 26 })
+    }));
+    const network = program.networks[0], scale = network.elements['22'];
+    assert.equal(scale.kind, 'FUNCTION'); assert.equal(scale.gate, gate); assert.equal(scale.instruction, 'SCALE_X');
+    assert.match(scale.instructionClass, /ScaleXElement$/);
+    assert.deepEqual(scale.templateValues, { SrcType: 'Real', DestType: 'Int' });
+    for (const [ref, direction] of Object.entries(directions)) {
+      assert.equal(scale.operandRefs[ref.toUpperCase()], ref);
+      assert.equal(scale.pinDirections[ref.toUpperCase()], direction);
+    }
+    assert.deepEqual(network.executionOrder, ['$power', '22']);
+    assert.equal(scale.incoming[0].toPin, 'EN');
+    assert.ok(!network.issues.some(issue => /Unknown instruction|Unrecognized library|Wire |Execution order incomplete/.test(issue)));
+    const rendered = compare({ program, network, writerIds: ['22'], readings: {}, connected: true, capturedAt: 10000 });
+    assert.match(rendered.svg, /SCALE_X/);
+    assert.equal(scale.logicImplemented, true);
+  }
+});
+
+test('SCALE_X runtime and generated calculations agree on types, rounding, extrapolation and errors', () => {
+  const cases = JSON.parse(run(java('java'), [...javaOptions, '-cp', classpath, 'ScaleXSmokeTest']));
+  assert.equal(cases.length, 28);
+  for (const example of cases) {
+    const actual = renderer.calculateScale(example.values, example.source, example.type);
+    assert.deepEqual(actual, example.result, JSON.stringify(example));
+    if (installedRenderer) assert.deepEqual(installedRenderer.calculateScale(example.values, example.source, example.type), actual);
+    assert.equal(actual.status, example.status);
+    assert.equal(actual.value, example.expected ?? 'UNKNOWN');
+  }
+});
+
+test('SCALE_X snapshots propagate OUT and preserve unknown, disabled and failing enables', () => {
+  const {input,net,constant}=localProgram(), n=net(1);
+  n.assign('initial','MOVE',{IN:constant(7),OUT:'counter'});
+  const scale=n.assign('scale','SCALE_X',{MIN:constant(10),VALUE:constant(0.5),MAX:constant(30),OUT:'counter'},'a');
+  scale.gate='Scale';scale.templateValues={SrcType:'Real',DestType:'Int'};
+  n.check('final',20);input.network=n.network;input.writerIds=['final'];
+  let result=compare(input).snapshot;
+  assert.equal(result.nodes.scale.calculation.status,'OK');
+  assert.equal(result.nodes.scale.dataOutputs.OUT,'20');
+  assert.equal(result.nodes.scale.powerOutputs.ENO,'ON');
+  assert.equal(result.localValues['#counter'].value,'20');
+  assert.equal(result.nodes.final.expectedValue,'ON');
+  input.readings.a.actualValue='false';result=compare(input).snapshot;
+  assert.equal(result.localValues['#counter'].value,'7');
+  assert.equal(result.nodes.scale.powerOutputs.ENO,'OFF');
+  assert.equal(result.nodes.scale.dataOutputs.OUT,'UNKNOWN');
+  delete input.readings.a;result=compare(input).snapshot;
+  assert.equal(result.localValues['#counter'].value,'UNKNOWN');
+  assert.equal(result.nodes.scale.powerOutputs.ENO,'UNKNOWN');
+  assert.equal(result.nodes.scale.dataOutputs.OUT,'UNKNOWN');
+  input.readings.a={actualValue:'true'};scale.operandRefs.MIN=constant(30);result=compare(input).snapshot;
+  assert.equal(result.nodes.scale.calculation.status,'ERROR');
+  assert.equal(result.nodes.scale.powerOutputs.ENO,'OFF');
+  assert.equal(result.nodes.scale.dataOutputs.OUT,'UNKNOWN');
+  assert.equal(result.localValues['#counter'].value,'7');
+  scale.operandRefs.MIN=constant(10);scale.templateValues={};
+  input.program.symbols[scale.operandRefs.VALUE].type='Real';
+  result=compare(input).snapshot;
+  assert.equal(result.nodes.scale.dataOutputs.OUT,'20','Source and destination types can come from exact bound symbols');
 });
 
 test('SD SF and NContact exported aliases and native semantics', () => {

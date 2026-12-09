@@ -43,6 +43,20 @@ const letter = value => /^[A-Za-z_]$/.test(value);
 const fail = message => { throw new Error(message); };
 const errorMessage = error => error.message || 'Invalid calculation';
 const roundValue = (value, real) => real ? Math.fround(value) : value;
+const roundedInteger = value => {
+  const lower = Math.floor(value), fraction = value - lower;
+  const rounded = fraction < 0.5 ? lower : fraction > 0.5 ? lower + 1 : lower % 2 === 0 ? lower : lower + 1;
+  return BigInt(rounded).toString();
+};
+const scaleDecimal = value => {
+  const raw = String(value);
+  if (!raw.includes('e')) return raw;
+  const [mantissa, exponent] = raw.split('e'), sign = mantissa.startsWith('-') ? '-' : '';
+  const unsigned = sign ? mantissa.slice(1) : mantissa, digits = unsigned.replace('.', '');
+  const point = (unsigned.includes('.') ? unsigned.indexOf('.') : unsigned.length) + Number(exponent);
+  return sign + (point <= 0 ? '0.' + '0'.repeat(-point) + digits : point >= digits.length
+    ? digits + '0'.repeat(point - digits.length) : digits.slice(0, point) + '.' + digits.slice(point));
+};
 const orBits = (first, second, width) => {
   const parse = value => {
     let raw = value.trim().replaceAll('_', '').toUpperCase().replace(/^(BOOL|BYTE|WORD|DWORD|LWORD|B|W|DW|LW)#/, '');
@@ -124,7 +138,62 @@ const integerComparison = (first, second, operator, type) => {
     export function assignmentInstruction(instruction) {
         return eq(instruction, "SHR") || eq(instruction, "S_MOVE") || eq(instruction, "MOVE") || eq(instruction, "ADD") || eq(instruction, "SUB") || eq(instruction, "MUL")
             || eq(instruction, "DIV") || eq(instruction, "ABS") || eq(instruction, "FLOOR") || eq(instruction, "INC") || eq(instruction, "DEC")
-            || eq(instruction, "LIMIT");
+            || eq(instruction, "LIMIT") || eq(instruction, "SCALE_X");
+    }
+
+    export function scaleNumber(value, real) {
+        let result = floating(value, real);
+        if (!finite(result)) fail("SCALE_X input/result is not finite");
+        if (result != 0 && Math.abs(result) < (real ? 1.1754943508222875e-38 : 2.2250738585072014e-308)) fail("SCALE_X number outside normalized floating-point range");
+        return result;
+    }
+
+    export function calculateScale(values, sourceType, destinationType) {
+        let result = object(); let source = normalized(sourceType); let destination = normalized(destinationType);
+        try {
+            for (const pin of parts("min|value|max", "|"))
+                if (!has(values, pin) || eq(text(values, pin), "") || eq(normalized(text(values, pin)), "unknown")) fail("SCALE_X input is unavailable: " + pin);
+            if (!eq(source, "real") && !eq(source, "lreal")) fail("SCALE_X source type is unavailable or unsupported");
+            if (eq(destination, "")) fail("SCALE_X destination type is unavailable");
+            let integer = !eq(destination, "real") && !eq(destination, "lreal");
+            let lower = text(values, "min"); let upper = text(values, "max");
+            if (integer) {
+                if (eq(integerComparison(lower, upper, ">=", destination), "ON")) fail("SCALE_X MIN must be less than MAX (range error)");
+                let bounds = array(); add(bounds, lower); lower = integerOperation("ADD", bounds, destination);
+                bounds = array(); add(bounds, upper); upper = integerOperation("ADD", bounds, destination);
+            }
+            let mn = scaleNumber(lower, eq(destination, "real")); let mx = scaleNumber(upper, eq(destination, "real"));
+            if (!integer && mn >= mx) fail("SCALE_X MIN must be less than MAX (range error)");
+            let input = scaleNumber(text(values, "value"), eq(source, "real"));
+            let real = eq(source, "real") && !eq(destination, "lreal");
+            mn = roundValue(mn, real); mx = roundValue(mx, real);
+            let span = roundValue(mx - mn, real);
+            let product = roundValue(input * span, real);
+            let scaled = roundValue(product + mn, real);
+            if (!finite(span) || !finite(product) || !finite(scaled)) fail("SCALE_X result is not finite");
+            if (integer) {
+                let output = array(); add(output, roundedInteger(scaled));
+                put(result, "value", integerOperation("ADD", output, destination));
+            } else put(result, "value", scaleDecimal(scaleNumber(numeric(roundValue(scaled, eq(destination, "real"))), eq(destination, "real"))));
+            put(result, "status", "OK"); put(result, "reason", "");
+        } catch (error) {
+            let reason = errorMessage(error);
+            put(result, "status", reason.includes("unavailable") || reason.includes("unsupported") || reason.includes("Unsupported") ? "UNKNOWN" : "ERROR");
+            put(result, "value", "UNKNOWN"); put(result, "reason", reason);
+        }
+        put(result, "outputType", destination); put(result, "sourceType", source);
+        return result;
+    }
+
+    export function scaleSourceType(program, element) {
+        let type = text(child(element, "templateValues"), "SrcType");
+        if (!eq(type, "")) return type;
+        for (const pin of keys(child(element, "operandRefs"))) if (eq(pinName(canonicalPin(element, pin)), "value")) {
+            type = text(child(element, "pinTypes"), canonicalPin(element, pin));
+            if (!eq(type, "")) return type;
+            return text(child(child(program, "symbols"), text(child(element, "operandRefs"), pin)), "type");
+        }
+        return "";
     }
 
     export function valueState(value) {
@@ -224,7 +293,7 @@ const integerComparison = (first, second, operator, type) => {
             }
             return "STRING";
         }
-        for (const key of parts("DestType|SrcType|Type", "|")) if (!eq(text(child(element, "templateValues"), key), "")) return text(child(element, "templateValues"), key);
+        for (const key of parts(eq(text(element, "instruction"), "SCALE_X") ? "DestType" : "DestType|SrcType|Type", "|")) if (!eq(text(child(element, "templateValues"), key), "")) return text(child(element, "templateValues"), key);
         for (const pin of keys(child(element, "operandRefs"))) {
             if (!writesOperand(element, pin)) continue;
             let type = text(child(element, "pinTypes"), canonicalPin(element, pin));
@@ -1011,7 +1080,9 @@ const integerComparison = (first, second, operator, type) => {
         }
         else if (eq(kind, "OR")) output = any(inputs);
         else if (assignmentInstruction(text(element, "instruction"))) {
-            if (!eq(input, "OFF")) calculation = calculateAssignment(text(element, "instruction"), dataValues, assignmentType(program, element));
+            if (!eq(input, "OFF") && (!eq(text(element, "instruction"), "SCALE_X") || eq(input, "ON")))
+                calculation = eq(text(element, "instruction"), "SCALE_X") ? calculateScale(dataValues, scaleSourceType(program, element), assignmentType(program, element))
+                    : calculateAssignment(text(element, "instruction"), dataValues, assignmentType(program, element));
             else { put(calculation, "status", "UNKNOWN"); put(calculation, "value", "UNKNOWN"); put(calculation, "reason", "Assignment is disabled or its enable is unknown"); }
             put(calculation, "inputs", copy(dataValues));
             output = eq(input, "OFF") ? "OFF" : eq(input, "UNKNOWN") ? "UNKNOWN" : eq(text(calculation, "status"), "OK") ? "ON" : eq(text(calculation, "status"), "ERROR") ? "OFF" : "UNKNOWN";
@@ -1041,12 +1112,13 @@ const integerComparison = (first, second, operator, type) => {
             }
             if (has(dataValues, "en")) add(enableStates, valueState(text(dataValues, "en")));
             enableInput = any(enableStates);
-            put(powerOutputs, "ENO", enableInput);
+            let enableOutput = eq(text(element, "instruction"), "SCALE_X") ? output : enableInput;
+            put(powerOutputs, "ENO", enableOutput);
             // Enable power is independent of calculations. Explicit outputs
             // such as timer/latch Q retain their own instruction behavior.
             let otherOutput = packedTimer(element) || eq(text(element, "instruction"), "SR") || eq(text(element, "instruction"), "RS");
             for (const pin of list(element, "powerOutputs")) if (!eq(pinName(string(pin)), "eno")) otherOutput = true;
-            if (!otherOutput) output = enableInput;
+            if (!otherOutput) output = enableOutput;
         }
         if (contains(list(element, "negatedPins"), "out")) output = invert(output);
         let writeHistory = array();
