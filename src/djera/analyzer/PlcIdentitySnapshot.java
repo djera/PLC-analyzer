@@ -62,6 +62,12 @@ public final class PlcIdentitySnapshot {
             byte[] response0000 = requestSzl(socket, input, 3, 0x0000);
             values.add(decodeAvailableSzlIds("List of supported SZL-IDs (SZL 0x0000)", response0000));
 
+            // Exploratory: confirmed-supported IDs beyond 0x0011/0x001C, record format not yet known.
+            for (int szlId : new int[] {0x0024, 0x0074, 0x0131}) {
+                byte[] response = requestSzl(socket, input, 4 + szlId, szlId);
+                values.add(decodeAvailableSzlIds(String.format("Exploratory SZL 0x%04X", szlId), response));
+            }
+
             result.put("ok", values.stream().noneMatch(value -> value.containsKey("error")));
         } catch (IOException e) {
             result.put("ok", false);
