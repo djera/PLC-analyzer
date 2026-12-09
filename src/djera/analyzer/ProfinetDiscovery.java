@@ -6,6 +6,7 @@ import org.pcap4j.core.PcapNativeException;
 import org.pcap4j.core.PcapNetworkInterface;
 import org.pcap4j.core.PcapNetworkInterface.PromiscuousMode;
 import org.pcap4j.core.Pcaps;
+import org.pcap4j.core.RawPacketListener;
 import org.pcap4j.packet.UnknownPacket;
 
 import java.net.NetworkInterface;
@@ -66,13 +67,23 @@ public final class ProfinetDiscovery {
                 handle.sendPacket(new UnknownPacket.Builder().rawData(buildIdentifyRequest(srcMac, xid)).build());
 
                 Map<String, Map<String, Object>> byMac = new LinkedHashMap<>();
-                long deadline = System.currentTimeMillis() + timeoutSeconds * 1000L;
-                while (System.currentTimeMillis() < deadline) {
-                    byte[] raw = handle.getNextRawPacket();
-                    if (raw == null) continue;
-                    Map<String, Object> device = parseIdentifyResponse(raw);
-                    if (device != null) byMac.put((String) device.get("mac"), device);
-                }
+                // getNextRawPacket()'s per-call timeout isn't reliably honored on this box's
+                // capture backend (TPACKET_V3) - it can block past it with no packets arriving.
+                // loop()/breakLoop() is pcap4j's documented way to bound capture duration instead.
+                Thread captureThread = new Thread(() -> {
+                    try {
+                        handle.loop(-1, (RawPacketListener) raw -> {
+                            Map<String, Object> device = parseIdentifyResponse(raw);
+                            if (device != null) byMac.put((String) device.get("mac"), device);
+                        });
+                    } catch (Exception ignored) {
+                        // Expected: breakLoop() below causes loop() to return/throw.
+                    }
+                });
+                captureThread.start();
+                captureThread.join(timeoutSeconds * 1000L);
+                handle.breakLoop();
+                captureThread.join(1000);
                 devices.addAll(byMac.values());
             }
             result.put("ok", true);
