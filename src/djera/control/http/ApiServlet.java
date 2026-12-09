@@ -25,6 +25,7 @@ import java.util.function.Function;
 import java.util.concurrent.Semaphore;
 import djera.analyzer.drive.LenzeSnapshot;
 import djera.analyzer.PlcIdentitySnapshot;
+import djera.analyzer.ProfinetDiscovery;
 import javax.servlet.ServletException;
 import javax.servlet.http.HttpServlet;
 import javax.servlet.http.HttpServletRequest;
@@ -116,6 +117,36 @@ public final class ApiServlet extends HttpServlet {
                 }
             }
             gson.toJson(PlcIdentitySnapshot.read(ip.trim(), hardwareId), response.getWriter());
+            return;
+        }
+        if ("/profinetDiscover".equals(request.getPathInfo())) {
+            String ip = request.getParameter("ip");
+            String interfaceParam = request.getParameter("interface");
+            String interfaceName;
+            if (interfaceParam != null && !interfaceParam.trim().isEmpty()) {
+                interfaceName = interfaceParam.trim();
+            } else if (ip != null && !ip.trim().isEmpty()) {
+                try {
+                    interfaceName = ProfinetDiscovery.bridgeInterfaceFor(ip.trim());
+                } catch (IllegalArgumentException e) {
+                    error(response, 400, e.getMessage());
+                    return;
+                }
+            } else {
+                error(response, 400, "ip or interface is required");
+                return;
+            }
+            String timeoutParam = request.getParameter("timeout");
+            int timeoutSeconds = 5;
+            if (timeoutParam != null && !timeoutParam.trim().isEmpty()) {
+                try {
+                    timeoutSeconds = Integer.parseInt(timeoutParam.trim());
+                } catch (NumberFormatException e) {
+                    error(response, 400, "timeout must be an integer");
+                    return;
+                }
+            }
+            gson.toJson(ProfinetDiscovery.discover(interfaceName, timeoutSeconds), response.getWriter());
             return;
         }
         if ("/network".equals(request.getPathInfo())) {

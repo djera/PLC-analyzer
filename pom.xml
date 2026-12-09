@@ -117,5 +117,11 @@
 			<artifactId>jackson-databind</artifactId>
 			<version>2.12.3</version>
 		</dependency>
+		<!-- Raw-Ethernet send/receive for PROFINET DCP discovery (libpcap via JNA; needs CAP_NET_RAW on the running java process). -->
+		<dependency>
+			<groupId>org.pcap4j</groupId>
+			<artifactId>pcap4j-core</artifactId>
+			<version>1.8.2</version>
+		</dependency>
 	</dependencies>
 </project>
