@@ -29,7 +29,15 @@ public final class PlcIdentitySnapshot {
     private static final byte[] SRC_TSAP = {0x01, 0x00};
     private static final byte[] DST_TSAP = {0x01, 0x01};
 
+    /** I&M0 record number per Siemens' SZL-Lists-with-PROFINET/PROFIBUS compendium, table 2-6. */
+    private static final int RECORD_IM0 = 0xAFF0;
+
     public static Map<String, Object> read(String ip) {
+        return read(ip, null);
+    }
+
+    /** With hardwareId given, also reads that PROFINET module's I&M0 data record (vendor/order/serial/revision) through this CPU. */
+    public static Map<String, Object> read(String ip, Integer hardwareId) {
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("ip", ip);
         result.put("startedAt", System.currentTimeMillis());
@@ -51,21 +59,15 @@ public final class PlcIdentitySnapshot {
             if (!isS7(setupResponse) || (setupResponse[8] & 255) != 0x03)
                 throw new IOException("Setup Communication rejected: " + hex(setupResponse));
 
-            byte[] response0011 = requestSzl(socket, input, 1, 0x0011);
-            Map<String, Object> cpuModule = decodeSzlRecords("Module identification (SZL 0x0011)", response0011, 28, PlcIdentitySnapshot::decodeModuleIdentification);
-            values.add(cpuModule);
+            if (hardwareId == null) {
+                byte[] response0011 = requestSzl(socket, input, 1, 0x0011);
+                values.add(decodeSzlRecords("Module identification (SZL 0x0011)", response0011, 28, PlcIdentitySnapshot::decodeModuleIdentification));
 
-            byte[] response001c = requestSzl(socket, input, 2, 0x001C);
-            Map<String, Object> component = decodeSzlRecords("Component identification (SZL 0x001C)", response001c, 34, PlcIdentitySnapshot::decodeComponentField);
-            values.add(component);
-
-            byte[] response0000 = requestSzl(socket, input, 3, 0x0000);
-            values.add(decodeAvailableSzlIds("List of supported SZL-IDs (SZL 0x0000)", response0000));
-
-            // Exploratory: confirmed-supported IDs beyond 0x0011/0x001C, record format not yet known.
-            for (int szlId : new int[] {0x0024, 0x0074, 0x0131}) {
-                byte[] response = requestSzl(socket, input, 4 + szlId, szlId);
-                values.add(decodeAvailableSzlIds(String.format("Exploratory SZL 0x%04X", szlId), response));
+                byte[] response001c = requestSzl(socket, input, 2, 0x001C);
+                values.add(decodeSzlRecords("Component identification (SZL 0x001C)", response001c, 34, PlcIdentitySnapshot::decodeComponentField));
+            } else {
+                byte[] imResponse = requestDataRecord(socket, input, 1, hardwareId, RECORD_IM0, 240);
+                values.add(decodeImRecord(String.format("I&M0 (hardware ID %d)", hardwareId), imResponse));
             }
 
             result.put("ok", values.stream().noneMatch(value -> value.containsKey("error")));
@@ -75,6 +77,69 @@ public final class PlcIdentitySnapshot {
         }
         result.put("completedAt", System.currentTimeMillis());
         return result;
+    }
+
+    /**
+     * Classic S7 "Read Var" (function 0x04) with one item addressed to a PROFINET/PROFIBUS data
+     * record - not a separate S7 function, just the normal S7ANY item with area=DATARECORD (0x01),
+     * reinterpreting the usual length/DB-number/address slots as MLEN/INDEX(record number)/ID
+     * (module hardware ID). Confirmed against Wireshark's s7comm dissector source (s7comm_syntaxid_s7any).
+     */
+    private static byte[] requestDataRecord(Socket socket, DataInputStream input, int pduRef, int hardwareId, int recordNumber, int maxLen) throws IOException {
+        byte[] item = new WireWriter()
+            .u8(0x12).u8(0x0A).u8(0x10) // variable-specification type, length=10, syntax ID S7ANY
+            .u8(0x02) // transport size: BYTE
+            .u16(maxLen) // MLEN
+            .u16(recordNumber) // INDEX
+            .u8(0x01) // area: DATARECORD
+            .u8((hardwareId >> 16) & 0xFF).u8((hardwareId >> 8) & 0xFF).u8(hardwareId & 0xFF) // ID, 3 bytes big-endian
+            .toByteArray();
+        byte[] parameter = new WireWriter().u8(0x04).u8(0x01).bytes(item).toByteArray();
+        socket.getOutputStream().write(classicS7Packet(0x01, pduRef, parameter, null));
+        return readTpkt(input);
+    }
+
+    /**
+     * I&M0 is a fixed PROFINET-standard (not Siemens-specific) 54-byte record: VendorID(2) OrderID(20)
+     * SerialNumber(16) HardwareRevision(2) SoftwareRevision(4, same [prefix-char][major][minor][patch]
+     * shape already confirmed for Siemens firmware strings) RevisionCounter(2) ProfileID(2)
+     * ProfileSpecificType(2) Version(2) Supported(2). Response is a plain Read-Var Ack_Data (not
+     * Userdata), so its common header includes the 2-byte error_class/error_code the Userdata-based
+     * SZL responses don't have.
+     */
+    private static Map<String, Object> decodeImRecord(String name, byte[] packet) {
+        Map<String, Object> value = new LinkedHashMap<>();
+        value.put("name", name);
+        try {
+            if (!isS7(packet)) throw new IOException("Not an S7 response");
+            int headerStart = 7;
+            int s7ParamLen = u16(packet, headerStart + 6);
+            int dataStart = headerStart + 12 + s7ParamLen; // +12: common header plus error_class/error_code
+            int returnCode = packet[dataStart] & 255;
+            if (returnCode != 0xFF) throw new IOException(String.format("Read Record error 0x%02X", returnCode));
+            int recordStart = dataStart + 4; // item header: return_code(1) transport_size(1) length(2)
+            if (recordStart + 54 > packet.length) throw new IOException("Response shorter than one I&M0 record");
+            value.put("vendorId", u16(packet, recordStart));
+            value.put("orderId", ascii(packet, recordStart + 2, 20));
+            value.put("serialNumber", ascii(packet, recordStart + 22, 16));
+            value.put("hardwareRevision", u16(packet, recordStart + 38));
+            value.put("softwareRevision", decodeFourByteVersion(packet, recordStart + 40));
+            value.put("revisionCounter", u16(packet, recordStart + 44));
+            value.put("profileId", u16(packet, recordStart + 46));
+            value.put("profileSpecificType", u16(packet, recordStart + 48));
+            value.put("version", String.format("%d.%d", packet[recordStart + 50] & 255, packet[recordStart + 51] & 255));
+            value.put("supported", u16(packet, recordStart + 52));
+        } catch (IOException | RuntimeException e) {
+            value.put("error", e.getMessage());
+        }
+        value.put("rawHex", hex(packet));
+        return value;
+    }
+
+    private static String decodeFourByteVersion(byte[] packet, int offset) {
+        int prefix = packet[offset] & 255;
+        if (prefix < 0x41 || prefix > 0x5a) return "";
+        return String.format("%c%d.%d.%d", prefix, packet[offset + 1] & 255, packet[offset + 2] & 255, packet[offset + 3] & 255);
     }
 
     private static byte[] requestSzl(Socket socket, DataInputStream input, int pduRef, int szlId) throws IOException {
@@ -153,39 +218,6 @@ public final class PlcIdentitySnapshot {
             value.put("rawHex", hex(packet));
             return value;
         }
-    }
-
-    /**
-     * SZL 0x0000: the CPU's own list of which SZL-IDs it supports, reported here with the full raw
-     * data bytes regardless of what record stride we guess, since this is exploratory - we don't yet
-     * know the confirmed record format the way we do for 0x0011/0x001C.
-     */
-    private static Map<String, Object> decodeAvailableSzlIds(String name, byte[] packet) {
-        Map<String, Object> value = new LinkedHashMap<>();
-        value.put("name", name);
-        try {
-            if (!isS7(packet)) throw new IOException("Not an S7 response");
-            int headerStart = 7;
-            int s7ParamLen = u16(packet, headerStart + 6);
-            int dataStart = headerStart + 10 + s7ParamLen;
-            int returnCode = packet[dataStart] & 255;
-            if (returnCode != 0xFF && returnCode != 0x00) throw new IOException(String.format("SZL read error 0x%02X", returnCode));
-            int recordLength = u16(packet, dataStart + 8);
-            int recordCount = u16(packet, dataStart + 10);
-            value.put("recordLength", recordLength);
-            value.put("recordCount", recordCount);
-            int recordStart = dataStart + 12;
-            List<String> idsAsIfFourByteRecords = new ArrayList<>();
-            for (int offset = recordStart; offset + 4 <= packet.length; offset += 4) {
-                idsAsIfFourByteRecords.add(String.format("id=0x%04X flags=0x%04X", u16(packet, offset), u16(packet, offset + 2)));
-            }
-            value.put("ifFourByteRecords", idsAsIfFourByteRecords);
-            value.put("dataHex", hex(java.util.Arrays.copyOfRange(packet, dataStart, packet.length)));
-        } catch (IOException | RuntimeException e) {
-            value.put("error", e.getMessage());
-            value.put("rawHex", hex(packet));
-        }
-        return value;
     }
 
     /** SZL 0x0011 index 0x0001: 2-byte index, 20-byte ASCII MLFB/order number, 2-byte module type, 2-byte version, 2-byte PG-file release. */

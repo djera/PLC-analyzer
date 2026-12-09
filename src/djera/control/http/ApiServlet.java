@@ -105,7 +105,17 @@ public final class ApiServlet extends HttpServlet {
         if ("/plcIdentity".equals(request.getPathInfo())) {
             String ip = request.getParameter("ip");
             if (ip == null || ip.trim().isEmpty()) { error(response, 400, "ip is required"); return; }
-            gson.toJson(PlcIdentitySnapshot.read(ip.trim()), response.getWriter());
+            String hardwareIdParam = request.getParameter("hardwareId");
+            Integer hardwareId = null;
+            if (hardwareIdParam != null && !hardwareIdParam.trim().isEmpty()) {
+                try {
+                    hardwareId = Integer.valueOf(hardwareIdParam.trim());
+                } catch (NumberFormatException e) {
+                    error(response, 400, "hardwareId must be an integer");
+                    return;
+                }
+            }
+            gson.toJson(PlcIdentitySnapshot.read(ip.trim(), hardwareId), response.getWriter());
             return;
         }
         if ("/network".equals(request.getPathInfo())) {
