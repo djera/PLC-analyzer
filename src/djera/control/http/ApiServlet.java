@@ -128,6 +128,21 @@ public final class ApiServlet extends HttpServlet {
             gson.toJson(session.getNetworkData(), response.getWriter());
             return;
         }
+        if ("/dumpDeviceAttributes".equals(request.getPathInfo())) {
+            SessionManager manager = managerSupplier.get();
+            if (manager == null) { error(response, 503, "Session manager is not ready"); return; }
+            String ip = request.getParameter("ip");
+            String hardwareIdParam = request.getParameter("hardwareId");
+            if (ip == null || ip.trim().isEmpty() || hardwareIdParam == null) { error(response, 400, "ip and hardwareId are required"); return; }
+            Session session = manager.getSession(ip.trim());
+            if (session == null) { error(response, 404, "Unknown PLC session"); return; }
+            try {
+                gson.toJson(session.dumpDeviceAttributes(Integer.parseInt(hardwareIdParam.trim())), response.getWriter());
+            } catch (NumberFormatException e) {
+                error(response, 400, "hardwareId must be an integer");
+            }
+            return;
+        }
         if (!"/getSessionList".equals(request.getPathInfo()) && !"/getSignalList".equals(request.getPathInfo()) && !"/getSignalData".equals(request.getPathInfo())) {
             error(response, HttpServletResponse.SC_NOT_FOUND, "Unknown API endpoint");
             return;

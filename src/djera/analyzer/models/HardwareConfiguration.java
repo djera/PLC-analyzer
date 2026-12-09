@@ -74,6 +74,59 @@ public final class HardwareConfiguration {
             device.ioMappings.add(new Device.IoMapping(name, direction, address, (int)length, hwIo, device.hardwareId));
     }
 
+    /**
+     * Debug: dump every attribute of the device object with this hardware ID, plus its whole
+     * descendant subtree (submodules/ports/etc) with class IDs and attributes - looking for
+     * whatever carries the PROFINET diagnostic/logical address (LADDR) used by RDREC, since
+     * attribute 2266 (the hardwareId we already use) turned out not to be it.
+     */
+    public static Map<String, Object> dumpDeviceAttributes(S7CommPlusPacket packet, int hardwareId) {
+        Map<String, Object> result = new LinkedHashMap<>();
+        if (packet == null || packet.rootObject == null) {
+            result.put("error", "No live device data for this session");
+            return result;
+        }
+        S7Object found = findDevice(packet.rootObject, hardwareId);
+        if (found == null) {
+            result.put("error", "No device object with hardwareId " + hardwareId + " found in the current session tree");
+            return result;
+        }
+        result.put("subtree", dumpObject(found, 0));
+        return result;
+    }
+
+    private static S7Object findDevice(S7Object object, int hardwareId) {
+        if (object.getClassId() == 2395 && number(attribute(object, 2266)) == hardwareId) return object;
+        for (S7Object child : object.children) {
+            S7Object found = findDevice(child, hardwareId);
+            if (found != null) return found;
+        }
+        return null;
+    }
+
+    private static Map<String, Object> dumpObject(S7Object object, int depth) {
+        Map<String, Object> node = new LinkedHashMap<>();
+        node.put("relationId", object.getRelationId());
+        node.put("classId", object.getClassId());
+        Map<String, String> attributes = new LinkedHashMap<>();
+        for (Attribute attribute : object.attributes) {
+            try {
+                attributes.put(String.valueOf(attribute.getId()), attribute.getString());
+            } catch (RuntimeException e) {
+                attributes.put(String.valueOf(attribute.getId()), "<unreadable: " + e.getMessage() + ">");
+            }
+        }
+        node.put("attributes", attributes);
+        if (depth < 4) {
+            List<Map<String, Object>> children = new ArrayList<>();
+            for (S7Object child : object.children) children.add(dumpObject(child, depth + 1));
+            node.put("children", children);
+        } else {
+            node.put("children", "<truncated at depth 4>");
+        }
+        return node;
+    }
+
     private static String ipv4(byte[] bytes, int offset) {
         return (bytes[offset] & 255) + "." + (bytes[offset + 1] & 255) + "."
             + (bytes[offset + 2] & 255) + "." + (bytes[offset + 3] & 255);

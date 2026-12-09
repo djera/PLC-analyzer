@@ -78,6 +78,16 @@ public class Session extends RealtimeSerializable implements Serializable, WebSt
         result.put("ip", ip);
         return result;
     }
+
+    /** Debug: dump a device object's raw attributes/subtree, hunting for the PROFINET diagnostic address. */
+    public Map<String, Object> dumpDeviceAttributes(int hardwareId) {
+        S7CommPlusPacket packet;
+        synchronized (this) {
+            packet = connection != null && connection.deviceData != null ? connection.deviceData
+                : rootObject == null ? null : rootObject.getDeviceData();
+        }
+        return HardwareConfiguration.dumpDeviceAttributes(packet, hardwareId);
+    }
 	public volatile boolean running;
 	public volatile boolean connected;
 	public volatile String connectionState = PLCS7PlusConn.ConnectionState.NO_CONNECTION.name();
