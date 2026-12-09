@@ -59,6 +59,9 @@ public final class PlcIdentitySnapshot {
             Map<String, Object> component = decodeSzlRecords("Component identification (SZL 0x001C)", response001c, 34, PlcIdentitySnapshot::decodeComponentField);
             values.add(component);
 
+            byte[] response0000 = requestSzl(socket, input, 3, 0x0000);
+            values.add(decodeAvailableSzlIds("List of supported SZL-IDs (SZL 0x0000)", response0000));
+
             result.put("ok", values.stream().noneMatch(value -> value.containsKey("error")));
         } catch (IOException e) {
             result.put("ok", false);
@@ -144,6 +147,39 @@ public final class PlcIdentitySnapshot {
             value.put("rawHex", hex(packet));
             return value;
         }
+    }
+
+    /**
+     * SZL 0x0000: the CPU's own list of which SZL-IDs it supports, reported here with the full raw
+     * data bytes regardless of what record stride we guess, since this is exploratory - we don't yet
+     * know the confirmed record format the way we do for 0x0011/0x001C.
+     */
+    private static Map<String, Object> decodeAvailableSzlIds(String name, byte[] packet) {
+        Map<String, Object> value = new LinkedHashMap<>();
+        value.put("name", name);
+        try {
+            if (!isS7(packet)) throw new IOException("Not an S7 response");
+            int headerStart = 7;
+            int s7ParamLen = u16(packet, headerStart + 6);
+            int dataStart = headerStart + 10 + s7ParamLen;
+            int returnCode = packet[dataStart] & 255;
+            if (returnCode != 0xFF && returnCode != 0x00) throw new IOException(String.format("SZL read error 0x%02X", returnCode));
+            int recordLength = u16(packet, dataStart + 8);
+            int recordCount = u16(packet, dataStart + 10);
+            value.put("recordLength", recordLength);
+            value.put("recordCount", recordCount);
+            int recordStart = dataStart + 12;
+            List<String> idsAsIfFourByteRecords = new ArrayList<>();
+            for (int offset = recordStart; offset + 4 <= packet.length; offset += 4) {
+                idsAsIfFourByteRecords.add(String.format("id=0x%04X flags=0x%04X", u16(packet, offset), u16(packet, offset + 2)));
+            }
+            value.put("ifFourByteRecords", idsAsIfFourByteRecords);
+            value.put("dataHex", hex(java.util.Arrays.copyOfRange(packet, dataStart, packet.length)));
+        } catch (IOException | RuntimeException e) {
+            value.put("error", e.getMessage());
+            value.put("rawHex", hex(packet));
+        }
+        return value;
     }
 
     /** SZL 0x0011 index 0x0001: 2-byte index, 20-byte ASCII MLFB/order number, 2-byte module type, 2-byte version, 2-byte PG-file release. */
