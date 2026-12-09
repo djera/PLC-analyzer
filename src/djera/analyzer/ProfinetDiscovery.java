@@ -2,11 +2,8 @@ package djera.analyzer;
 
 import org.pcap4j.core.BpfProgram.BpfCompileMode;
 import org.pcap4j.core.PcapHandle;
-import org.pcap4j.core.PcapNativeException;
-import org.pcap4j.core.PcapNetworkInterface;
 import org.pcap4j.core.PcapNetworkInterface.PromiscuousMode;
 import org.pcap4j.core.Pcaps;
-import org.pcap4j.core.RawPacketListener;
 import org.pcap4j.packet.UnknownPacket;
 
 import java.net.NetworkInterface;
@@ -56,45 +53,37 @@ public final class ProfinetDiscovery {
         List<Map<String, Object>> devices = new ArrayList<>();
         result.put("devices", devices);
         try {
-            PcapNetworkInterface nif = Pcaps.getDevByName(interfaceName);
-            if (nif == null) throw new IllegalArgumentException("No such interface: " + interfaceName);
+            if (Pcaps.getDevByName(interfaceName) == null)
+                throw new IllegalArgumentException("No such interface: " + interfaceName);
             byte[] srcMac = localMac(interfaceName);
 
-            PcapHandle handle = nif.openLive(65536, PromiscuousMode.NONPROMISCUOUS, 50);
+            // immediateMode(true) is required here: plain openLive()'s read timeout is not
+            // honored on this box's capture backend (libpcap with TPACKET_V3) when no packet
+            // ever arrives - getNextRawPacket() blocks indefinitely instead of returning null.
+            // Immediate mode disables the buffering responsible for that.
+            PcapHandle handle = new PcapHandle.Builder(interfaceName)
+                    .snaplen(65536)
+                    .promiscuousMode(PromiscuousMode.NONPROMISCUOUS)
+                    .timeoutMillis(50)
+                    .immediateMode(true)
+                    .build();
             Map<String, Map<String, Object>> byMac = new LinkedHashMap<>();
-            Thread captureThread = null;
             try {
                 handle.setFilter("ether proto 0x8892 and ether[14:2] == 0xfeff", BpfCompileMode.OPTIMIZE);
 
                 int xid = new SecureRandom().nextInt(0x7fffffff);
                 handle.sendPacket(new UnknownPacket.Builder().rawData(buildIdentifyRequest(srcMac, xid)).build());
 
-                // getNextRawPacket()'s per-call timeout, and breakLoop()'s cooperative flag, both
-                // only take effect between packet deliveries - with zero matching traffic the
-                // native blocking read never wakes up to check either. Forcibly closing the handle
-                // (below, in finally) is what actually interrupts it on this box's capture backend.
-                captureThread = new Thread(() -> {
-                    try {
-                        handle.loop(-1, (RawPacketListener) raw -> {
-                            Map<String, Object> device = parseIdentifyResponse(raw);
-                            if (device != null) byMac.put((String) device.get("mac"), device);
-                        });
-                    } catch (Exception ignored) {
-                        // Expected: closing the handle below causes loop() to return/throw.
-                    }
-                });
-                captureThread.start();
-                captureThread.join(timeoutSeconds * 1000L);
+                long deadline = System.currentTimeMillis() + timeoutSeconds * 1000L;
+                while (System.currentTimeMillis() < deadline) {
+                    byte[] raw = handle.getNextRawPacket();
+                    if (raw == null) continue;
+                    Map<String, Object> device = parseIdentifyResponse(raw);
+                    if (device != null) byMac.put((String) device.get("mac"), device);
+                }
             } finally {
                 handle.close();
-                if (captureThread != null) {
-                    try {
-                        captureThread.join(1000);
-                    } catch (InterruptedException ignored) {
-                    }
-                }
             }
-            // Only safe to read byMac now that the capture thread is confirmed stopped.
             devices.addAll(byMac.values());
             result.put("ok", true);
         } catch (Exception e) {
