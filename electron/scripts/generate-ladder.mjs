@@ -65,6 +65,20 @@ const letter = value => /^[A-Za-z_]$/.test(value);
 const fail = message => { throw new Error(message); };
 const errorMessage = error => error.message || 'Invalid calculation';
 const roundValue = (value, real) => real ? Math.fround(value) : value;
+const roundedInteger = value => {
+  const lower = Math.floor(value), fraction = value - lower;
+  const rounded = fraction < 0.5 ? lower : fraction > 0.5 ? lower + 1 : lower % 2 === 0 ? lower : lower + 1;
+  return BigInt(rounded).toString();
+};
+const scaleDecimal = value => {
+  const raw = String(value);
+  if (!raw.includes('e')) return raw;
+  const [mantissa, exponent] = raw.split('e'), sign = mantissa.startsWith('-') ? '-' : '';
+  const unsigned = sign ? mantissa.slice(1) : mantissa, digits = unsigned.replace('.', '');
+  const point = (unsigned.includes('.') ? unsigned.indexOf('.') : unsigned.length) + Number(exponent);
+  return sign + (point <= 0 ? '0.' + '0'.repeat(-point) + digits : point >= digits.length
+    ? digits + '0'.repeat(point - digits.length) : digits.slice(0, point) + '.' + digits.slice(point));
+};
 const orBits = (first, second, width) => {
   const parse = value => {
     let raw = value.trim().replaceAll('_', '').toUpperCase().replace(/^(BOOL|BYTE|WORD|DWORD|LWORD|B|W|DW|LW)#/, '');

@@ -55,6 +55,15 @@ public final class ProgramElementFactory {
             return element;
         }
         Element element = ElementRegistry.create(name);
+        if ("SCALE_X".equals(element.instruction)) {
+            String source = node.templateValues.get("SrcType"), destination = node.templateValues.get("DestType");
+            if (source != null) element.inputs.get("VALUE").type = source;
+            if (destination != null) {
+                element.inputs.get("MIN").type = destination;
+                element.inputs.get("MAX").type = destination;
+                element.outputs.get("OUT").type = destination;
+            }
+        }
         if (element instanceof CalculateElement) {
             ((CalculateElement) element).setEquation(node.equation);
             element.setDataType(node.templateValues.getOrDefault("SrcType", node.templateValues.getOrDefault("Type", "REAL")));

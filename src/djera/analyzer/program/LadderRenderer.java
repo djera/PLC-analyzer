@@ -76,6 +76,8 @@ public final class LadderRenderer {
     private static double fail(String message) { throw new IllegalArgumentException(message); }
     private static String errorMessage(RuntimeException error) { return error.getMessage() == null ? "Invalid calculation" : error.getMessage(); }
     private static double roundValue(double value, boolean real) { return real ? (double) (float) value : value; }
+    private static String roundedInteger(double value) { return new BigDecimal(Math.rint(value)).toBigIntegerExact().toString(); }
+    private static String scaleDecimal(double value) { return numeric(value); }
     private static BigInteger bitString(String value, int width) {
         String raw = value.trim().replace("_", "").toUpperCase(Locale.ROOT).replaceFirst("^(BOOL|BYTE|WORD|DWORD|LWORD|B|W|DW|LW)#", "");
         if ("TRUE".equals(raw)) raw = "1"; else if ("FALSE".equals(raw)) raw = "0";
@@ -168,7 +170,62 @@ public final class LadderRenderer {
     public static boolean assignmentInstruction(String instruction) {
         return eq(instruction, "SHR") || eq(instruction, "S_MOVE") || eq(instruction, "MOVE") || eq(instruction, "ADD") || eq(instruction, "SUB") || eq(instruction, "MUL")
             || eq(instruction, "DIV") || eq(instruction, "ABS") || eq(instruction, "FLOOR") || eq(instruction, "INC") || eq(instruction, "DEC")
-            || eq(instruction, "LIMIT");
+            || eq(instruction, "LIMIT") || eq(instruction, "SCALE_X");
+    }
+
+    public static double scaleNumber(String value, boolean real) {
+        double result = floating(value, real);
+        if (!finite(result)) fail("SCALE_X input/result is not finite");
+        if (result != 0 && Math.abs(result) < (real ? 1.1754943508222875e-38 : 2.2250738585072014e-308)) fail("SCALE_X number outside normalized floating-point range");
+        return result;
+    }
+
+    public static JsonObject calculateScale(JsonObject values, String sourceType, String destinationType) {
+        JsonObject result = object(); String source = normalized(sourceType); String destination = normalized(destinationType);
+        try {
+            for (String pin : parts("min|value|max", "|"))
+                if (!has(values, pin) || eq(text(values, pin), "") || eq(normalized(text(values, pin)), "unknown")) fail("SCALE_X input is unavailable: " + pin);
+            if (!eq(source, "real") && !eq(source, "lreal")) fail("SCALE_X source type is unavailable or unsupported");
+            if (eq(destination, "")) fail("SCALE_X destination type is unavailable");
+            boolean integer = !eq(destination, "real") && !eq(destination, "lreal");
+            String lower = text(values, "min"); String upper = text(values, "max");
+            if (integer) {
+                if (eq(integerComparison(lower, upper, ">=", destination), "ON")) fail("SCALE_X MIN must be less than MAX (range error)");
+                JsonArray bounds = array(); add(bounds, lower); lower = integerOperation("ADD", bounds, destination);
+                bounds = array(); add(bounds, upper); upper = integerOperation("ADD", bounds, destination);
+            }
+            double mn = scaleNumber(lower, eq(destination, "real")); double mx = scaleNumber(upper, eq(destination, "real"));
+            if (!integer && mn >= mx) fail("SCALE_X MIN must be less than MAX (range error)");
+            double input = scaleNumber(text(values, "value"), eq(source, "real"));
+            boolean real = eq(source, "real") && !eq(destination, "lreal");
+            mn = roundValue(mn, real); mx = roundValue(mx, real);
+            double span = roundValue(mx - mn, real);
+            double product = roundValue(input * span, real);
+            double scaled = roundValue(product + mn, real);
+            if (!finite(span) || !finite(product) || !finite(scaled)) fail("SCALE_X result is not finite");
+            if (integer) {
+                JsonArray output = array(); add(output, roundedInteger(scaled));
+                put(result, "value", integerOperation("ADD", output, destination));
+            } else put(result, "value", scaleDecimal(scaleNumber(numeric(roundValue(scaled, eq(destination, "real"))), eq(destination, "real"))));
+            put(result, "status", "OK"); put(result, "reason", "");
+        } catch (RuntimeException error) {
+            String reason = errorMessage(error);
+            put(result, "status", reason.contains("unavailable") || reason.contains("unsupported") || reason.contains("Unsupported") ? "UNKNOWN" : "ERROR");
+            put(result, "value", "UNKNOWN"); put(result, "reason", reason);
+        }
+        put(result, "outputType", destination); put(result, "sourceType", source);
+        return result;
+    }
+
+    public static String scaleSourceType(JsonObject program, JsonObject element) {
+        String type = text(child(element, "templateValues"), "SrcType");
+        if (!eq(type, "")) return type;
+        for (String pin : keys(child(element, "operandRefs"))) if (eq(pinName(canonicalPin(element, pin)), "value")) {
+            type = text(child(element, "pinTypes"), canonicalPin(element, pin));
+            if (!eq(type, "")) return type;
+            return text(child(child(program, "symbols"), text(child(element, "operandRefs"), pin)), "type");
+        }
+        return "";
     }
 
     public static String valueState(String value) {
@@ -268,7 +325,7 @@ public final class LadderRenderer {
             }
             return "STRING";
         }
-        for (String key : parts("DestType|SrcType|Type", "|")) if (!eq(text(child(element, "templateValues"), key), "")) return text(child(element, "templateValues"), key);
+        for (String key : parts(eq(text(element, "instruction"), "SCALE_X") ? "DestType" : "DestType|SrcType|Type", "|")) if (!eq(text(child(element, "templateValues"), key), "")) return text(child(element, "templateValues"), key);
         for (String pin : keys(child(element, "operandRefs"))) {
             if (!writesOperand(element, pin)) continue;
             String type = text(child(element, "pinTypes"), canonicalPin(element, pin));
@@ -1055,7 +1112,9 @@ public final class LadderRenderer {
         }
         else if (eq(kind, "OR")) output = any(inputs);
         else if (assignmentInstruction(text(element, "instruction"))) {
-            if (!eq(input, "OFF")) calculation = calculateAssignment(text(element, "instruction"), dataValues, assignmentType(program, element));
+            if (!eq(input, "OFF") && (!eq(text(element, "instruction"), "SCALE_X") || eq(input, "ON")))
+                calculation = eq(text(element, "instruction"), "SCALE_X") ? calculateScale(dataValues, scaleSourceType(program, element), assignmentType(program, element))
+                    : calculateAssignment(text(element, "instruction"), dataValues, assignmentType(program, element));
             else { put(calculation, "status", "UNKNOWN"); put(calculation, "value", "UNKNOWN"); put(calculation, "reason", "Assignment is disabled or its enable is unknown"); }
             put(calculation, "inputs", copy(dataValues));
             output = eq(input, "OFF") ? "OFF" : eq(input, "UNKNOWN") ? "UNKNOWN" : eq(text(calculation, "status"), "OK") ? "ON" : eq(text(calculation, "status"), "ERROR") ? "OFF" : "UNKNOWN";
@@ -1085,12 +1144,13 @@ public final class LadderRenderer {
             }
             if (has(dataValues, "en")) add(enableStates, valueState(text(dataValues, "en")));
             enableInput = any(enableStates);
-            put(powerOutputs, "ENO", enableInput);
+            String enableOutput = eq(text(element, "instruction"), "SCALE_X") ? output : enableInput;
+            put(powerOutputs, "ENO", enableOutput);
             // Enable power is independent of calculations. Explicit outputs
             // such as timer/latch Q retain their own instruction behavior.
             boolean otherOutput = packedTimer(element) || eq(text(element, "instruction"), "SR") || eq(text(element, "instruction"), "RS");
             for (JsonElement pin : list(element, "powerOutputs")) if (!eq(pinName(string(pin)), "eno")) otherOutput = true;
-            if (!otherOutput) output = enableInput;
+            if (!otherOutput) output = enableOutput;
         }
         if (contains(list(element, "negatedPins"), "out")) output = invert(output);
         JsonArray writeHistory = array();
