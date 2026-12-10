@@ -14,12 +14,15 @@ import java.util.concurrent.TimeUnit;
 import djera.session.manager.Session;
 import djera.session.manager.RecordingSession;
 import djera.analyzer.models.DBValue;
+import djera.analyzer.models.ProgramNode;
 import java.util.ArrayList;
 import java.util.UUID;
 import djera.session.manager.SessionManager;
 
 /** Session snapshots plus schema-versioned, compressed discovery data. Owned by Line. */
 public final class SessionStore implements AutoCloseable {
+    // Bump when parser/normalization/binding changes require regeneration from saved discovery.
+    public static final int COMPILED_PROGRAM_CACHE_VERSION = 1;
     private final PostgresDatabase database;
     private final SessionManager manager;
     private final ScheduledExecutorService worker = Executors.newSingleThreadScheduledExecutor(task -> {
@@ -74,6 +77,8 @@ public final class SessionStore implements AutoCloseable {
                 + "\"sessionHash\" TEXT NOT NULL, \"gzipPayload\" BYTEA NOT NULL, "
                 + "\"lastUpdateTime\" TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP)");
             statement.executeUpdate("ALTER TABLE session_discovery ADD COLUMN IF NOT EXISTS \"deviceRevision\" TEXT NOT NULL DEFAULT ''");
+            statement.executeUpdate("ALTER TABLE session_discovery ADD COLUMN IF NOT EXISTS \"compiledPrograms\" BYTEA");
+            statement.executeUpdate("ALTER TABLE session_discovery ADD COLUMN IF NOT EXISTS \"compiledVersion\" INTEGER NOT NULL DEFAULT 0");
         }
         try (Statement statement = connection.createStatement()) {
             statement.executeUpdate("CREATE TABLE IF NOT EXISTS recording_sessions ("
@@ -214,13 +219,17 @@ public final class SessionStore implements AutoCloseable {
         if (root == null || !root.addressBookFinished || !root.addressBookCompiled) return;
         String hash = session.schemaHash;
         String deviceRevision = root.getDeviceDataRevision();
-        try (PreparedStatement query = connection.prepareStatement("SELECT \"sessionHash\", \"deviceRevision\" FROM session_discovery WHERE \"sessionIp\" = ?")) {
+        try (PreparedStatement query = connection.prepareStatement("SELECT \"sessionHash\", \"deviceRevision\", \"compiledVersion\", (\"compiledPrograms\" IS NOT NULL) FROM session_discovery WHERE \"sessionIp\" = ?")) {
             query.setString(1, session.ip);
             try (ResultSet rows = query.executeQuery()) {
-                if (rows.next() && hash.equals(rows.getString(1)) && deviceRevision.equals(rows.getString(2))) return;
+                if (rows.next() && hash.equals(rows.getString(1)) && deviceRevision.equals(rows.getString(2))
+                    && rows.getInt(3) == COMPILED_PROGRAM_CACHE_VERSION && rows.getBoolean(4)
+                    && !session.isCompiledProgramCacheDirty()) return;
             }
         }
         long started = System.nanoTime();
+        ArrayList<ProgramNode> programs = session.programNodes;
+        byte[] compiled = compressPrograms(programs);
         byte[] payload = compressDiscovery(root);
         // Publish both snapshots atomically so their hashes agree on restoration.
         boolean autoCommit = connection.getAutoCommit();
@@ -228,7 +237,7 @@ public final class SessionStore implements AutoCloseable {
         connection.setAutoCommit(false);
         try {
             synchronized (session) {
-                if (session.rootObject != root || !hash.equals(session.schemaHash)) return;
+                if (session.rootObject != root || !hash.equals(session.schemaHash) || session.programNodes != programs) return;
                 try (PreparedStatement update = connection.prepareStatement("UPDATE sessions SET \"sessionHash\"=?, \"bytePayload\"=?, \"lastUpdateTime\"=CURRENT_TIMESTAMP WHERE \"sessionIp\"=?")) {
                     update.setString(1, hash);
                     update.setBytes(2, serialize(session));
@@ -236,14 +245,17 @@ public final class SessionStore implements AutoCloseable {
                     update.executeUpdate();
                 }
             }
-            try (PreparedStatement update = connection.prepareStatement("INSERT INTO session_discovery (\"sessionIp\", \"sessionHash\", \"gzipPayload\", \"deviceRevision\") VALUES (?, ?, ?, ?) ON CONFLICT (\"sessionIp\") DO UPDATE SET \"sessionHash\"=EXCLUDED.\"sessionHash\", \"gzipPayload\"=EXCLUDED.\"gzipPayload\", \"deviceRevision\"=EXCLUDED.\"deviceRevision\", \"lastUpdateTime\"=CURRENT_TIMESTAMP")) {
+            try (PreparedStatement update = connection.prepareStatement("INSERT INTO session_discovery (\"sessionIp\", \"sessionHash\", \"gzipPayload\", \"deviceRevision\", \"compiledPrograms\", \"compiledVersion\") VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (\"sessionIp\") DO UPDATE SET \"sessionHash\"=EXCLUDED.\"sessionHash\", \"gzipPayload\"=EXCLUDED.\"gzipPayload\", \"deviceRevision\"=EXCLUDED.\"deviceRevision\", \"compiledPrograms\"=EXCLUDED.\"compiledPrograms\", \"compiledVersion\"=EXCLUDED.\"compiledVersion\", \"lastUpdateTime\"=CURRENT_TIMESTAMP")) {
                 update.setString(1, session.ip);
                 update.setString(2, hash);
                 update.setBytes(3, payload);
                 update.setString(4, deviceRevision);
+                update.setBytes(5, compiled);
+                update.setInt(6, COMPILED_PROGRAM_CACHE_VERSION);
                 update.executeUpdate();
             }
             connection.commit();
+            session.markCompiledProgramsSaved(programs);
             System.out.println("Saved discovery for " + session.ip + ": " + payload.length
                 + " compressed bytes in " + ((System.nanoTime() - started) / 1_000_000) + " ms");
         } finally {
@@ -253,15 +265,23 @@ public final class SessionStore implements AutoCloseable {
     }
 
     private void restoreDiscovery(Connection connection, Session session) throws SQLException {
-        try (PreparedStatement query = connection.prepareStatement("SELECT \"sessionHash\", \"gzipPayload\" FROM session_discovery WHERE \"sessionIp\"=?")) {
+        try (PreparedStatement query = connection.prepareStatement("SELECT \"sessionHash\", \"gzipPayload\", \"compiledPrograms\", \"compiledVersion\" FROM session_discovery WHERE \"sessionIp\"=?")) {
             query.setString(1, session.ip);
             try (ResultSet rows = query.executeQuery()) {
                 if (rows.next() && session.schemaHash.equals(rows.getString(1))) {
                     try {
                         session.rootObject = decompressDiscovery(rows.getBytes(2));
-                        // The saved compiled flag describes the previous process; derived fields are transient.
                         session.rootObject.addressBookCompiled = false;
-                        SessionManager.compileDiscovery(session);
+                        boolean restored = false;
+                        if (rows.getInt(4) == COMPILED_PROGRAM_CACHE_VERSION) {
+                            try {
+                                SessionManager.restoreCompiledDiscovery(session, decompressPrograms(rows.getBytes(3)));
+                                restored = true;
+                            } catch (IOException | ClassNotFoundException | RuntimeException invalidCache) {
+                                System.err.println("Rebuilding compiled programs for " + session.ip + ": " + invalidCache.getMessage());
+                            }
+                        }
+                        if (!restored) SessionManager.compileDiscovery(session);
                     }
                     catch (IOException | ClassNotFoundException | RuntimeException e) {
                         // Leave the session unready so an incomplete restore cannot be exported as complete.
@@ -270,6 +290,26 @@ public final class SessionStore implements AutoCloseable {
                     }
                 }
             }
+        }
+    }
+
+    public static byte[] compressPrograms(ArrayList<ProgramNode> programs) throws IOException {
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        try (ObjectOutputStream output = new ObjectOutputStream(new GZIPOutputStream(bytes))) { output.writeObject(programs); }
+        return bytes.toByteArray();
+    }
+
+    public static ArrayList<ProgramNode> decompressPrograms(byte[] bytes) throws IOException, ClassNotFoundException {
+        if (bytes == null) throw new IOException("Missing compiled program cache");
+        try (ObjectInputStream input = new ObjectInputStream(new GZIPInputStream(new ByteArrayInputStream(bytes)))) {
+            Object value = input.readObject();
+            if (!(value instanceof ArrayList<?>)) throw new IOException("Invalid compiled program cache");
+            ArrayList<ProgramNode> programs = new ArrayList<>();
+            for (Object entry : (ArrayList<?>)value) {
+                if (!(entry instanceof ProgramNode)) throw new IOException("Invalid compiled program entry");
+                programs.add((ProgramNode)entry);
+            }
+            return programs;
         }
     }
 

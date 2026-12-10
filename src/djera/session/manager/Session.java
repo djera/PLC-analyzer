@@ -97,6 +97,12 @@ public class Session extends RealtimeSerializable implements Serializable, WebSt
     public volatile ArrayList<Device> devices = new ArrayList<>();
 
 	public transient volatile ArrayList<ProgramNode> programNodes = new ArrayList<>();
+    private transient volatile boolean compiledProgramsDirty = true;
+    public boolean isCompiledProgramCacheDirty() { return compiledProgramsDirty; }
+    public synchronized void markCompiledProgramsSaved(ArrayList<ProgramNode> saved) {
+        if (programNodes == saved) compiledProgramsDirty = false;
+    }
+
     public volatile String schemaHash = SessionSchemaHash.calculate(dbList);
 	public volatile ArrayList<DBValue> observingList = new ArrayList<>();
 	public ConcurrentMap<String, ActualValue> actualValues = new ConcurrentHashMap<>();
@@ -567,6 +573,7 @@ public class Session extends RealtimeSerializable implements Serializable, WebSt
 		rootObject = null;
 		flatList = new HashMap<>();
 		programNodes = new ArrayList<>();
+        compiledProgramsDirty = true;
 		if (dbList == null) dbList = new ArrayList<>();
         if (devices == null) devices = new ArrayList<>();
 		if (observingList == null) observingList = new ArrayList<>();
@@ -741,6 +748,7 @@ public class Session extends RealtimeSerializable implements Serializable, WebSt
 
 	public synchronized void updateProgramNodes(ArrayList<ProgramNode> values) {
 		programNodes = new ArrayList<>(values);
+        compiledProgramsDirty = true;
         signalWriters = SignalExplorer.index(values);
         machineDefinitions = null;
         buildingMachineDefinitions = null;

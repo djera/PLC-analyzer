@@ -841,6 +841,7 @@ public final class SignalApiTest {
         ResultSet rows = proxy(ResultSet.class, (p, m, a) -> {
             if (m.getName().equals("next")) return true;
             if (m.getName().equals("getString")) return restored.schemaHash;
+            if (m.getName().equals("getInt")) return 0;
             if (m.getName().equals("getBytes")) return savedDiscovery;
             return null;
         });
@@ -860,6 +861,76 @@ public final class SignalApiTest {
         check(ready.status == 200 && ready.json().getAsJsonArray("programNodes").size() == 1,
             "First API export after restore includes programs");
         check(restored.beginSignalRead() == null, "Restoration queues no PLC reads");
+        byte[] compiled = SessionStore.compressPrograms(original.programNodes);
+        S7CommPlusPacket noParsing = SessionStore.decompressDiscovery(savedDiscovery);
+        // If a valid cache accidentally goes through the raw parser, this fixture cannot compile.
+        noParsing.addressBookList.get(0).detailedObject = null;
+        byte[] cacheOnlyDiscovery = SessionStore.compressDiscovery(noParsing);
+        for (int mode = 0; mode < 4; mode++) {
+            final int cacheMode = mode;
+            Session candidate = SessionStore.deserialize(SessionStore.serialize(original));
+            ResultSet cachedRows = proxy(ResultSet.class, (p, m, a) -> {
+                if (m.getName().equals("next")) return true;
+                if (m.getName().equals("getString")) return candidate.schemaHash;
+                if (m.getName().equals("getInt")) return cacheMode == 2 ? -1 : SessionStore.COMPILED_PROGRAM_CACHE_VERSION;
+                if (m.getName().equals("getBytes")) {
+                    if ((Integer)a[0] == 2) return cacheMode == 0 ? cacheOnlyDiscovery : savedDiscovery;
+                    return cacheMode == 1 ? null : cacheMode == 3 ? new byte[]{1, 2, 3} : compiled;
+                }
+                return null;
+            });
+            PreparedStatement cachedQuery = proxy(PreparedStatement.class, (p, m, a) -> m.getName().equals("executeQuery") ? cachedRows : null);
+            Connection cachedConnection = proxy(Connection.class, (p, m, a) -> m.getName().equals("prepareStatement") ? cachedQuery : null);
+            try (SessionStore store = new SessionStore(null, new SessionManager(null))) {
+                restore.invoke(store, cachedConnection, candidate);
+            }
+            check(candidate.isAddressBookReady(), "Cache restore/fallback is ready, mode " + mode);
+            check(candidate.findSignal("8A0E0001") != null && candidate.findSignal("8A0E0001-0001") != null, "Root and member indexes restored without DB parsing");
+            check(GSON.toJson(candidate.getMachineData().get("signalWriters")).equals(expected), "Cached writer bindings match parser output");
+            check(candidate.isCompiledProgramCacheDirty() == (mode != 0), "Only fallback caches require saving");
+            check(candidate.beginSignalRead() == null, "Cache restore never reads CPU");
+        }
+        // A program-only publication must invalidate persistence even if the DB schema hash is unchanged.
+        String hashBefore = original.schemaHash;
+        original.markCompiledProgramsSaved(original.programNodes);
+        original.updateProgramNodes(new ArrayList<>(original.programNodes));
+        check(original.isCompiledProgramCacheDirty() && hashBefore.equals(original.schemaHash), "Program refresh independently invalidates persistent cache");
+        Method save = SessionStore.class.getDeclaredMethod("saveDiscovery", Connection.class, Session.class);
+        save.setAccessible(true);
+        Map<Integer, Object> savedBindings = new HashMap<>();
+        AtomicLong commits = new AtomicLong(), updates = new AtomicLong();
+        ResultSet savedRows = proxy(ResultSet.class, (p, m, a) -> {
+            if (m.getName().equals("next")) return true;
+            if (m.getName().equals("getString")) return (Integer)a[0] == 1 ? original.schemaHash : original.rootObject.getDeviceDataRevision();
+            if (m.getName().equals("getInt")) return SessionStore.COMPILED_PROGRAM_CACHE_VERSION;
+            if (m.getName().equals("getBoolean")) return true;
+            return null;
+        });
+        Connection writer = proxy(Connection.class, (p, m, a) -> {
+            if (m.getName().equals("getAutoCommit")) return true;
+            if (m.getName().equals("commit")) commits.incrementAndGet();
+            if (m.getName().equals("prepareStatement")) {
+                String sql = (String)a[0];
+                return proxy(PreparedStatement.class, (statement, operation, args) -> {
+                    if (operation.getName().equals("executeQuery")) return savedRows;
+                    if (operation.getName().startsWith("set") && sql.startsWith("INSERT INTO session_discovery"))
+                        savedBindings.put((Integer)args[0], args[1]);
+                    if (operation.getName().equals("executeUpdate")) { updates.incrementAndGet(); return 1; }
+                    return null;
+                });
+            }
+            return null;
+        });
+        try (SessionStore store = new SessionStore(null, new SessionManager(null))) {
+            save.invoke(store, writer, original);
+            check(commits.get() == 1 && updates.get() == 2, "Session, discovery and compiled cache saved in one transaction");
+            check(SessionStore.decompressPrograms((byte[])savedBindings.get(5)).size() == 1, "Program payload is persisted compressed");
+            check(savedBindings.get(6).equals(SessionStore.COMPILED_PROGRAM_CACHE_VERSION), "Cache version persisted");
+            check(!original.isCompiledProgramCacheDirty(), "Only committed generation is marked saved");
+            save.invoke(store, writer, original);
+            check(commits.get() == 1, "Unchanged cache is not written every persistence tick");
+        }
+
     }
 
     private static void discoveryLayout() throws Exception {

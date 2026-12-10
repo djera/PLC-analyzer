@@ -309,6 +309,38 @@ public class SessionManager extends RealtimeSerializable implements Serializable
         }
     }
 
+    /** Restore already-bound programs and DB indexes without reparsing discovery or resolving calls. */
+    public static void restoreCompiledDiscovery(Session session, ArrayList<ProgramNode> programs) {
+        S7CommPlusPacket root = session.rootObject;
+        if (root == null || !root.addressBookFinished || root.addressBookList == null)
+            throw new IllegalStateException("Discovery is incomplete");
+        Set<Long> expected = new HashSet<>();
+        for (S7AddressList item : root.addressBookList) if (item.isProgramBlock()) expected.add(item.relationId);
+        Set<Long> cached = new HashSet<>();
+        for (ProgramNode program : programs) cached.add(program.relationId);
+        if (cached.size() != programs.size() || !cached.equals(expected))
+            throw new IllegalArgumentException("Compiled program cache does not match discovery blocks");
+        HashMap<String, DBValue> flat = new HashMap<>();
+        for (DataBlock block : session.dbList) {
+            indexCompiledValues(block.values, flat);
+            indexBlockRoot(block, flat);
+            session.restorePackedInspections(block, flat);
+        }
+        synchronized (session) {
+            session.updateProgramNodes(programs);
+            session.updateHashMap(flat);
+            session.markCompiledProgramsSaved(session.programNodes);
+            root.addressBookCompiled = true;
+        }
+    }
+
+    private static void indexCompiledValues(List<DBValue> values, Map<String, DBValue> flat) {
+        for (DBValue value : values) {
+            if (value.readable && value.memAddress != null && !value.memAddress.isEmpty()) flat.put(value.memAddress, value);
+            indexCompiledValues(value.children, flat);
+        }
+    }
+
     /** Rebuild derived data from a complete saved or freshly read discovery packet. No PLC requests. */
     public static void compileDiscovery(Session s) {
         S7CommPlusPacket root = s.rootObject;
