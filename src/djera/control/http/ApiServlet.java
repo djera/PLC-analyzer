@@ -26,6 +26,7 @@ import java.util.concurrent.Semaphore;
 import djera.analyzer.drive.LenzeSnapshot;
 import djera.analyzer.PlcIdentitySnapshot;
 import djera.analyzer.ProfinetDiscovery;
+import djera.analyzer.SnmpIdentity;
 import javax.servlet.ServletException;
 import javax.servlet.http.HttpServlet;
 import javax.servlet.http.HttpServletRequest;
@@ -147,6 +148,13 @@ public final class ApiServlet extends HttpServlet {
                 }
             }
             gson.toJson(ProfinetDiscovery.discover(interfaceName, timeoutSeconds), response.getWriter());
+            return;
+        }
+        if ("/snmpIdentity".equals(request.getPathInfo())) {
+            String ip = request.getParameter("ip");
+            if (ip == null || ip.trim().isEmpty()) { error(response, 400, "ip is required"); return; }
+            String community = request.getParameter("community");
+            gson.toJson(SnmpIdentity.readSysDescr(ip.trim(), community), response.getWriter());
             return;
         }
         if ("/network".equals(request.getPathInfo())) {
