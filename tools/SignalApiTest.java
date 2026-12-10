@@ -4,6 +4,8 @@ import java.lang.management.ManagementFactory;
 import java.lang.management.ThreadInfo;
 import java.lang.management.MonitorInfo;
 import java.nio.charset.StandardCharsets;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
@@ -1295,6 +1297,26 @@ public final class SignalApiTest {
             "Unsupported timer exposes exact CPU blob length");
         check(unsupportedSample.get("rawResponse").equals(GSON.toJsonTree(directTimer.inspection())),
             "Unsupported timer exposes unchanged CPU bytes and encoding metadata");
+
+        byte[] compactBytes = new byte[]{(byte)0xB7, 0x24, (byte)0xEA, 0x46, 0, 0, 0x0F, (byte)0xA0, 0, 0, 0, 0, 0};
+        for (int flags : new int[]{0, 2, 4, 6}) {
+            compactBytes[12] = (byte)flags;
+            S7CommPlusPacket.BlobValue compactTimer = typedPacked(0, 3, 13, compactBytes);
+            CompletableFuture<Object> compactRead = session.readSignals(new ArrayList<>(Arrays.asList(timer)));
+            session.beginSignalRead();
+            S7CommPlusPacket compactResponse = response(); compactResponse.rootObject.add(new S7CommPlusPacket.Attribute(1, compactTimer));
+            session.finishSignalRead(compactResponse, null);
+            JsonObject sample = GSON.toJsonTree(compactRead.get()).getAsJsonObject().getAsJsonObject(timer.memAddress);
+            JsonObject decoded = sample.getAsJsonObject("timerDecoding"), values = sample.getAsJsonObject("timerValues");
+            check(decoded.get("status").getAsString().equals("OK") && decoded.get("provisional").getAsBoolean(), "Compact layout is explicitly provisional");
+            check(values.get("PT").getAsString().equals("4000") && values.get("ET").getAsString().equals("0"), "Compact time offsets use big-endian milliseconds");
+            check(values.get("IN").getAsBoolean() == ((flags & 2) != 0) && values.get("Q").getAsBoolean() == ((flags & 4) != 0), "Provisional IN and Q bits remain independent");
+            check(sample.get("rawResponse").equals(GSON.toJsonTree(compactTimer.inspection())), "Compact CPU bytes and metadata remain unchanged");
+            check(decoded.getAsJsonObject("layout").get("flagsByte").getAsInt() == 12, "Compact offsets are exported for verification");
+        }
+        ByteBuffer.wrap(compactBytes).order(ByteOrder.BIG_ENDIAN).putInt(4, -1).putInt(8, 1880);
+        Map<String, Object> compactValues = (Map<String, Object>)IecTimerInspection.decode(typedPacked(0, 3, 13, compactBytes)).get("values");
+        check(compactValues.get("PT").equals("-1") && compactValues.get("ET").equals("1880"), "Compact TIME fields preserve signed and nonzero elapsed values");
 
         S7CommPlusPacket capturedPacket = response();
         capturedPacket.rootObject.add(new S7CommPlusPacket.Attribute(1, parsed));

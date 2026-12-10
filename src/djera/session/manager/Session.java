@@ -488,7 +488,7 @@ public class Session extends RealtimeSerializable implements Serializable, WebSt
         if (!timerDecode && Boolean.TRUE.equals(result.get("optimized"))) {
             result.put("packedDataOffset", optimizedDataOffset(response.rootObject.attributes.get(0).value, DBValue.flattenChildren(timer)));
         }
-        result.put("status", timerDecode ? "IEC_TIMER decoding for the observed 24-byte layout; raw CPU response retained" : "Raw packed DB response retained");
+        result.put("status", timerDecode ? "IEC_TIMER decoding; raw CPU response retained" : "Raw packed DB response retained");
         if (timerDecode) result.put("decoding", IecTimerInspection.decode(response.rootObject.attributes.get(0).value));
         List<Map<String, Object>> attributes = new ArrayList<>();
         for (S7CommPlusPacket.Attribute attribute : response.rootObject.attributes) {
