@@ -1279,6 +1279,23 @@ public final class SignalApiTest {
         S7CommPlusPacket timerResponse = response(); timerResponse.rootObject.add(new S7CommPlusPacket.Attribute(1, parsed));
         session.finishSignalRead(timerResponse, null);
         check(GSON.toJson(timerRead.get()).contains("timerValues"), "fresh packed reading exposes decoded timer fields to ladder snapshots");
+        JsonObject timerSample = GSON.toJsonTree(timerRead.get()).getAsJsonObject()
+            .getAsJsonObject(timer.memAddress);
+        check(timerSample.get("rawResponse").equals(GSON.toJsonTree(parsed.inspection())), "Timer response retains all raw wrapper segments");
+        byte[] unknownPayload = new byte[20]; unknownPayload[0] = 42; unknownPayload[19] = (byte)255;
+        S7CommPlusPacket.BlobValue directTimer = new S7CommPlusPacket.BlobValue(0, unknownPayload);
+        CompletableFuture<Object> unsupportedTimer = session.readSignals(new ArrayList<>(Arrays.asList(timer)));
+        session.beginSignalRead();
+        S7CommPlusPacket unsupportedResponse = response();
+        unsupportedResponse.rootObject.add(new S7CommPlusPacket.Attribute(1, directTimer));
+        session.finishSignalRead(unsupportedResponse, null);
+        JsonObject unsupportedSample = GSON.toJsonTree(unsupportedTimer.get()).getAsJsonObject().getAsJsonObject(timer.memAddress);
+        check(unsupportedSample.getAsJsonObject("timerDecoding").get("status").getAsString().equals("UNSUPPORTED"), "Unknown timer layout remains undecoded");
+        check(unsupportedSample.getAsJsonObject("rawResponse").get("byteLength").getAsInt() == 20,
+            "Unsupported timer exposes exact CPU blob length");
+        check(unsupportedSample.get("rawResponse").equals(GSON.toJsonTree(directTimer.inspection())),
+            "Unsupported timer exposes unchanged CPU bytes and encoding metadata");
+
         S7CommPlusPacket capturedPacket = response();
         capturedPacket.rootObject.add(new S7CommPlusPacket.Attribute(1, parsed));
         session.captureTimerInspection(timer, capturedPacket);

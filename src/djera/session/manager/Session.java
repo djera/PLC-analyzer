@@ -338,7 +338,9 @@ public class Session extends RealtimeSerializable implements Serializable, WebSt
                 DBValue value = read.batch.get(i);
                 if (IecTimerInspection.isTimer(value)) {
                     Map<String, Object> sample = new LinkedHashMap<>();
-                    Map<String, Object> timer = IecTimerInspection.decode(response.rootObject.attributes.get(i).value);
+                    S7CommPlusPacket.S7Value packed = response.rootObject.attributes.get(i).value;
+                    Map<String, Object> timer = IecTimerInspection.decode(packed);
+                    sample.put("rawResponse", packed.inspection());
                     sample.put("timerValues", timer.get("values"));
                     sample.put("timerDecoding", timer);
                     sample.put("lastUpdateTime", capturedAt);
