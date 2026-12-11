@@ -38,24 +38,29 @@ public final class SnmpIdentity {
     public static Map<String, Object> readSysDescr(String ip, String community) {
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("ip", ip);
-        try (DatagramSocket socket = new DatagramSocket()) {
-            socket.setSoTimeout(3000);
-            byte[] request = buildGetRequest(community == null || community.isEmpty() ? "public" : community, SYSDESCR_OID);
-            socket.send(new DatagramPacket(request, request.length, InetAddress.getByName(ip), SNMP_PORT));
+        IOException lastError = null;
+        for (int attempt = 0; attempt < 2; attempt++) {
+            try (DatagramSocket socket = new DatagramSocket()) {
+                socket.setSoTimeout(1500);
+                byte[] request = buildGetRequest(community == null || community.isEmpty() ? "public" : community, SYSDESCR_OID);
+                socket.send(new DatagramPacket(request, request.length, InetAddress.getByName(ip), SNMP_PORT));
 
-            byte[] buffer = new byte[2048];
-            DatagramPacket response = new DatagramPacket(buffer, buffer.length);
-            socket.receive(response);
-            byte[] data = Arrays.copyOf(response.getData(), response.getLength());
+                byte[] buffer = new byte[2048];
+                DatagramPacket response = new DatagramPacket(buffer, buffer.length);
+                socket.receive(response);
+                byte[] data = Arrays.copyOf(response.getData(), response.getLength());
 
-            String sysDescr = parseGetResponseString(data);
-            result.put("ok", true);
-            result.put("sysDescr", sysDescr);
-            result.putAll(parseIdentityFields(sysDescr));
-        } catch (IOException e) {
-            result.put("ok", false);
-            result.put("error", e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage());
+                String sysDescr = parseGetResponseString(data);
+                result.put("ok", true);
+                result.put("sysDescr", sysDescr);
+                result.putAll(parseIdentityFields(sysDescr));
+                return result;
+            } catch (IOException e) {
+                lastError = e;
+            }
         }
+        result.put("ok", false);
+        result.put("error", lastError.getMessage() == null ? lastError.getClass().getSimpleName() : lastError.getMessage());
         return result;
     }
 
