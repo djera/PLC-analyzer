@@ -1,0 +1,394 @@
+{
+  "source": "Reduced FB17 metadata from program-10.12.21.10-2026-12-10_13-39-03-094-8982579609941647368.txt. DB43 uses this FB interface; no DB43 address-book response is present in this dump.",
+  "plc": "10.12.21.10",
+  "documents": [
+    {
+      "BlockInterface": {
+        "Part": {
+          "@BlockContext2": "0x00000012",
+          "@BlockRID": "0x93000011",
+          "@CRC": "2987368247",
+          "@Count": "6",
+          "@Kind": "BlockSource",
+          "@MaxInternalId": "96",
+          "@MaxLocalId": "59",
+          "@MaxUID": "91",
+          "@MemberDeletedCC": "221",
+          "@Model": "V19_00",
+          "@OffsetCRC": "0xA82DF8C3",
+          "@OptSize": "28144",
+          "@SetPointCount": "1",
+          "@StructDepth": "6",
+          "@SubTypeVersionCC": "5",
+          "@TComSize": "22304",
+          "@TypeFlags": "0x00000597",
+          "@VersionElement": "_BIVE:FB2 - XCUT/575301d1-7a9d-44a6-bd56-aaaa57bbcac2",
+          "@VolSize": "2144",
+          "Tracking": {
+            "@cur": "38a70a83-2fe0-43ef-b022-68b7bc9f0133",
+            "History": [
+              {
+                "@e": "69836649-ad9e-4e2b-b44a-166298ee9e9f"
+              },
+              {
+                "@e": "5383b74f-839a-4d93-b9a0-f239578023ad"
+              },
+              {
+                "@e": "c8e81482-7e7f-4c3a-8469-326c36aabe3c"
+              }
+            ]
+          },
+          "Payload": {
+            "Root": {
+              "@InterfaceGuid": "27fcb738-a90e-41d4-9a11-2c70264d39e4",
+              "@RIdSlots": "3f102060",
+              "Externals": {
+                "@MultiFBCount": "1",
+                "@MultiFBsRetainSize": "48",
+                "@MultiFBsVolatileSize": "992",
+                "ExternalType": [
+                  {
+                    "@BlockClass": "UDT",
+                    "@CRC": "0xF2EFD631",
+                    "@Name": "wood_type",
+                    "@OffsetCRC": "0x2067DF9B",
+                    "@SubPartIndex": "24",
+                    "Usage": [
+                      {
+                        "@Name": "set_pos",
+                        "@Path": "94"
+                      },
+                      {
+                        "@Name": "SetPos",
+                        "@Path": "72:138"
+                      }
+                    ]
+                  }
+                ]
+              },
+              "Member": [
+                {
+                  "@ID": "5",
+                  "@Name": "Static",
+                  "@StdO": "0",
+                  "@SubPartIndex": "3"
+                }
+              ],
+              "Offsets": {
+                "@CRC": "0xA82DF8C3",
+                "@Flags": "0x597",
+                "@TComSize": "22304",
+                "@retSize": "28144",
+                "@volSize": "2144",
+                "ParamSize": {
+                  "@TComSize": "16",
+                  "@allFlags": "0x91",
+                  "@volFlags": "0x81",
+                  "@volSize": "40"
+                }
+              },
+              "ExtensionMemory": {
+                "@VolatileSize": "100"
+              }
+            }
+          },
+          "ExternalReferences": {
+            "External": [
+              {
+                "@Name": "xc_board_data",
+                "@RID": "0x91000023",
+                "@SubPartIndex": "7",
+                "@Version": "_BIVE:xc_board_data/b9da7483-b54f-4957-8267-27f9034942f0"
+              },
+              {
+                "@Name": "Out_board",
+                "@RID": "0x91000007",
+                "@SubPartIndex": "14",
+                "@Version": "_BIVE:Out_board/0a23b9ad-7276-4e2d-b464-4e3236fc5992"
+              },
+              {
+                "@Name": "piece_data",
+                "@RID": "0x91000008",
+                "@SubPartIndex": "15",
+                "@Version": "_BIVE:piece_data/d4a38be4-966a-4822-90ca-f14843c1896a"
+              },
+              {
+                "@Name": "wood_type",
+                "@RID": "0x9100000A",
+                "@SubPartIndex": "24",
+                "@Version": "_BIVE:wood_type/3eba8de0-5a9c-4af1-b137-0b069461d1f5"
+              },
+              {
+                "@LibElement": "b68d17d6-3fcc-4468-818a-b36d847990bb:IEC_TIMER:1.0.7",
+                "@Name": "IEC_TIMER",
+                "@RID": "0x0200001F",
+                "@SubPartIndex": "28"
+              },
+              {
+                "@Name": "dataCheck",
+                "@RID": "0x93000006",
+                "@SubPartIndex": "36",
+                "@Version": "_BIVE:dataCheck/985ec7b3-6f76-48bf-862f-d4fd19bbcbeb"
+              },
+              {
+                "@Name": "board_data_abz",
+                "@RID": "0x9100001B",
+                "@Version": "_BIVE:board_data_abz/e053fb29-bf0c-4ee6-86ff-1331b6bfa397"
+              },
+              {
+                "@Name": "pc_board_data",
+                "@RID": "0x91000009",
+                "@Version": "_BIVE:pc_board_data/7fcd1df7-88a8-466a-8afe-a1376c198ed5"
+              },
+              {
+                "@Name": "Cut_Piece",
+                "@RID": "0x91000003",
+                "@Version": "_BIVE:Cut_Piece/8bcb2a9f-2fb8-45a8-82ea-c6ba05ed601b"
+              },
+              {
+                "@Name": "PC_cutlist_data",
+                "@RID": "0x9100000C",
+                "@Version": "_BIVE:PC_cutlist_data/dbc7f9a0-455c-4d31-8207-4c6fbce9349e"
+              },
+              {
+                "@Name": "Cutlist_Data",
+                "@RID": "0x91000005",
+                "@Version": "_BIVE:Cutlist_Data/153f642e-8fbf-4fc9-91f6-7b03b3dc1a5b"
+              },
+              {
+                "@Name": "Board_Piece",
+                "@RID": "0x91000004",
+                "@Version": "_BIVE:Board_Piece/8719a92d-8f97-4c1c-8176-c666ae8dfb7a"
+              }
+            ]
+          },
+          "SubParts": {
+            "Part": [
+              {},
+              {},
+              {},
+              {
+                "@CRC": "3999702304",
+                "@Count": "10",
+                "@Info": "BI:StaticSection:FB3 - XCUT/1950cc84-7283-4eab-95f4-41e8ba95a95d#ee669d20",
+                "@Kind": "StaticSection",
+                "@OffsetCRC": "0xC33D1001",
+                "@OptSize": "28096",
+                "@StructDepth": "6",
+                "@TypeFlags": "0x00002597",
+                "Payload": {
+                  "Member": {
+                    "Member": [
+                      {
+                        "@ID": "94",
+                        "@LID": "46",
+                        "@Name": "set_pos",
+                        "@RID": "0x9100001A",
+                        "@Remanence": "Retain",
+                        "@StdO": "21920",
+                        "@SubPartIndex": "24",
+                        "@Type": "\"wood_type\"",
+                        "@v": "8"
+                      }
+                    ],
+                    "Offsets": {
+                      "@CRC": "0xC33D1001",
+                      "@Flags": "0x2597",
+                      "@TComSize": "22273",
+                      "@retFlags": "0x597",
+                      "@retSize": "28096",
+                      "@volFlags": "0x417",
+                      "@volSize": "256",
+                      "o": [
+                        {
+                          "@o": "27936"
+                        }
+                      ]
+                    }
+                  }
+                }
+              },
+              {},
+              {},
+              {},
+              {},
+              {},
+              {},
+              {},
+              {},
+              {},
+              {},
+              {},
+              {},
+              {},
+              {},
+              {},
+              {},
+              {},
+              {},
+              {},
+              {},
+              {
+                "@Block": "wood_type",
+                "@BlockContext2": "0x00000081",
+                "@BlockRID": "0x9100000A",
+                "@CRC": "4075804209",
+                "@Count": "3",
+                "@InterfaceModified": "2025-04-25T07:03:19.7358871Z",
+                "@Kind": "DataTypeSource",
+                "@MaxInternalId": "53",
+                "@MaxLocalId": "15",
+                "@MemberDeletedCC": "1",
+                "@Model": "V19_00",
+                "@OMSpTypeModified": "2025-07-01T12:05:00.4464597Z",
+                "@OffsetCRC": "0x2067DF9B",
+                "@OffsetModified": "2023-01-25T08:52:34.6706794Z",
+                "@OptSize": "80",
+                "@ParameterModified": "2025-04-25T07:03:19.7358871Z",
+                "@StdSize": "80",
+                "@StructureModified": "2025-04-25T07:03:19.7358871Z",
+                "@TypeFlags": "0x00000417",
+                "@VersionElement": "_BIVE:wood_type/3eba8de0-5a9c-4af1-b137-0b069461d1f5",
+                "Tracking": {
+                  "@cur": "b73d8b5b-6912-4d88-bdcc-0c54f06f4330"
+                },
+                "Payload": {
+                  "Root": {
+                    "@InterfaceGuid": "c0831358-e7fd-4f5b-8263-86aabaeb072d",
+                    "@RIdSlots": "0",
+                    "Member": [
+                      {
+                        "@ID": "52",
+                        "@LID": "12",
+                        "@Name": "Thickness",
+                        "@RID": "0x02000008",
+                        "@StdO": "0",
+                        "@v": "2"
+                      },
+                      {
+                        "@ID": "51",
+                        "@LID": "11",
+                        "@Name": "Width",
+                        "@RID": "0x02000008",
+                        "@StdO": "32",
+                        "@v": "2"
+                      },
+                      {
+                        "@ID": "53",
+                        "@LID": "15",
+                        "@Name": "Type",
+                        "@RID": "0x02000005",
+                        "@StdO": "64",
+                        "@v": "4"
+                      }
+                    ],
+                    "Offsets": {
+                      "@CRC": "0x2067DF9B",
+                      "@Flags": "0x417",
+                      "@optSize": "80",
+                      "@stdSize": "80",
+                      "o": [
+                        {
+                          "@o": "0"
+                        },
+                        {
+                          "@o": "32"
+                        },
+                        {
+                          "@o": "64"
+                        }
+                      ]
+                    }
+                  }
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "IdentContainer": {
+        "Ident": [
+          {
+            "@Name": "_x0022_XC_x0022_.set_pos",
+            "@RefId": "636",
+            "@Scope": "Global",
+            "@Version": "15.0.0.1",
+            "CrossRefInfo": {
+              "XRefItem": {
+                "@NetId": "13",
+                "@UId": "29",
+                "@Usage": "Read"
+              }
+            },
+            "Access": {
+              "GlobalAccess": {
+                "@AbsOffset": "27936",
+                "@AccessModifier": "undef",
+                "@AccessedArea": "Retain",
+                "@DbNumber": "43",
+                "@RId": "-1862270966",
+                "@TD": "Block_UDT:-1862270966:wood_type",
+                "@Type": "Block_UDT",
+                "@TypeName": "wood_type",
+                "AccessObject": [
+                  {
+                    "@Name": "XC",
+                    "@TD": "Block_DB:-1845493717:XC",
+                    "@Type": "Block_DB"
+                  },
+                  {
+                    "@Name": "set_pos",
+                    "@TD": "Block_UDT:-1862270966:wood_type",
+                    "@Type": "Block_UDT"
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "@Name": "_x0023_set_pos",
+            "@RefId": "628",
+            "@Scope": "Local",
+            "@Version": "15.0.0.1",
+            "CrossRefInfo": {
+              "XRefItem": [
+                {
+                  "@NetId": "12",
+                  "@UId": "31",
+                  "@Usage": "Write"
+                },
+                {
+                  "@NetId": "10",
+                  "@UId": "83",
+                  "@Usage": "Read"
+                },
+                {
+                  "@NetId": "9",
+                  "@UId": "53",
+                  "@Usage": "Read"
+                }
+              ]
+            },
+            "Access": {
+              "InterfaceAccess": {
+                "@AbsOffset": "27936",
+                "@AccessModifier": "undef",
+                "@RId": "-1862270966",
+                "@TD": "Block_UDT:-1862270966:wood_type",
+                "@Type": "Block_UDT",
+                "@TypeName": "wood_type",
+                "AccessObject": {
+                  "@Name": "set_pos",
+                  "@TD": "Block_UDT:-1862270966:wood_type",
+                  "@Type": "Block_UDT"
+                }
+              }
+            }
+          }
+        ]
+      }
+    }
+  ]
+}

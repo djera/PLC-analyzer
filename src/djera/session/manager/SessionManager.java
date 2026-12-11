@@ -581,6 +581,10 @@ public class SessionManager extends RealtimeSerializable implements Serializable
             if (inlineMembers.isArray() || inlineMembers.isObject()) applyReportedOffsets(value.children, member);
         } else if ((hasSubPart || isArray) && value.type != DBValue.DBValueType.DTL) {
             JsonNode subPart = findSubPart(subParts, memberAttribute(member, "SubPartIndex"));
+            // @RID is a member/storage type ID. The explicit subpart link gives
+            // the UDT definition used by instruction references (often a different ID).
+            if (subPart != null && "DataTypeSource".equals(memberAttribute(subPart, "Kind")))
+                value.typeDefinitionRid = DBValue.udtDefinitionRid(memberAttribute(subPart, "BlockRID"));
             if (isArray) {
                 int lower = Integer.parseInt(array.group(1));
                 int upper = Integer.parseInt(array.group(2));
@@ -600,6 +604,7 @@ public class SessionManager extends RealtimeSerializable implements Serializable
                     element.type = dtl ? DBValue.DBValueType.DTL : hasSubPart ? DBValue.DBValueType.STRUCT : arrayElementType(array.group(3));
                     if (!hasSubPart) applyStringType(element, array.group(3));
                     element.structName = value.structName;
+                    element.typeDefinitionRid = value.typeDefinitionRid;
                     element.relationId = relationId;
                     if (value.lid.length > 0) {
                         element.lid = appendLid(value.lid, index - lower);

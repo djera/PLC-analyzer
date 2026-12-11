@@ -332,6 +332,8 @@ public final class ProgramNodeParser {
         }
         symbol.type = attribute(details, "Type");
         symbol.typeRid = attribute(details, "RId");
+        if ("Block_UDT".equals(symbol.type))
+            symbol.typeDefinitionRid = DBValue.udtDefinitionRid(symbol.typeRid);
         symbol.area = attribute(details, "Range");
         if (details.has("@DbNumber")) symbol.dbNumber = details.path("@DbNumber").asInt();
         else if (details.has("@BlockNumber")) symbol.dbNumber = details.path("@BlockNumber").asInt();

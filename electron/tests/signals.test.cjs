@@ -75,7 +75,12 @@ test.before(async () => {
     'src/djera/analyzer/program/elements/instructions/NormallyOpenContactElement.java',
     'src/djera/analyzer/program/elements/instructions/NormallyClosedContactElement.java',
     'src/djera/analyzer/PLCS7PlusConn.java', 'src/djera/control/ws/WsServer.java', 'tools/SignalApiTest.java', 'tools/NetworkViewTest.java', 'tools/PackedValuesSmokeTest.java', 'tools/SafetySymbolsSmokeTest.java',
-    'tools/CreateObjectParserSmokeTest.java', 'tools/AuthorizationDiagnosticsSmokeTest.java', 'tools/ScaleXSmokeTest.java']);
+    'tools/CreateObjectParserSmokeTest.java', 'tools/AuthorizationDiagnosticsSmokeTest.java', 'tools/ScaleXSmokeTest.java', 'tools/UdtIdentitySmokeTest.java']);
+});
+
+test('captured FB17 and DB43 types export their explicit shared UDT definition identity', () => {
+  assert.match(run(java('java'), [...javaOptions, '-cp', classpath, 'UdtIdentitySmokeTest']),
+    /Captured FB17\/DB43 UDT definition identity, context export and unrelated-type regressions passed/);
 });
 
 test('CreateObject variable-length object IDs preserve captured CPU information and authentication', () => {

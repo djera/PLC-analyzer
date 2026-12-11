@@ -30,6 +30,8 @@ public final class ProgramNode implements Serializable {
         public boolean failSafe;
         public String type;
         public String typeRid;
+        /** Canonical UDT definition ID from an explicit Block_UDT access RID, unsigned. */
+        public Long typeDefinitionRid;
         public Integer stringMaxLength;
         public String accessKind;
         public String declaredName;

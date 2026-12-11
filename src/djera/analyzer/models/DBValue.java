@@ -167,6 +167,22 @@ public class DBValue extends RealtimeSerializable {
     /** Eligible for instance DB reads; a complete LID alone does not imply eligibility. */
     public boolean readable = false;
 	public String rid = "";
+    /** UDT definition identity from the referenced DataTypeSource/@BlockRID.
+     * The member's original RID above is preserved separately. */
+    public Long typeDefinitionRid;
+
+    /** Normalize only explicit UDT definition IDs; never infer identity from a name or layout. */
+    public static Long udtDefinitionRid(String rid) {
+        if (rid == null || rid.trim().isEmpty()) return null;
+        try {
+            long value = Long.decode(rid.trim());
+            if (value < Integer.MIN_VALUE || value > 0xffffffffL) return null;
+            value &= 0xffffffffL;
+            return (value & 0xff000000L) == 0x91000000L ? value : null;
+        } catch (NumberFormatException e) {
+            return null;
+        }
+    }
 	public String actualValue = "";
 	public String memAddress = "";
 	/** Standard offset in bits, as supplied by @StdO. */
@@ -216,6 +232,7 @@ public class DBValue extends RealtimeSerializable {
                 flat.missingLid = child.missingLid;
                 flat.readable = child.readable;
                 flat.rid = child.rid;
+                flat.typeDefinitionRid = child.typeDefinitionRid;
                 flat.actualValue = child.actualValue;
                 flat.memAddress = child.memAddress;
                 flat.stdO = standard < 0 ? "" : Long.toString(standard);
