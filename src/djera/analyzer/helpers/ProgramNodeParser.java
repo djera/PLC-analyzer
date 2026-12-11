@@ -303,6 +303,7 @@ public final class ProgramNodeParser {
             return symbol;
         }
         if (access.has("SimpleAccess")) symbol.accessKind = "SimpleAccess";
+        else if (access.has("StructuredTagAccess")) symbol.accessKind = "StructuredTagAccess";
         else if (access.has("GlobalAccess")) symbol.accessKind = "GlobalAccess";
         else if (access.has("DepDBBlock")) symbol.accessKind = "DepDBBlock";
         else if (access.has("InterfaceAccess")) symbol.accessKind = "InterfaceAccess";
@@ -324,6 +325,15 @@ public final class ProgramNodeParser {
             String memberName = decodeName(attribute(member, "Name"));
             if (!memberName.isEmpty()) symbol.interfacePath.add(memberName);
         }
+        if ("StructuredTagAccess".equals(symbol.accessKind)) {
+            symbol.structuredIoTypeName = attribute(details, "UDTName");
+            List<JsonNode> members = entries(details.path("AccessObject"));
+            if (!members.isEmpty()) {
+                String[] descriptor = attribute(members.get(0), "TD").split(":", 3);
+                if (descriptor.length == 3 && "Block_UDT".equals(descriptor[0]))
+                    symbol.structuredIoTypeRid = DBValue.udtDefinitionRid(descriptor[1]);
+            }
+        }
         if (symbol.accessKind.endsWith("Block") && !"DepDBBlock".equals(symbol.accessKind)) {
             symbol.calleeBlockNumber = details.path("@BlockNumber").asInt();
             symbol.calleeBlockType = attribute(details, "BlockType");
@@ -344,7 +354,7 @@ public final class ProgramNodeParser {
             symbol.bitNumber = (int) (bitOffset % 8);
             if ("Bool".equalsIgnoreCase(symbol.type)) {
                 String offset = symbol.byteOffset + "." + symbol.bitNumber;
-                if ("SimpleAccess".equals(symbol.accessKind)) {
+                if ("SimpleAccess".equals(symbol.accessKind) || "StructuredTagAccess".equals(symbol.accessKind)) {
                     String prefix = "Memory".equals(symbol.area) ? "M" : "Input".equals(symbol.area) ? "I" : "Output".equals(symbol.area) ? "Q" : "";
                     if (!prefix.isEmpty()) symbol.address = "%" + prefix + offset;
                 } else if ("GlobalAccess".equals(symbol.accessKind) && symbol.dbNumber != null) {
@@ -357,7 +367,7 @@ public final class ProgramNodeParser {
             String size = sizePrefix(numericType);
             if ("GlobalAccess".equals(symbol.accessKind) && symbol.dbNumber != null)
                 symbol.address = "%DB" + symbol.dbNumber + ".DB" + size + symbol.byteOffset;
-            else if ("SimpleAccess".equals(symbol.accessKind)) {
+            else if ("SimpleAccess".equals(symbol.accessKind) || "StructuredTagAccess".equals(symbol.accessKind)) {
                 String area = "Memory".equals(symbol.area) ? "M" : "Input".equals(symbol.area) ? "I" : "Output".equals(symbol.area) ? "Q" : "";
                 if (!area.isEmpty()) symbol.address = "%" + area + size + symbol.byteOffset;
             }
@@ -887,6 +897,10 @@ public final class ProgramNodeParser {
             if (previous != null && !previous.equals(value.memAddress)) ambiguous.add(address);
         }
         for (Symbol symbol : program.symbols.values()) {
+            if ("StructuredTagAccess".equals(symbol.accessKind) && symbol.definitionId != null) {
+                symbol.memAddress = null;
+                continue;
+            }
             String qualifiedName = bindingName(symbol.name);
             DBValue.DBValueType symbolType = scalarType(symbol.type);
             String qualifiedKey = qualifiedName + "|" + (symbolType == null ? "" : symbolType.name());

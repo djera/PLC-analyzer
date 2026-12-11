@@ -1,0 +1,213 @@
+{
+  "source": "StructuredTagAccess identifiers copied from the 10.12.21.10 FB17 dump. Parent LIDs and base offsets below are the address-book identities reported with the issue; this dump does not contain the input tag table or the full iolink UDT definitions.",
+  "parents": [
+    {
+      "name": "B13D10_KF9",
+      "lid": 160,
+      "byteOffset": 2040
+    },
+    {
+      "name": "B14D10_KF5",
+      "lid": 159,
+      "byteOffset": 2000
+    }
+  ],
+  "documents": [
+    {
+      "IdentContainer": {
+        "Ident": [
+          {
+            "@Name": "_x0022_B13D10_KF9_x0022_.upper_chain_height_position",
+            "@RefId": "899",
+            "@Scope": "Global",
+            "@Version": "15.0.0.1",
+            "CrossRefInfo": {
+              "XRefItem": {
+                "@NetId": "2",
+                "@UId": "176",
+                "@Usage": "Read"
+              }
+            },
+            "Access": {
+              "StructuredTagAccess": {
+                "@AbsOffset": "16416",
+                "@AccessModifier": "undef",
+                "@RId": "33554438",
+                "@Range": "Input",
+                "@SimpleAccessModifier": "None",
+                "@TD": "DWord:33554438:DWord",
+                "@Type": "DWord",
+                "@TypeName": "DWord",
+                "@UDTName": "iolink2",
+                "AccessObject": [
+                  {
+                    "@Name": "B13D10_KF9",
+                    "@TD": "Block_UDT:-1862270962:iolink2",
+                    "@Type": "Block_UDT"
+                  },
+                  {
+                    "@Name": "upper_chain_height_position",
+                    "@TD": "DWord:33554438:DWord",
+                    "@Type": "DWord"
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "@Name": "_x0022_B13D10_KF9_x0022_.board_width_position",
+            "@RefId": "900",
+            "@Scope": "Global",
+            "@Version": "15.0.0.1",
+            "CrossRefInfo": {
+              "XRefItem": {
+                "@NetId": "2",
+                "@UId": "177",
+                "@Usage": "Read"
+              }
+            },
+            "Access": {
+              "StructuredTagAccess": {
+                "@AbsOffset": "16480",
+                "@AccessModifier": "undef",
+                "@RId": "33554438",
+                "@Range": "Input",
+                "@SimpleAccessModifier": "None",
+                "@TD": "DWord:33554438:DWord",
+                "@Type": "DWord",
+                "@TypeName": "DWord",
+                "@UDTName": "iolink2",
+                "AccessObject": [
+                  {
+                    "@Name": "B13D10_KF9",
+                    "@TD": "Block_UDT:-1862270962:iolink2",
+                    "@Type": "Block_UDT"
+                  },
+                  {
+                    "@Name": "board_width_position",
+                    "@TD": "DWord:33554438:DWord",
+                    "@Type": "DWord"
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "@Name": "_x0022_B13D10_KF9_x0022_.singling_width_position",
+            "@RefId": "901",
+            "@Scope": "Global",
+            "@Version": "15.0.0.1",
+            "CrossRefInfo": {
+              "XRefItem": {
+                "@NetId": "2",
+                "@UId": "178",
+                "@Usage": "Read"
+              }
+            },
+            "Access": {
+              "StructuredTagAccess": {
+                "@AbsOffset": "16352",
+                "@AccessModifier": "undef",
+                "@RId": "33554438",
+                "@Range": "Input",
+                "@SimpleAccessModifier": "None",
+                "@TD": "DWord:33554438:DWord",
+                "@Type": "DWord",
+                "@TypeName": "DWord",
+                "@UDTName": "iolink2",
+                "AccessObject": [
+                  {
+                    "@Name": "B13D10_KF9",
+                    "@TD": "Block_UDT:-1862270962:iolink2",
+                    "@Type": "Block_UDT"
+                  },
+                  {
+                    "@Name": "singling_width_position",
+                    "@TD": "DWord:33554438:DWord",
+                    "@Type": "DWord"
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "@Name": "_x0022_B14D10_KF5_x0022_.xcut_height_position",
+            "@RefId": "943",
+            "@Scope": "Global",
+            "@Version": "15.0.0.1",
+            "CrossRefInfo": {
+              "XRefItem": {
+                "@NetId": "5",
+                "@UId": "78",
+                "@Usage": "Read"
+              }
+            },
+            "Access": {
+              "StructuredTagAccess": {
+                "@AbsOffset": "16032",
+                "@AccessModifier": "undef",
+                "@RId": "33554438",
+                "@Range": "Input",
+                "@SimpleAccessModifier": "None",
+                "@TD": "DWord:33554438:DWord",
+                "@Type": "DWord",
+                "@TypeName": "DWord",
+                "@UDTName": "iolink1",
+                "AccessObject": [
+                  {
+                    "@Name": "B14D10_KF5",
+                    "@TD": "Block_UDT:-1862270963:iolink1",
+                    "@Type": "Block_UDT"
+                  },
+                  {
+                    "@Name": "xcut_height_position",
+                    "@TD": "DWord:33554438:DWord",
+                    "@Type": "DWord"
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "@Name": "_x0022_B14D10_KF5_x0022_.xcut_width_position",
+            "@RefId": "947",
+            "@Scope": "Global",
+            "@Version": "15.0.0.1",
+            "CrossRefInfo": {
+              "XRefItem": {
+                "@NetId": "5",
+                "@UId": "88",
+                "@Usage": "Read"
+              }
+            },
+            "Access": {
+              "StructuredTagAccess": {
+                "@AbsOffset": "16096",
+                "@AccessModifier": "undef",
+                "@RId": "33554438",
+                "@Range": "Input",
+                "@SimpleAccessModifier": "None",
+                "@TD": "DWord:33554438:DWord",
+                "@Type": "DWord",
+                "@TypeName": "DWord",
+                "@UDTName": "iolink1",
+                "AccessObject": [
+                  {
+                    "@Name": "B14D10_KF5",
+                    "@TD": "Block_UDT:-1862270963:iolink1",
+                    "@Type": "Block_UDT"
+                  },
+                  {
+                    "@Name": "xcut_width_position",
+                    "@TD": "DWord:33554438:DWord",
+                    "@Type": "DWord"
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      }
+    }
+  ]
+}

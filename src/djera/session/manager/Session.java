@@ -268,6 +268,8 @@ public class Session extends RealtimeSerializable implements Serializable, WebSt
 
     public static void validateSignalRead(DBValue value, boolean snapshot) {
         if (value == null) throw new IllegalArgumentException("Signal is missing");
+        if (value.definitionStatus != null && !value.childDefinitionIds.isEmpty())
+            throw new IllegalArgumentException("Structured I/O definition cannot be read as a complete snapshot: " + value.definitionIssue);
         if (snapshot && IecTimerInspection.isTimer(value)) return;
         if (snapshot && (value.type == DBValue.DBValueType.STRUCT || value.type == DBValue.DBValueType.ARRAY)
                 && value.children != null && !value.children.isEmpty() && value.lid != null) return;
@@ -589,6 +591,7 @@ public class Session extends RealtimeSerializable implements Serializable, WebSt
             if (value.readable && value.memAddress != null && !value.memAddress.isEmpty()) {
                 flatList.put(value.memAddress, value);
             }
+            if (value.definitionId != null) flatList.put(value.definitionId, value);
             indexRestoredValues(value.children);
         }
     }

@@ -59,6 +59,7 @@ test.before(async () => {
     'src/djera/analyzer/models/Device.java',
     'src/djera/analyzer/models/HardwareConfiguration.java', 'src/djera/control/dbstorage/SessionStore.java',
     'src/djera/analyzer/helpers/ProgramRawDump.java',
+    'src/djera/analyzer/helpers/StructuredIoMetadata.java',
     'src/djera/analyzer/models/AnalyzerFrontendRequest.java',
     'src/djera/session/manager/SessionSchemaHash.java',
     'src/djera/analyzer/models/DataBlock.java', 'src/djera/analyzer/models/S7AddressList.java', 'src/djera/analyzer/models/IecTimerInspection.java', 'src/djera/analyzer/models/DtlValue.java',
@@ -75,7 +76,12 @@ test.before(async () => {
     'src/djera/analyzer/program/elements/instructions/NormallyOpenContactElement.java',
     'src/djera/analyzer/program/elements/instructions/NormallyClosedContactElement.java',
     'src/djera/analyzer/PLCS7PlusConn.java', 'src/djera/control/ws/WsServer.java', 'tools/SignalApiTest.java', 'tools/NetworkViewTest.java', 'tools/PackedValuesSmokeTest.java', 'tools/SafetySymbolsSmokeTest.java',
-    'tools/CreateObjectParserSmokeTest.java', 'tools/AuthorizationDiagnosticsSmokeTest.java', 'tools/ScaleXSmokeTest.java', 'tools/UdtIdentitySmokeTest.java']);
+    'tools/CreateObjectParserSmokeTest.java', 'tools/AuthorizationDiagnosticsSmokeTest.java', 'tools/ScaleXSmokeTest.java', 'tools/UdtIdentitySmokeTest.java', 'tools/StructuredIoSmokeTest.java']);
+});
+
+test('structured physical I/O exports captured member types, layouts and definition identities without inventing read LIDs', () => {
+  assert.match(run(java('java'), [...javaOptions, '-cp', classpath, 'StructuredIoSmokeTest']),
+    /Structured I\/O captured layouts, hierarchy, source limitations, conflicts and restoration passed/);
 });
 
 test('captured FB17 and DB43 types export their explicit shared UDT definition identity', () => {

@@ -337,6 +337,7 @@ public class SessionManager extends RealtimeSerializable implements Serializable
     private static void indexCompiledValues(List<DBValue> values, Map<String, DBValue> flat) {
         for (DBValue value : values) {
             if (value.readable && value.memAddress != null && !value.memAddress.isEmpty()) flat.put(value.memAddress, value);
+            if (value.definitionId != null) flat.put(value.definitionId, value);
             indexCompiledValues(value.children, flat);
         }
     }
@@ -376,6 +377,7 @@ public class SessionManager extends RealtimeSerializable implements Serializable
             }
         }
         ProgramNodeParser.resolveCalls(programNodes);
+        djera.analyzer.helpers.StructuredIoMetadata.export(programNodes, flatList);
         for (ProgramNode program : programNodes) ProgramNodeParser.bindAddresses(program, flatList.values(), entireList);
         ArrayList<Device> deviceList = root.isDeviceDataRead()
             ? root.getDeviceData() == null ? new ArrayList<>() : HardwareConfiguration.devices(root.getDeviceData())

@@ -40,7 +40,7 @@ final class SessionSchemaHash {
                 public void write(int value) { }
                 public void write(byte[] bytes, int offset, int length) { }
             }, digest));
-            text(out, "iba-schema-v8");
+            text(out, "iba-schema-v9");
             out.writeInt(blocks == null ? -1 : blocks.size());
             if (blocks != null) for (DataBlock block : blocks) {
                 out.writeBoolean(block != null);
@@ -73,6 +73,11 @@ final class SessionSchemaHash {
             text(out, value.name);
             text(out, value.structName);
             if (includeSchemaMetadata) {
+                text(out, value.definitionId);
+                text(out, value.parentDefinitionId);
+                text(out, value.definitionStatus);
+                text(out, value.definitionIssue);
+                text(out, value.definitionSource);
                 out.writeBoolean(value.typeDefinitionRid != null);
                 if (value.typeDefinitionRid != null) out.writeLong(value.typeDefinitionRid);
                 out.writeByte(value.retained == null ? -1 : value.retained ? 1 : 0);

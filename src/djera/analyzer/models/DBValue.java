@@ -170,6 +170,13 @@ public class DBValue extends RealtimeSerializable {
     /** UDT definition identity from the referenced DataTypeSource/@BlockRID.
      * The member's original RID above is preserved separately. */
     public Long typeDefinitionRid;
+    /** Definition IDs can describe source-only I/O members without inventing a read LID. */
+    public String definitionId;
+    public String parentDefinitionId;
+    public ArrayList<String> childDefinitionIds = new ArrayList<>();
+    public String definitionStatus;
+    public String definitionIssue;
+    public String definitionSource;
 
     /** Normalize only explicit UDT definition IDs; never infer identity from a name or layout. */
     public static Long udtDefinitionRid(String rid) {
@@ -233,6 +240,11 @@ public class DBValue extends RealtimeSerializable {
                 flat.readable = child.readable;
                 flat.rid = child.rid;
                 flat.typeDefinitionRid = child.typeDefinitionRid;
+                flat.definitionId = child.definitionId;
+                flat.parentDefinitionId = child.parentDefinitionId;
+                flat.definitionStatus = child.definitionStatus;
+                flat.definitionIssue = child.definitionIssue;
+                flat.definitionSource = child.definitionSource;
                 flat.actualValue = child.actualValue;
                 flat.memAddress = child.memAddress;
                 flat.stdO = standard < 0 ? "" : Long.toString(standard);

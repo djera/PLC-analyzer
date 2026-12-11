@@ -34,6 +34,10 @@ public final class ProgramNode implements Serializable {
         public Long typeDefinitionRid;
         public Integer stringMaxLength;
         public String accessKind;
+        /** Definition linkage for physical I/O members; not a PLC read identity. */
+        public String definitionId;
+        public Long structuredIoTypeRid;
+        public String structuredIoTypeName;
         public String declaredName;
         public String constantValue;
         public String bindingStatus;
