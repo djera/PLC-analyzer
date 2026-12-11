@@ -20,7 +20,8 @@ const libraries = [
   'com/fasterxml/jackson/core/jackson-core/2.12.3', 'com/fasterxml/jackson/core/jackson-annotations/2.12.3',
   'com/fasterxml/jackson/core/jackson-databind/2.12.3', 'org/postgresql/postgresql/42.7.13',
   'javax/servlet/javax.servlet-api/3.1.0', 'javax/websocket/javax.websocket-api/1.0',
-  'org/eclipse/jetty', 'org/slf4j/slf4j-api/1.7.36', 'org/slf4j/slf4j-simple/1.7.36'
+  'org/eclipse/jetty', 'org/slf4j/slf4j-api/1.7.36', 'org/slf4j/slf4j-simple/1.7.36',
+  'org/pcap4j/pcap4j-core/1.8.2', 'net/java/dev/jna/jna/5.3.1'
 ].flatMap(group => jars(path.join(repository, group))).filter(file => !file.includes(`${path.sep}jetty${path.sep}`) || file.includes('9.4.15.v20190215'));
 const classpath = [output, path.join(root, 'target/classes'), ...libraries].join(path.delimiter);
 function run(executable, args, options = {}) {
@@ -64,6 +65,7 @@ test.before(async () => {
     'src/djera/analyzer/models/S7CommPlusPacket.java',
     'src/djera/analyzer/AuthorizationData.java', 'src/djera/analyzer/PublicKeyLoader.java',
     'src/djera/analyzer/PlcIdentitySnapshot.java',
+    'src/djera/analyzer/ProfinetDiscovery.java', 'src/djera/analyzer/SnmpIdentity.java',
     'src/djera/analyzer/program/elements/ElementRegistry.java', 'src/djera/analyzer/helpers/ProgramNodeParser.java',
     'src/djera/analyzer/models/ProgramNode.java', 'src/djera/analyzer/program/elements/ProgramElementFactory.java',
     'src/djera/analyzer/program/elements/instructions/CalculateElement.java',
@@ -1988,6 +1990,111 @@ test('SCL CASE arms stay mutually exclusive and known conversions reuse instruct
   assert.ok(Object.values(dynamic.elements).some(e => e.instruction === 'MOVE' && e.operandRefs.OUT === 'difference'));
 });
 
+
+test('SCL captured FB27 CASE ranges retain selector bounds source identities and mutually exclusive branches', () => {
+  const fixture = JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures/fb27-network12-case-ranges.json'), 'utf8'));
+  const program = JSON.parse(run(java('java'), [...javaOptions, '-cp', classpath, 'SignalApiTest', 'stl-normalize'], {
+    input: JSON.stringify(fixture)
+  }));
+  const network = program.networks[0], elements = network.elements;
+  assert.equal(network.position, 12);
+  assert.equal(network.executionModel, 'CONTROL_FLOW');
+  assert.deepEqual(JSON.parse(network.sclSourceJson), fixture.documents[1].Network.SCLSource);
+  assert.ok(!Object.values(elements).some(element => element.effectsUnknown), network.issues.join('\n'));
+  const selector = elements['scl:115:MOVE'];
+  assert.equal(program.symbols[selector.operandRefs.IN].name, '#Act_Step');
+  for (const [uid, lower, upper, arm, write] of [['125', '10', '21', '124', '136'], ['148', '30', '50', '147', '158']]) {
+    const ge = elements[`scl:${uid}:GE`], le = elements[`scl:${uid}:LE`], both = elements[`scl:${uid}:AND`];
+    assert.equal(ge.instruction, 'CMP >='); assert.equal(le.instruction, 'CMP <=');
+    assert.equal(ge.operandRefs['<Operand1>'], selector.operandRefs.OUT);
+    assert.equal(le.operandRefs['<Operand1>'], selector.operandRefs.OUT);
+    assert.equal(program.symbols[ge.operandRefs['<Operand2>']].constantValue, lower);
+    assert.equal(program.symbols[le.operandRefs['<Operand2>']].constantValue, upper);
+    assert.equal(ge.pinTypes['<Operand1>'], 'Int'); assert.equal(ge.pinTypes['<Operand2>'], 'Int');
+    assert.equal(le.pinTypes['<Operand1>'], 'Int'); assert.equal(le.pinTypes['<Operand2>'], 'Int');
+    assert.deepEqual(both.operandRefs, { IN1: ge.operandRefs.OUT, IN2: le.operandRefs.OUT, OUT: both.operandRefs.OUT });
+    assert.equal(program.symbols[both.operandRefs.OUT].type, 'Bool');
+    for (const operation of [ge, le, both]) {
+      assert.equal(operation.sourceStatements[0].id, uid);
+      assert.equal(operation.sourceStatements[0].blockNumber, 27);
+      assert.equal(operation.sourceStatements[0].networkPosition, 12);
+      assert.equal(operation.pinDirections.OUT, 'OUTPUT');
+    }
+    const branch = elements[`scl:${arm}:BRANCH`];
+    assert.equal(branch.operandRefs.IN, both.operandRefs.OUT);
+    const edges = network.controlFlowEdges.filter(edge => edge.fromElementId === branch.id);
+    assert.equal(edges.length, 2);
+    assert.deepEqual(new Set(edges.map(edge => edge.condition.requiredValue)), new Set([true, false]));
+    assert.ok(edges.every(edge => edge.condition.symbolRef === both.operandRefs.OUT));
+    assert.equal(elements[`scl:${write}:MOVE`].sourceStatements[0].id, write);
+  }
+  assert.equal(network.executionOrder.length, new Set(network.executionOrder).size);
+  assert.deepEqual(new Set(network.executionOrder), new Set(Object.keys(elements).filter(id => id !== '$power')));
+  for (const element of Object.values(elements)) for (const ref of Object.values(element.operandRefs)) assert.ok(program.symbols[ref]);
+  for (const edge of network.controlFlowEdges) {
+    assert.ok(elements[edge.fromElementId] && elements[edge.toElementId]);
+    if (edge.condition) assert.ok(program.symbols[edge.condition.symbolRef]);
+  }
+
+  // Follow the exported CASE graph with known values; no PLC or runtime evaluator is involved.
+  const traceCase = step => {
+    const values = Object.fromEntries(Object.entries(program.symbols).filter(([, symbol]) => symbol.constantValue != null)
+      .map(([ref, symbol]) => [ref, Number(symbol.constantValue)]));
+    values[selector.operandRefs.IN] = step;
+    values['488'] = 100; values['492'] = 200;
+    const visited = []; let id = selector.id;
+    while (id !== 'scl:115:MERGE') {
+      assert.ok(visited.length < 50, 'CASE must reach its merge');
+      visited.push(id);
+      const op = elements[id], refs = op.operandRefs;
+      const value = ref => { assert.ok(Object.hasOwn(values, ref), 'Missing graph dependency: ' + ref); return values[ref]; };
+      if (op.instruction === 'MOVE') values[refs.OUT] = value(refs.IN);
+      else if (op.instruction === 'CMP >=') values[refs.OUT] = value(refs['<Operand1>']) >= value(refs['<Operand2>']);
+      else if (op.instruction === 'CMP <=') values[refs.OUT] = value(refs['<Operand1>']) <= value(refs['<Operand2>']);
+      else if (op.instruction === 'AND') values[refs.OUT] = Boolean(value(refs.IN1) && value(refs.IN2));
+      else if (op.instruction === 'NOT') values[refs.OUT] = !value(refs.IN1);
+      else assert.equal(op.instruction, 'BRANCH');
+      if (op.executionCondition) assert.equal(value(op.executionCondition.symbolRef), op.executionCondition.requiredValue);
+      const next = network.controlFlowEdges.filter(edge => edge.fromElementId === id && (!edge.condition
+        || value(edge.condition.symbolRef) === edge.condition.requiredValue));
+      assert.equal(next.length, 1, 'Exactly one successor for ' + id);
+      id = next[0].toElementId;
+    }
+    return { position: values['463'], writes: visited.filter(id => ['scl:136:MOVE', 'scl:158:MOVE', 'scl:172:MOVE'].includes(id)) };
+  };
+  for (const step of [9, 10, 11, 21, 22, 29, 30, 31, 50, 51]) {
+    const receive = step >= 10 && step <= 21, deliver = step >= 30 && step <= 50;
+    assert.deepEqual(traceCase(step), { position: receive ? 100 : deliver ? 200 : 175,
+      writes: [receive ? 'scl:136:MOVE' : deliver ? 'scl:158:MOVE' : 'scl:172:MOVE'] }, 'Act_Step=' + step);
+  }
+});
+
+test('SCL CASE combines wrapped ranges with scalar alternatives and retains malformed selector dependencies', () => {
+  const f = sclFixture();
+  const range = { '@UId': 'range', CaseSRange: { '@UId': 'inner', Expression: [f.constant(-3), f.constant(1)] } };
+  const scalar = { '@UId': 'scalar', Expression: f.constant(5) };
+  f.source.RootStatements.Statement = [f.node('STCAS', { Fold: { Expression: f.variable('counter'), CaseElem: {
+    '@UId': 'arm', CaseRange: [range, scalar], Statements: { Statement: f.assign('difference', f.variable('raw')) }
+  }, Statements: { Statement: f.assign('difference', f.variable('last')) } } })];
+  let program = normalizeScl(f), network = program.networks[0], elements = network.elements;
+  const either = elements['scl:scalar:OR'], both = elements['scl:range:AND'], equal = elements['scl:scalar:EQ'];
+  assert.equal(either.operandRefs.IN1, both.operandRefs.OUT);
+  assert.equal(either.operandRefs.IN2, equal.operandRefs.OUT);
+  assert.equal(elements['scl:arm:BRANCH'].operandRefs.IN, either.operandRefs.OUT);
+  assert.equal(elements['scl:range:GE'].sourceStatements[0].id, 'range', 'Outer source UID survives the wrapper');
+  assert.equal(program.symbols[elements['scl:range:GE'].operandRefs['<Operand2>']].constantValue, '-3');
+  assert.equal(equal.operandRefs['<Operand1>'], elements['scl:range:GE'].operandRefs['<Operand1>']);
+  for (const malformed of [[], [f.constant(1)], [f.constant(1), f.constant(2), f.constant(3)]]) {
+    range.CaseSRange.Expression = malformed;
+    program = normalizeScl(f); network = program.networks[0];
+    const unknown = network.elements['scl:range:CASE_RANGE'];
+    assert.equal(unknown.instruction, 'UNRESOLVED');
+    assert.equal(unknown.effectsUnknown, true);
+    assert.ok(unknown.operandRefs.SELECTOR && unknown.operandRefs.OUT);
+    assert.equal(program.symbols[unknown.operandRefs.OUT].type, 'Bool');
+    assert.equal(network.elements['scl:scalar:OR'].operandRefs.IN1, unknown.operandRefs.OUT);
+  }
+});
 
 function sclBuiltin(f, name, parameters, resultType = 'Int') {
   return f.node('ExprPrimD', { '@Result': resultType, FctCa: f.node('Call', {

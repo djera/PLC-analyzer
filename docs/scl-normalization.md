@@ -25,6 +25,16 @@ an untaken branch does not assign zero. Loop back edges and exits are explicit.
 are unresolved boundaries, never flattened into unconditional assignments.
 Regions retain the source UIDs of their enclosing groups on each emitted statement.
 
+CASE labels accept both direct `Expression` operands and the CPU-exported
+`CaseRange.CaseSRange.Expression` wrapper. Inclusive ranges lower to `CMP >=`
+and `CMP <=` against the captured selector, then `AND` their Boolean results.
+Each lowered operation retains the outer CaseRange source UID; the original
+wrapper and bound-expression UIDs remain in `sclSourceJson`. Scalar/range
+alternatives in one arm are combined with `OR`. Branch true/false edges and
+guards keep later arms and ELSE mutually exclusive. Malformed ranges remain
+unresolved but retain the selector dependency. The FB27 network 12 fixture
+covers `#Act_Step` ranges 10–21 and 30–50, their assignments and ELSE fallback.
+
 Indexed structure access uses `STRUCT_READ` / `STRUCT_WRITE` with a
 `structuredAccess` descriptor: an existing root symbol followed by ordered
 `FIELD` and `INDEX` selectors. Index selectors reference typed expression symbols.

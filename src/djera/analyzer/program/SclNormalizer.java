@@ -570,8 +570,11 @@ public final class SclNormalizer {
     }
 
     private String caseMatch(JsonNode label, String selector) {
-        List<JsonNode> values = list(label.path("Expression"));
-        if (values.size() == 1) return caseComparison(label, "EQ", selector, expression(values.get(0)), "case-equal");
+        // CPU exports inclusive ranges inside CaseSRange; keep the outer label UID
+        // on the lowered operations so their source identity does not move to the wrapper.
+        boolean wrappedRange = label.has("CaseSRange");
+        List<JsonNode> values = list((wrappedRange ? label.path("CaseSRange") : label).path("Expression"));
+        if (!wrappedRange && values.size() == 1) return caseComparison(label, "EQ", selector, expression(values.get(0)), "case-equal");
         if (values.size() == 2) {
             String lower = expression(values.get(0));
             String upper = expression(values.get(1));
@@ -585,6 +588,7 @@ public final class SclNormalizer {
             return result;
         }
         Element unknown = emit(label, "CASE_RANGE");
+        pin(unknown, "SELECTOR", selector, "INPUT");
         knownOperands(unknown, label);
         String result = virtual(label, "match", "Bool");
         pin(unknown, "OUT", result, "OUTPUT");

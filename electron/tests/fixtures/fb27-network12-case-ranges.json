@@ -1,0 +1,960 @@
+{
+  "name": "fb_Seq Picker Arm Outlet",
+  "blockNumber": 27,
+  "relationId": 2316435483,
+  "documents": [
+    {
+      "IdentContainer": {
+        "Ident": [
+          {
+            "@Name": "_x0023_Act_Step",
+            "@RefId": "447",
+            "@Scope": "Local",
+            "@Version": "15.0.0.1",
+            "Access": {
+              "InterfaceAccess": {
+                "@AbsOffset": "3200",
+                "@AccessModifier": "undef",
+                "@RId": "33554437",
+                "@TD": "Int:33554437:Int",
+                "@Type": "Int",
+                "@TypeName": "Int",
+                "AccessObject": {
+                  "@Name": "Act_Step",
+                  "@TD": "Int:33554437:Int",
+                  "@Type": "Int"
+                }
+              }
+            }
+          },
+          {
+            "@Name": "_x0023_rDeliverPosition",
+            "@RefId": "492",
+            "@Scope": "Local",
+            "@Version": "15.0.0.1",
+            "Access": {
+              "InterfaceAccess": {
+                "@AbsOffset": "32",
+                "@AccessModifier": "undef",
+                "@RId": "33554440",
+                "@TD": "Real:33554440:Real",
+                "@Type": "Real",
+                "@TypeName": "Real",
+                "AccessObject": {
+                  "@Name": "rDeliverPosition",
+                  "@TD": "Real:33554440:Real",
+                  "@Type": "Real"
+                }
+              }
+            }
+          },
+          {
+            "@Name": "_x0023_rReceivePosition",
+            "@RefId": "488",
+            "@Scope": "Local",
+            "@Version": "15.0.0.1",
+            "Access": {
+              "InterfaceAccess": {
+                "@AbsOffset": "0",
+                "@AccessModifier": "undef",
+                "@RId": "33554440",
+                "@TD": "Real:33554440:Real",
+                "@Type": "Real",
+                "@TypeName": "Real",
+                "AccessObject": {
+                  "@Name": "rReceivePosition",
+                  "@TD": "Real:33554440:Real",
+                  "@Type": "Real"
+                }
+              }
+            }
+          },
+          {
+            "@Name": "_x0023_TargetPosition",
+            "@RefId": "463",
+            "@Scope": "Local",
+            "@Version": "15.0.0.1",
+            "Access": {
+              "InterfaceAccess": {
+                "@AbsOffset": "288",
+                "@AccessModifier": "undef",
+                "@RId": "33554440",
+                "@TD": "Real:33554440:Real",
+                "@Type": "Real",
+                "@TypeName": "Real",
+                "AccessObject": {
+                  "@Name": "TargetPosition",
+                  "@TD": "Real:33554440:Real",
+                  "@Type": "Real"
+                }
+              }
+            }
+          },
+          {
+            "@Name": "_x0023_LamellaWidth",
+            "@RefId": "489",
+            "@Scope": "Local",
+            "@Version": "15.0.0.1",
+            "Access": {
+              "InterfaceAccess": {
+                "@AbsOffset": "32",
+                "@AccessModifier": "undef",
+                "@RId": "33554440",
+                "@TD": "Real:33554440:Real",
+                "@Type": "Real",
+                "@TypeName": "Real",
+                "AccessObject": {
+                  "@Name": "LamellaWidth",
+                  "@TD": "Real:33554440:Real",
+                  "@Type": "Real"
+                }
+              }
+            }
+          },
+          {
+            "@Name": "_x0023_LamellaOffset",
+            "@RefId": "490",
+            "@Scope": "Local",
+            "@Version": "15.0.0.1",
+            "Access": {
+              "InterfaceAccess": {
+                "@AbsOffset": "64",
+                "@AccessModifier": "undef",
+                "@RId": "33554440",
+                "@TD": "Real:33554440:Real",
+                "@Type": "Real",
+                "@TypeName": "Real",
+                "AccessObject": {
+                  "@Name": "LamellaOffset",
+                  "@TD": "Real:33554440:Real",
+                  "@Type": "Real"
+                }
+              }
+            }
+          },
+          {
+            "@Name": "_x0023_DistanceToPickup",
+            "@RefId": "522",
+            "@Scope": "Local",
+            "@Version": "15.0.0.1",
+            "Access": {
+              "InterfaceAccess": {
+                "@AbsOffset": "96",
+                "@AccessModifier": "undef",
+                "@RId": "33554440",
+                "@TD": "Real:33554440:Real",
+                "@Type": "Real",
+                "@TypeName": "Real",
+                "AccessObject": {
+                  "@Name": "DistanceToPickup",
+                  "@TD": "Real:33554440:Real",
+                  "@Type": "Real"
+                }
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "Network": {
+        "@Lang": "SCL",
+        "@Mnemonic": "International",
+        "@NetPos": "12",
+        "@ProgrammingContext": "Plain",
+        "@RefID": "78",
+        "SCLSource": {
+          "@Version": "3.3.0.0",
+          "Symbols": {
+            "LocalTag": [
+              {
+                "@RefId": "463",
+                "@SymID": "20"
+              },
+              {
+                "@RefId": "489",
+                "@SymID": "11"
+              },
+              {
+                "@RefId": "492",
+                "@SymID": "18"
+              },
+              {
+                "@RefId": "488",
+                "@SymID": "7"
+              },
+              {
+                "@RefId": "490",
+                "@SymID": "13"
+              },
+              {
+                "@RefId": "447",
+                "@SymID": "24"
+              },
+              {
+                "@RefId": "522",
+                "@SymID": "6"
+              }
+            ],
+            "LiteralConst": [
+              {
+                "@Name": "30",
+                "@OrigInputName": "30",
+                "@RefCount": "1",
+                "@SymID": "43",
+                "@Typ": "Int"
+              },
+              {
+                "@Name": "50",
+                "@OrigInputName": "50",
+                "@RefCount": "1",
+                "@SymID": "44",
+                "@Typ": "Int"
+              },
+              {
+                "@Name": "10",
+                "@OrigInputName": "10",
+                "@RefCount": "1",
+                "@SymID": "41",
+                "@Typ": "Int"
+              },
+              {
+                "@Name": "21",
+                "@OrigInputName": "21",
+                "@RefCount": "1",
+                "@SymID": "42",
+                "@Typ": "Int"
+              },
+              {
+                "@Name": "5",
+                "@OrigInputName": "5",
+                "@RefCount": "1",
+                "@SymID": "10",
+                "@Typ": "Int"
+              },
+              {
+                "@Name": "175",
+                "@OrigInputName": "175",
+                "@RefCount": "2",
+                "@SymID": "5",
+                "@Typ": "LInt"
+              },
+              {
+                "@Name": "175",
+                "@OrigInputName": "175",
+                "@RefCount": "1",
+                "@SymID": "4",
+                "@Typ": "Int"
+              },
+              {
+                "@Name": "5.0",
+                "@OrigInputName": "5.0",
+                "@RefCount": "1",
+                "@SymID": "23",
+                "@Typ": "Real"
+              }
+            ]
+          },
+          "RootStatements": {
+            "@Version": "3.3.0.0",
+            "LC": [
+              {
+                "@TE": " Calculate pickup position"
+              },
+              {
+                "@TE": " "
+              },
+              {
+                "@TE": " Pickup position = Front of lamella to back of pickuparm"
+              },
+              {
+                "@TE": " Pickup offset position = Distance from back pickup arm back + (Lamella width + Lamella width offset - 5)"
+              },
+              {
+                "@TE": " Calculate deliver position"
+              },
+              {
+                "@TE": " "
+              },
+              {
+                "@TE": " Position = (Width of lamella + Lamella width offset)"
+              },
+              {
+                "@TE": " "
+              },
+              {
+                "@TE": " Select target position"
+              },
+              {
+                "@TE": " "
+              }
+            ],
+            "NL": [
+              {
+                "@UId": "25"
+              },
+              {
+                "@UId": "26"
+              },
+              {
+                "@UId": "27"
+              },
+              {
+                "@UId": "28"
+              },
+              {
+                "@UId": "58"
+              },
+              {
+                "@UId": "59"
+              },
+              {
+                "@UId": "60"
+              },
+              {
+                "@UId": "61"
+              },
+              {
+                "@UId": "62"
+              },
+              {
+                "@UId": "63"
+              },
+              {
+                "@UId": "84"
+              },
+              {
+                "@UId": "85"
+              },
+              {
+                "@UId": "111"
+              },
+              {
+                "@UId": "112"
+              },
+              {
+                "@UId": "113"
+              },
+              {
+                "@UId": "114"
+              },
+              {
+                "@UId": "182"
+              },
+              {
+                "@UId": "183"
+              }
+            ],
+            "Statement": [
+              {
+                "@SI": "STAss",
+                "@UId": "32",
+                "Expression": [
+                  {
+                    "@Result": "Real",
+                    "@SI": "ExprPrimD",
+                    "@UId": "34",
+                    "SymVa": {
+                      "@ODN": "#rReceivePosition",
+                      "@SI": "Var",
+                      "@SyId": "7",
+                      "@UId": "29"
+                    }
+                  },
+                  {
+                    "@Result": "Real",
+                    "@SI": "ExprAdd",
+                    "@UId": "57",
+                    "Expression": [
+                      {
+                        "@Result": "Real",
+                        "@SI": "ExprPrimD",
+                        "@UId": "39",
+                        "SymVa": {
+                          "@ODN": "#DistanceToPickup",
+                          "@SI": "Var",
+                          "@SyId": "6",
+                          "@UId": "31"
+                        }
+                      },
+                      {
+                        "@Result": "Real",
+                        "@SI": "ExprPrimE",
+                        "@UId": "56",
+                        "BracO": {
+                          "@UId": "36"
+                        },
+                        "Expression": {
+                          "@Result": "Real",
+                          "@SI": "ExprSub",
+                          "@UId": "54",
+                          "Expression": [
+                            {
+                              "@Result": "Real",
+                              "@SI": "ExprAdd",
+                              "@UId": "50",
+                              "Expression": [
+                                {
+                                  "@Result": "Real",
+                                  "@SI": "ExprPrimD",
+                                  "@UId": "45",
+                                  "SymVa": {
+                                    "@ODN": "#LamellaWidth",
+                                    "@SI": "Var",
+                                    "@SyId": "11",
+                                    "@UId": "41"
+                                  }
+                                },
+                                {
+                                  "@Result": "Real",
+                                  "@SI": "ExprPrimD",
+                                  "@UId": "49",
+                                  "SymVa": {
+                                    "@ODN": "#LamellaOffset",
+                                    "@SI": "Var",
+                                    "@SyId": "13",
+                                    "@UId": "44"
+                                  }
+                                }
+                              ],
+                              "BL": [
+                                "",
+                                ""
+                              ],
+                              "OpPl": {
+                                "@UId": "43"
+                              }
+                            },
+                            {
+                              "@Result": "Int",
+                              "@SI": "ExprPrimC",
+                              "@UId": "52",
+                              "Const": {
+                                "@SI": "ConstInt",
+                                "@SyId": "10",
+                                "@TE": "5",
+                                "@UId": "48"
+                              }
+                            }
+                          ],
+                          "BL": "",
+                          "OpMi": {
+                            "@UId": "47"
+                          }
+                        },
+                        "BracC": {
+                          "@UId": "53"
+                        }
+                      }
+                    ],
+                    "BL": [
+                      "",
+                      ""
+                    ],
+                    "OpPl": {
+                      "@UId": "35"
+                    }
+                  }
+                ],
+                "BL": [
+                  "",
+                  ""
+                ],
+                "OpAs": {
+                  "@UId": "30"
+                },
+                "FiSt": {
+                  "@UId": "55"
+                }
+              },
+              {
+                "@SI": "STAss",
+                "@UId": "67",
+                "Expression": [
+                  {
+                    "@Result": "Real",
+                    "@SI": "ExprPrimD",
+                    "@UId": "69",
+                    "SymVa": {
+                      "@ODN": "#rDeliverPosition",
+                      "@SI": "Var",
+                      "@SyId": "18",
+                      "@UId": "64"
+                    }
+                  },
+                  {
+                    "@Result": "Real",
+                    "@SI": "ExprAdd",
+                    "@UId": "83",
+                    "Expression": [
+                      {
+                        "@Result": "Real",
+                        "@SI": "ExprAdd",
+                        "@UId": "79",
+                        "Expression": [
+                          {
+                            "@Result": "Real",
+                            "@SI": "ExprPrimD",
+                            "@UId": "74",
+                            "SymVa": {
+                              "@ODN": "#LamellaWidth",
+                              "@SI": "Var",
+                              "@SyId": "11",
+                              "@UId": "66"
+                            }
+                          },
+                          {
+                            "@Result": "Real",
+                            "@SI": "ExprPrimD",
+                            "@UId": "78",
+                            "SymVa": {
+                              "@ODN": "#LamellaOffset",
+                              "@SI": "Var",
+                              "@SyId": "13",
+                              "@UId": "71"
+                            }
+                          }
+                        ],
+                        "BL": [
+                          "",
+                          ""
+                        ],
+                        "OpPl": {
+                          "@UId": "70"
+                        }
+                      },
+                      {
+                        "@Result": "Real",
+                        "@SI": "ExprPrimC",
+                        "@UId": "81",
+                        "Const": {
+                          "@SI": "ConstReal",
+                          "@SyId": "23",
+                          "@TE": "5.0",
+                          "@UId": "77"
+                        }
+                      }
+                    ],
+                    "BL": [
+                      "",
+                      ""
+                    ],
+                    "OpPl": {
+                      "@UId": "76"
+                    }
+                  }
+                ],
+                "BL": [
+                  "",
+                  ""
+                ],
+                "OpAs": {
+                  "@UId": "65"
+                },
+                "FiSt": {
+                  "@UId": "82"
+                }
+              },
+              {
+                "@SI": "IF",
+                "@TE": "IF",
+                "@UId": "86",
+                "Fold": {
+                  "@UId": "89",
+                  "BL": [
+                    "",
+                    "",
+                    {
+                      "@NumBLs": "4"
+                    }
+                  ],
+                  "Expression": {
+                    "@Result": "Bool",
+                    "@SI": "ExprEquL",
+                    "@UId": "96",
+                    "Expression": [
+                      {
+                        "@Result": "Real",
+                        "@SI": "ExprPrimD",
+                        "@UId": "92",
+                        "SymVa": {
+                          "@ODN": "#rDeliverPosition",
+                          "@SI": "Var",
+                          "@SyId": "18",
+                          "@UId": "87"
+                        }
+                      },
+                      {
+                        "@Result": "Int",
+                        "@SI": "ExprPrimC",
+                        "@UId": "94",
+                        "Const": {
+                          "@SI": "ConstInt",
+                          "@SyId": "4",
+                          "@TE": "175",
+                          "@UId": "91"
+                        }
+                      }
+                    ],
+                    "BL": [
+                      "",
+                      ""
+                    ],
+                    "OpL": {
+                      "@UId": "88"
+                    }
+                  },
+                  "KwTHEN": {
+                    "@UId": "95"
+                  },
+                  "NL": [
+                    {
+                      "@UId": "97"
+                    },
+                    {
+                      "@UId": "108"
+                    }
+                  ],
+                  "Statements": {
+                    "Statement": {
+                      "@SI": "STAss",
+                      "@UId": "101",
+                      "Expression": [
+                        {
+                          "@Result": "Real",
+                          "@SI": "ExprPrimD",
+                          "@UId": "103",
+                          "SymVa": {
+                            "@ODN": "#rDeliverPosition",
+                            "@SI": "Var",
+                            "@SyId": "18",
+                            "@UId": "98"
+                          }
+                        },
+                        {
+                          "@Result": "LInt",
+                          "@SI": "ExprPrimC",
+                          "@UId": "106",
+                          "Const": {
+                            "@SI": "ConstLInt",
+                            "@SyId": "5",
+                            "@TE": "175",
+                            "@UId": "100"
+                          }
+                        }
+                      ],
+                      "BL": [
+                        "",
+                        ""
+                      ],
+                      "OpAs": {
+                        "@UId": "99"
+                      },
+                      "FiSt": {
+                        "@UId": "107"
+                      }
+                    }
+                  },
+                  "KwENDIF": {
+                    "@UId": "109"
+                  },
+                  "FiSt": {
+                    "@UId": "110"
+                  }
+                }
+              },
+              {
+                "@SI": "STCAS",
+                "@TE": "CASE",
+                "@UId": "115",
+                "Fold": {
+                  "@UId": "118",
+                  "BL": [
+                    "",
+                    "",
+                    {
+                      "@NumBLs": "4"
+                    },
+                    {
+                      "@NumBLs": "4"
+                    },
+                    {
+                      "@NumBLs": "4"
+                    },
+                    {
+                      "@NumBLs": "8"
+                    }
+                  ],
+                  "Expression": {
+                    "@Result": "Int",
+                    "@SI": "ExprPrimD",
+                    "@UId": "123",
+                    "SymVa": {
+                      "@ODN": "#Act_Step",
+                      "@SI": "Var",
+                      "@SyId": "24",
+                      "@UId": "116"
+                    }
+                  },
+                  "KwOF": {
+                    "@UId": "117"
+                  },
+                  "NL": [
+                    {
+                      "@UId": "121"
+                    },
+                    {
+                      "@UId": "141"
+                    },
+                    {
+                      "@UId": "163"
+                    },
+                    {
+                      "@UId": "168"
+                    },
+                    {
+                      "@UId": "179"
+                    }
+                  ],
+                  "CaseElem": [
+                    {
+                      "@UId": "124",
+                      "CaseRange": {
+                        "@UId": "125",
+                        "CaseSRange": {
+                          "@UId": "131",
+                          "Expression": [
+                            {
+                              "@Result": "Int",
+                              "@SI": "ExprPrimC",
+                              "@UId": "126",
+                              "Const": {
+                                "@SI": "ConstInt",
+                                "@SyId": "41",
+                                "@TE": "10",
+                                "@UId": "122"
+                              }
+                            },
+                            {
+                              "@Result": "Int",
+                              "@SI": "ExprPrimC",
+                              "@UId": "129",
+                              "Const": {
+                                "@SI": "ConstInt",
+                                "@SyId": "42",
+                                "@TE": "21",
+                                "@UId": "128"
+                              }
+                            }
+                          ],
+                          "LDots": {
+                            "@UId": "127"
+                          }
+                        }
+                      },
+                      "Colon": {
+                        "@UId": "130"
+                      },
+                      "NL": {
+                        "@UId": "132"
+                      },
+                      "BL": {
+                        "@NumBLs": "8"
+                      },
+                      "Statements": {
+                        "Statement": {
+                          "@SI": "STAss",
+                          "@UId": "136",
+                          "Expression": [
+                            {
+                              "@Result": "Real",
+                              "@SI": "ExprPrimD",
+                              "@UId": "138",
+                              "SymVa": {
+                                "@ODN": "#TargetPosition",
+                                "@SI": "Var",
+                                "@SyId": "20",
+                                "@UId": "133"
+                              }
+                            },
+                            {
+                              "@Result": "Real",
+                              "@SI": "ExprPrimD",
+                              "@UId": "145",
+                              "SymVa": {
+                                "@ODN": "#rReceivePosition",
+                                "@SI": "Var",
+                                "@SyId": "7",
+                                "@UId": "135"
+                              }
+                            }
+                          ],
+                          "BL": [
+                            "",
+                            "",
+                            {
+                              "@NumBLs": "8"
+                            }
+                          ],
+                          "OpAs": {
+                            "@UId": "134"
+                          },
+                          "NL": {
+                            "@UId": "139"
+                          },
+                          "FiSt": {
+                            "@UId": "140"
+                          }
+                        }
+                      }
+                    },
+                    {
+                      "@UId": "147",
+                      "CaseRange": {
+                        "@UId": "148",
+                        "CaseSRange": {
+                          "@UId": "153",
+                          "Expression": [
+                            {
+                              "@Result": "Int",
+                              "@SI": "ExprPrimC",
+                              "@UId": "149",
+                              "Const": {
+                                "@SI": "ConstInt",
+                                "@SyId": "43",
+                                "@TE": "30",
+                                "@UId": "142"
+                              }
+                            },
+                            {
+                              "@Result": "Int",
+                              "@SI": "ExprPrimC",
+                              "@UId": "151",
+                              "Const": {
+                                "@SI": "ConstInt",
+                                "@SyId": "44",
+                                "@TE": "50",
+                                "@UId": "150"
+                              }
+                            }
+                          ],
+                          "LDots": {
+                            "@UId": "146"
+                          }
+                        }
+                      },
+                      "Colon": {
+                        "@UId": "152"
+                      },
+                      "NL": {
+                        "@UId": "154"
+                      },
+                      "BL": {
+                        "@NumBLs": "8"
+                      },
+                      "Statements": {
+                        "Statement": {
+                          "@SI": "STAss",
+                          "@UId": "158",
+                          "Expression": [
+                            {
+                              "@Result": "Real",
+                              "@SI": "ExprPrimD",
+                              "@UId": "160",
+                              "SymVa": {
+                                "@ODN": "#TargetPosition",
+                                "@SI": "Var",
+                                "@SyId": "20",
+                                "@UId": "155"
+                              }
+                            },
+                            {
+                              "@Result": "Real",
+                              "@SI": "ExprPrimD",
+                              "@UId": "167",
+                              "SymVa": {
+                                "@ODN": "#rDeliverPosition",
+                                "@SI": "Var",
+                                "@SyId": "18",
+                                "@UId": "157"
+                              }
+                            }
+                          ],
+                          "BL": [
+                            "",
+                            {
+                              "@NumBLs": "8"
+                            }
+                          ],
+                          "OpAs": {
+                            "@UId": "156"
+                          },
+                          "NL": {
+                            "@UId": "161"
+                          },
+                          "FiSt": {
+                            "@UId": "162"
+                          }
+                        }
+                      }
+                    }
+                  ],
+                  "KwELSE": {
+                    "@SI": "ECASE",
+                    "@UId": "164"
+                  },
+                  "Statements": {
+                    "Statement": {
+                      "@SI": "STAss",
+                      "@UId": "172",
+                      "Expression": [
+                        {
+                          "@Result": "Real",
+                          "@SI": "ExprPrimD",
+                          "@UId": "174",
+                          "SymVa": {
+                            "@ODN": "#TargetPosition",
+                            "@SI": "Var",
+                            "@SyId": "20",
+                            "@UId": "169"
+                          }
+                        },
+                        {
+                          "@Result": "LInt",
+                          "@SI": "ExprPrimC",
+                          "@UId": "177",
+                          "Const": {
+                            "@SI": "ConstLInt",
+                            "@SyId": "5",
+                            "@TE": "175",
+                            "@UId": "171"
+                          }
+                        }
+                      ],
+                      "BL": [
+                        "",
+                        ""
+                      ],
+                      "OpAs": {
+                        "@UId": "170"
+                      },
+                      "FiSt": {
+                        "@UId": "178"
+                      }
+                    }
+                  },
+                  "KwENDC": {
+                    "@UId": "180"
+                  },
+                  "FiSt": {
+                    "@UId": "181"
+                  }
+                }
+              }
+            ]
+          }
+        }
+      }
+    }
+  ]
+}
