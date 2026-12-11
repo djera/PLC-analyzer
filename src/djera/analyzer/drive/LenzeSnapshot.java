@@ -69,6 +69,10 @@ public final class LenzeSnapshot {
             result.add(new Parameter(profile, "Manufacturer software version · interface dependent", 0x100A, 0, 1, false));
             result.add(new Parameter(profile, "MAC address · PROFINET", 0x2382, 5, 1, true));
             result.add(new Parameter(profile, "MAC address · EtherNet/IP", 0x23A2, 5, 1, true));
+            result.add(new Parameter(profile, "CU type code", 0x2002, 4, 1, true));
+            result.add(new Parameter(profile, "PU type code", 0x2002, 5, 1, true));
+            result.add(new Parameter(profile, "CU serial number", 0x2002, 6, 1, true));
+            result.add(new Parameter(profile, "PU serial number", 0x2002, 7, 1, true));
         } else throw new IllegalArgumentException("Select i550 GCI or 9400 GCI");
         return result;
     }
