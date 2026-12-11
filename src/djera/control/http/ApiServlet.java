@@ -639,7 +639,8 @@ public final class ApiServlet extends HttpServlet {
         if (!"/getDB".equals(request.getPathInfo()) && !"/traceSignals".equals(request.getPathInfo())
                 && !"/traceSignal".equals(request.getPathInfo()) && !"/exploreSignal".equals(request.getPathInfo())
                 && !"/programCall".equals(request.getPathInfo())
-                && !"/multiSignalTrace".equals(request.getPathInfo())) {
+                && !"/multiSignalTrace".equals(request.getPathInfo())
+                && !"/fuSnapshot".equals(request.getPathInfo())) {
             super.doOptions(request, response);
             return;
         }
