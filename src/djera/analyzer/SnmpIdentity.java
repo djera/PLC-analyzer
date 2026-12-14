@@ -35,6 +35,8 @@ public final class SnmpIdentity {
     private static final Pattern FW_PATTERN = Pattern.compile("(?:FW|SW):\\s*([^,]+)");
     private static final Pattern SN_PATTERN = Pattern.compile("SN:\\s*(.+)$");
 
+    private static final Pattern SIKO_PATTERN = Pattern.compile("SIKO-\\S+\\s+\\S+\\s+(\\d+)\\s+(\\d+)\\s*V\\s*(\\d+)\\s*(\\d+)\\s*(\\d+)");
+
     public static Map<String, Object> readSysDescr(String ip, String community) {
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("ip", ip);
@@ -72,6 +74,14 @@ public final class SnmpIdentity {
         if (fw.find()) fields.put("firmwareVersion", fw.group(1).trim());
         Matcher sn = SN_PATTERN.matcher(sysDescr);
         if (sn.find()) fields.put("serialNumber", sn.group(1).trim());
+        if (fields.isEmpty()) {
+            Matcher siko = SIKO_PATTERN.matcher(sysDescr);
+            if (siko.find()) {
+                fields.put("hardwareVersion", siko.group(2));
+                fields.put("firmwareVersion", "V" + siko.group(3) + "." + siko.group(4) + "." + siko.group(5));
+                fields.put("serialNumber", siko.group(1));
+            }
+        }
         return fields;
     }
 
