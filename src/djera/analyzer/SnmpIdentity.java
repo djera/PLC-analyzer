@@ -75,6 +75,14 @@ public final class SnmpIdentity {
                 } catch (IOException sysObjectIdError) {
                     // best-effort on top of a working sysDescr read; leave manufacturer unset
                 }
+                if (sysDescr.contains("Anybus CompactCom")) {
+                    Map<String, Object> webInfo = AnybusIdentity.read(ip);
+                    if (Boolean.TRUE.equals(webInfo.get("ok"))) {
+                        for (String key : new String[] {"manufacturer", "model", "serialNumber", "firmwareVersion"}) {
+                            if (webInfo.get(key) != null) result.put(key, webInfo.get(key));
+                        }
+                    }
+                }
                 return result;
             } catch (IOException e) {
                 lastError = e;
