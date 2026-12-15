@@ -23,8 +23,19 @@ import java.util.Map;
  * confirmed identical across every SEW device-type parameter catalog shipped inside the
  * applet - DFE/MFT gateways and MoviDrive/MoviTrac/MM_D inverters alike) plus the gateway-
  * specific serial-number block (9701) and an inverter-specific hardware-version field (9005,
- * confirmed present only for MoviDriveB in the applet's catalogs - read as a best-effort extra
- * since it costs nothing on devices that don't implement it, they just error on that one read).
+ * confirmed present only in MoviDriveB's catalog, read here as a best-effort extra on every
+ * device - see decodeHardwareVersion's plausibility guard below for why).
+ *
+ * Index 8300 is what the applet's own "Device Overview" panel actually labels and formats as
+ * "Firmware Version" (confirmed via SMLPDevice.getFirmwareString(), which reads exactly this
+ * index and nothing else) - not 8311, which the parameter catalog happens to label "Software
+ * Version" but which SewParamIndexScaling.isFirmware() does not recognise as a version field
+ * at all (confirmed: isFirmware() returns true only for indices 8300/8364/8365/8931). 8300's
+ * raw value isn't a plain number or a simple linear scale (scalingNumerator/Denominator/Offset
+ * are all identity in the catalog) - it's formatted by a specific routine, ParamDataCalc's
+ * getFirmwareVersionText(long), reconstructed in decodeFirmwareVersion below byte-for-byte from
+ * its decompiled bytecode (confirmed live: raw 2822091625 -> "18220916.25", matching the SEW
+ * convention of encoding a date-coded build identifier rather than a plain semver string).
  */
 public final class SewSmlpIdentity {
     private SewSmlpIdentity() { }
@@ -51,8 +62,7 @@ public final class SewSmlpIdentity {
     // Universal across every SEW device-type catalog found in the applet.
     private static final ParamDef[] MANDATORY_PARAMS = {
         new ParamDef(8301, 0, "deviceTypeRaw", false),
-        new ParamDef(8311, 0, "firmwareVersionRaw", false),
-        new ParamDef(8300, 0, "flashPartNumberRaw", false),
+        new ParamDef(8300, 0, "firmwareVersionRaw", false),
     };
 
     // Gateway-family only (DFE/MFT); harmless best-effort elsewhere - just errors out.
@@ -66,7 +76,8 @@ public final class SewSmlpIdentity {
         new ParamDef(9701, 105, "prodNumber20_23", true),
     };
 
-    // MoviDriveB-only in the applet's catalogs; still worth trying generically (best-effort).
+    // MoviDriveB-only in the applet's catalogs; still worth trying on any device (best-effort -
+    // see decodeHardwareVersion's plausibility guard for devices that don't implement it).
     private static final ParamDef HARDWARE_VERSION = new ParamDef(9005, 0, "hardwareVersionRaw", false);
 
     public static Map<String, Object> read(String ip) {
@@ -92,11 +103,15 @@ public final class SewSmlpIdentity {
             } else if (result.get("serialNumberDisplay") != null) {
                 result.put("serialNumber", String.valueOf(result.get("serialNumberDisplay")));
             }
-            if (result.get("firmwareVersionRaw") != null) {
-                result.put("firmwareVersion", String.valueOf(result.get("firmwareVersionRaw")));
+            Object firmwareRaw = result.get("firmwareVersionRaw");
+            if (firmwareRaw instanceof Long) {
+                result.put("firmwareVersion", decodeFirmwareVersion((Long) firmwareRaw));
             }
-            if (result.get("hardwareVersionRaw") != null) {
-                result.put("hardwareVersion", String.valueOf(result.get("hardwareVersionRaw")));
+            Object hardwareRaw = result.get("hardwareVersionRaw");
+            if (hardwareRaw instanceof Long && isPlausibleHardwareVersion((Long) hardwareRaw)) {
+                result.put("hardwareVersion", String.valueOf(hardwareRaw));
+            } else {
+                result.remove("hardwareVersionRaw");
             }
             result.put("ok", anyFieldRead);
         } catch (IOException e) {
@@ -148,5 +163,64 @@ public final class SewSmlpIdentity {
         } catch (IOException e) {
             return false;
         }
+    }
+
+    /**
+     * Reconstructed byte-for-byte from ParamDataCalc.getFirmwareVersionText(long)'s decompiled
+     * bytecode - this is the exact routine the vendor's own applet uses to turn index 8300's raw
+     * value into the "Firmware Version" shown in its Device Overview panel. Confirmed live:
+     * raw 2822091625 -> "18220916.25". Not a plain semver string - SEW encodes a date-coded
+     * build identifier here, with a quirky leading-digit remap (a majorStr starting with "1"
+     * drops its first digit and appends "x"; starting with "2" replaces it with "1") that only
+     * makes sense for majorStr lengths over 4; shorter values fall back to the plain major.minor
+     * form the same way the length<=1 case does, rather than replicate the original's crash on
+     * a too-short substring.
+     */
+    private static String decodeFirmwareVersion(long rawValue) {
+        long major;
+        long minor;
+        if (rawValue < 0) {
+            long adjusted = (rawValue & 2147483647L) + 1147483648L;
+            major = adjusted / 100;
+            minor = adjusted % 100;
+        } else {
+            major = rawValue / 100;
+            minor = rawValue % 100;
+        }
+        String majorStr = String.valueOf(major);
+        int len = majorStr.length();
+        if (len <= 4) {
+            return major + "." + minor;
+        }
+        String lastDigit = majorStr.substring(len - 1, len);
+        boolean remap = false;
+        String prefix = "";
+        String suffix = lastDigit;
+        if (majorStr.startsWith("1")) {
+            remap = true;
+            suffix = "x";
+        } else if (majorStr.startsWith("2")) {
+            remap = true;
+            prefix = "1";
+        }
+        String middle = majorStr.substring(remap ? 1 : 0, len - 4);
+        String tail = majorStr.substring(len - 4, len - 1);
+        return prefix + middle + tail + suffix + "." + minor;
+    }
+
+    /**
+     * No protocol-level signal distinguishes "device doesn't implement this index" from "real
+     * data" here - confirmed live that a gateway without index 9005 returns a normal-looking
+     * (non-error) response containing 0x55556666, not a clean error. This rejects that exact
+     * two-pair-repeat byte shape as a pragmatic guard, but it's a heuristic based on one observed
+     * garbage sample, not a confirmed signal - revisit once tested against a real MoviDriveB.
+     */
+    private static boolean isPlausibleHardwareVersion(long rawValue) {
+        if (rawValue == 0) return true;
+        byte b0 = (byte) ((rawValue >> 24) & 0xFF);
+        byte b1 = (byte) ((rawValue >> 16) & 0xFF);
+        byte b2 = (byte) ((rawValue >> 8) & 0xFF);
+        byte b3 = (byte) (rawValue & 0xFF);
+        return !(b0 == b1 && b2 == b3);
     }
 }
