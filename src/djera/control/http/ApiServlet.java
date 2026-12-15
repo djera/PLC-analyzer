@@ -24,6 +24,7 @@ import java.util.function.Supplier;
 import java.util.function.Function;
 import java.util.concurrent.Semaphore;
 import djera.analyzer.drive.LenzeSnapshot;
+import djera.analyzer.PingCheck;
 import djera.analyzer.PlcIdentitySnapshot;
 import djera.analyzer.ProfinetDiscovery;
 import djera.analyzer.SnmpIdentity;
@@ -155,6 +156,12 @@ public final class ApiServlet extends HttpServlet {
             if (ip == null || ip.trim().isEmpty()) { error(response, 400, "ip is required"); return; }
             String community = request.getParameter("community");
             gson.toJson(SnmpIdentity.readSysDescr(ip.trim(), community), response.getWriter());
+            return;
+        }
+        if ("/pingCheck".equals(request.getPathInfo())) {
+            String ip = request.getParameter("ip");
+            if (ip == null || ip.trim().isEmpty()) { error(response, 400, "ip is required"); return; }
+            gson.toJson(PingCheck.check(ip.trim(), 1), response.getWriter());
             return;
         }
         if ("/network".equals(request.getPathInfo())) {
