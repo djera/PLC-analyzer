@@ -44,10 +44,17 @@ public final class SnmpIdentity {
     // patch" for firmware - confirmed live for SIKO-AP20, Beckhoff EL6631 and Lenze IOFW51ARXX.
     private static final Pattern STRUCTURED_PATTERN = Pattern.compile("^(.+?)\\s+(\\d{6,})\\s+(\\d+)\\s*V\\s*(\\d+)\\s*(\\d+)\\s*(\\d+)\\s*$");
 
+    private static final Pattern LABELED_PREFIX_PATTERN = Pattern.compile("^([^,]+),\\s*(.+?)\\s*,\\s*(?=(?:HW|FW|SW|SN):)");
+
     /** IANA Private Enterprise Numbers (sysObjectID's 1.3.6.1.4.1.<n> arc) - only decode the ones we've confirmed live on real devices. */
     private static final Map<String, String> SNMP_VENDOR_NAMES = new LinkedHashMap<>();
     static {
         SNMP_VENDOR_NAMES.put("26381", "Lenze");
+    }
+
+    private static final Map<String, String> KNOWN_PRODUCT_MANUFACTURERS = new LinkedHashMap<>();
+    static {
+        KNOWN_PRODUCT_MANUFACTURERS.put("ServoDrive", "Lenze");
     }
 
     public static Map<String, Object> readSysDescr(String ip, String community) {
@@ -86,6 +93,21 @@ public final class SnmpIdentity {
         if (fw.find()) fields.put("firmwareVersion", fw.group(1).trim());
         Matcher sn = SN_PATTERN.matcher(sysDescr);
         if (sn.find()) fields.put("serialNumber", sn.group(1).trim());
+
+        Matcher prefix = LABELED_PREFIX_PATTERN.matcher(sysDescr);
+        if (prefix.find()) {
+            String leading = prefix.group(1).trim();
+            String knownManufacturer = KNOWN_PRODUCT_MANUFACTURERS.get(leading);
+            if (knownManufacturer != null) {
+                fields.put("manufacturer", knownManufacturer);
+                fields.put("model", leading);
+            } else {
+                fields.put("manufacturer", leading);
+                String[] segments = prefix.group(2).split(",");
+                fields.put("model", segments[segments.length - 1].trim());
+            }
+        }
+
         if (fields.isEmpty()) {
             Matcher structured = STRUCTURED_PATTERN.matcher(sysDescr);
             if (structured.find()) {
