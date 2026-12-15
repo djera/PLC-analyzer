@@ -34,6 +34,10 @@ public final class SnmpIdentity {
     private static final int SNMP_PORT = 161;
     private static final byte[] SYSDESCR_OID = {0x2B, 0x06, 0x01, 0x02, 0x01, 0x01, 0x01, 0x00}; // 1.3.6.1.2.1.1.1.0
     private static final byte[] SYSOBJECTID_OID = {0x2B, 0x06, 0x01, 0x02, 0x01, 0x01, 0x02, 0x00}; // 1.3.6.1.2.1.1.2.0
+    // LLDP-MIB's lldpLocSysDesc - richer than some devices' own sysDescr (e.g. SEW-EURODRIVE
+    // drives report bare "SEW Profinet Device" over plain SNMP but the fuller "SEW Profinet
+    // Device DFE/DFS" here) - confirmed live. Fixed scalar OID, no per-device index needed.
+    private static final byte[] LLDP_SYSDESC_OID = {0x28, (byte) 0xC4, 0x62, 0x01, 0x01, 0x02, 0x01, 0x03, 0x04, 0x00}; // 1.0.8802.1.1.2.1.3.4.0
 
     private static final Pattern HW_PATTERN = Pattern.compile("HW:\\s*([^,]+)");
     private static final Pattern FW_PATTERN = Pattern.compile("(?:FW|SW):\\s*([^,]+)");
@@ -56,6 +60,8 @@ public final class SnmpIdentity {
     static {
         KNOWN_PRODUCT_MANUFACTURERS.put("ServoDrive", "Lenze");
     }
+
+    private static final Pattern SEW_PATTERN = Pattern.compile("^SEW Profinet Device\\s*(.*)$");
 
     public static Map<String, Object> readSysDescr(String ip, String community) {
         Map<String, Object> result = new LinkedHashMap<>();
@@ -81,6 +87,19 @@ public final class SnmpIdentity {
                         for (String key : new String[] {"manufacturer", "model", "serialNumber", "firmwareVersion"}) {
                             if (webInfo.get(key) != null) result.put(key, webInfo.get(key));
                         }
+                    }
+                }
+                if (!result.containsKey("manufacturer")) {
+                    try {
+                        String lldpDescr = decodeOctetString(parseResponseValue(exchange(ip, resolvedCommunity, LLDP_SYSDESC_OID), 0x04));
+                        Matcher sew = SEW_PATTERN.matcher(lldpDescr);
+                        if (sew.find()) {
+                            result.put("manufacturer", "SEW-EURODRIVE");
+                            String model = sew.group(1).trim();
+                            if (!model.isEmpty()) result.put("model", model);
+                        }
+                    } catch (IOException lldpError) {
+                        // best-effort; leave manufacturer unset
                     }
                 }
                 return result;
