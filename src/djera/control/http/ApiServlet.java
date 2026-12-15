@@ -27,6 +27,7 @@ import djera.analyzer.drive.LenzeSnapshot;
 import djera.analyzer.PingCheck;
 import djera.analyzer.PlcIdentitySnapshot;
 import djera.analyzer.ProfinetDiscovery;
+import djera.analyzer.SewSmlpIdentity;
 import djera.analyzer.SnmpIdentity;
 import javax.servlet.ServletException;
 import javax.servlet.http.HttpServlet;
@@ -162,6 +163,12 @@ public final class ApiServlet extends HttpServlet {
             String ip = request.getParameter("ip");
             if (ip == null || ip.trim().isEmpty()) { error(response, 400, "ip is required"); return; }
             gson.toJson(PingCheck.check(ip.trim(), 1), response.getWriter());
+            return;
+        }
+        if ("/sewIdentity".equals(request.getPathInfo())) {
+            String ip = request.getParameter("ip");
+            if (ip == null || ip.trim().isEmpty()) { error(response, 400, "ip is required"); return; }
+            gson.toJson(SewSmlpIdentity.read(ip.trim()), response.getWriter());
             return;
         }
         if ("/network".equals(request.getPathInfo())) {
