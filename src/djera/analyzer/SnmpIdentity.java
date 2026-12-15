@@ -38,6 +38,12 @@ public final class SnmpIdentity {
     // drives report bare "SEW Profinet Device" over plain SNMP but the fuller "SEW Profinet
     // Device DFE/DFS" here) - confirmed live. Fixed scalar OID, no per-device index needed.
     private static final byte[] LLDP_SYSDESC_OID = {0x28, (byte) 0xC4, 0x62, 0x01, 0x01, 0x02, 0x01, 0x03, 0x04, 0x00}; // 1.0.8802.1.1.2.1.3.4.0
+    // LLDP-MIB's lldpLocChassisId(Subtype) - a universal, vendor-agnostic MAC address source
+    // that doesn't depend on DCP at all, confirmed live on every device family checked so far.
+    // Only trust the value as a MAC when the subtype is 4 (macAddress), per the MIB's own spec.
+    private static final byte[] LLDP_CHASSIS_ID_SUBTYPE_OID = {0x28, (byte) 0xC4, 0x62, 0x01, 0x01, 0x02, 0x01, 0x03, 0x01, 0x00}; // 1.0.8802.1.1.2.1.3.1.0
+    private static final byte[] LLDP_CHASSIS_ID_OID = {0x28, (byte) 0xC4, 0x62, 0x01, 0x01, 0x02, 0x01, 0x03, 0x02, 0x00}; // 1.0.8802.1.1.2.1.3.2.0
+    private static final int LLDP_CHASSIS_ID_SUBTYPE_MAC = 4;
 
     private static final Pattern HW_PATTERN = Pattern.compile("HW:\\s*([^,]+)");
     private static final Pattern FW_PATTERN = Pattern.compile("(?:FW|SW):\\s*([^,]+)");
@@ -101,6 +107,15 @@ public final class SnmpIdentity {
                     } catch (IOException lldpError) {
                         // best-effort; leave manufacturer unset
                     }
+                }
+                try {
+                    int chassisIdSubtype = decodeInt(parseResponseValue(exchange(ip, resolvedCommunity, LLDP_CHASSIS_ID_SUBTYPE_OID), 0x02));
+                    if (chassisIdSubtype == LLDP_CHASSIS_ID_SUBTYPE_MAC) {
+                        byte[] chassisId = parseResponseValue(exchange(ip, resolvedCommunity, LLDP_CHASSIS_ID_OID), 0x04);
+                        if (chassisId.length == 6) result.put("macAddress", decodeMac(chassisId));
+                    }
+                } catch (IOException chassisIdError) {
+                    // best-effort; leave macAddress unset
                 }
                 return result;
             } catch (IOException e) {
@@ -245,6 +260,21 @@ public final class SnmpIdentity {
 
     private static String decodeOctetString(byte[] bytes) {
         return new String(bytes, StandardCharsets.ISO_8859_1);
+    }
+
+    private static int decodeInt(byte[] bytes) {
+        int value = 0;
+        for (byte b : bytes) value = (value << 8) | (b & 0xFF);
+        return value;
+    }
+
+    private static String decodeMac(byte[] bytes) {
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < bytes.length; i++) {
+            if (i > 0) sb.append(':');
+            sb.append(String.format("%02x", bytes[i] & 0xFF));
+        }
+        return sb.toString();
     }
 
     private static String decodeOid(byte[] bytes) {
