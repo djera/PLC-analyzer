@@ -15,47 +15,59 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * Plain SNMPv1 GET of sysDescr (OID 1.3.6.1.2.1.1.1.0) - a universal, standard, read-only
- * network-management OID every SNMP agent supports, unrelated to PROFINET's AR mechanism
- * entirely. Confirmed live on both device families on this line: Siemens ET200SP modules and
- * Lenze drives both put hardware/firmware version and serial number into this one field, just
- * in slightly different text layouts (e.g. "FW:" vs "SW:"), parsed generically below.
+ * Plain SNMPv1 GET of sysDescr and sysObjectID (OIDs 1.3.6.1.2.1.1.1.0 and .2.0) - universal,
+ * standard, read-only network-management OIDs every SNMP agent supports, unrelated to
+ * PROFINET's AR mechanism entirely. sysDescr carries hardware/firmware version and serial
+ * number, in a few different vendor text layouts, parsed generically below. sysObjectID
+ * carries the vendor's IANA Private Enterprise Number (the 1.3.6.1.4.1.<n> arc), a
+ * structured, vendor-agnostic way to get the manufacturer name without depending on DCP at
+ * all - useful at sites where this host has no Layer-2 path to the PROFINET devices (DCP is
+ * a non-routable Ethernet broadcast) but plain routed SNMP still reaches them fine.
  *
  * SNMPv1's BER (ASN.1) encoding is hand-rolled here rather than via a library, since the
- * message shape needed (one GET-REQUEST, one OCTET STRING in the response) is narrow enough
- * that a general ASN.1 implementation isn't warranted.
+ * message shape needed (one GET-REQUEST, one value in the response) is narrow enough that a
+ * general ASN.1 implementation isn't warranted.
  */
 public final class SnmpIdentity {
     private SnmpIdentity() { }
 
     private static final int SNMP_PORT = 161;
     private static final byte[] SYSDESCR_OID = {0x2B, 0x06, 0x01, 0x02, 0x01, 0x01, 0x01, 0x00}; // 1.3.6.1.2.1.1.1.0
+    private static final byte[] SYSOBJECTID_OID = {0x2B, 0x06, 0x01, 0x02, 0x01, 0x01, 0x02, 0x00}; // 1.3.6.1.2.1.1.2.0
 
     private static final Pattern HW_PATTERN = Pattern.compile("HW:\\s*([^,]+)");
     private static final Pattern FW_PATTERN = Pattern.compile("(?:FW|SW):\\s*([^,]+)");
     private static final Pattern SN_PATTERN = Pattern.compile("SN:\\s*(.+)$");
 
-    private static final Pattern SIKO_PATTERN = Pattern.compile("SIKO-\\S+\\s+\\S+\\s+(\\d+)\\s+(\\d+)\\s*V\\s*(\\d+)\\s*(\\d+)\\s*(\\d+)");
+    // Several vendors' SNMP agents share this same unlabeled layout: some descriptive words,
+    // then a run of digits for the serial, then a hardware-variant digit, then "V major minor
+    // patch" for firmware - confirmed live for SIKO-AP20, Beckhoff EL6631 and Lenze IOFW51ARXX.
+    private static final Pattern STRUCTURED_PATTERN = Pattern.compile("^(.+?)\\s+(\\d{6,})\\s+(\\d+)\\s*V\\s*(\\d+)\\s*(\\d+)\\s*(\\d+)\\s*$");
+
+    /** IANA Private Enterprise Numbers (sysObjectID's 1.3.6.1.4.1.<n> arc) - only decode the ones we've confirmed live on real devices. */
+    private static final Map<String, String> SNMP_VENDOR_NAMES = new LinkedHashMap<>();
+    static {
+        SNMP_VENDOR_NAMES.put("26381", "Lenze");
+    }
 
     public static Map<String, Object> readSysDescr(String ip, String community) {
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("ip", ip);
+        String resolvedCommunity = community == null || community.isEmpty() ? "public" : community;
         IOException lastError = null;
         for (int attempt = 0; attempt < 2; attempt++) {
-            try (DatagramSocket socket = new DatagramSocket()) {
-                socket.setSoTimeout(1500);
-                byte[] request = buildGetRequest(community == null || community.isEmpty() ? "public" : community, SYSDESCR_OID);
-                socket.send(new DatagramPacket(request, request.length, InetAddress.getByName(ip), SNMP_PORT));
-
-                byte[] buffer = new byte[2048];
-                DatagramPacket response = new DatagramPacket(buffer, buffer.length);
-                socket.receive(response);
-                byte[] data = Arrays.copyOf(response.getData(), response.getLength());
-
-                String sysDescr = parseGetResponseString(data);
+            try {
+                String sysDescr = decodeOctetString(parseResponseValue(exchange(ip, resolvedCommunity, SYSDESCR_OID), 0x04));
                 result.put("ok", true);
                 result.put("sysDescr", sysDescr);
                 result.putAll(parseIdentityFields(sysDescr));
+                try {
+                    String sysObjectId = decodeOid(parseResponseValue(exchange(ip, resolvedCommunity, SYSOBJECTID_OID), 0x06));
+                    String vendor = SNMP_VENDOR_NAMES.get(enterpriseNumber(sysObjectId));
+                    if (vendor != null) result.put("manufacturer", vendor);
+                } catch (IOException sysObjectIdError) {
+                    // best-effort on top of a working sysDescr read; leave manufacturer unset
+                }
                 return result;
             } catch (IOException e) {
                 lastError = e;
@@ -75,14 +87,24 @@ public final class SnmpIdentity {
         Matcher sn = SN_PATTERN.matcher(sysDescr);
         if (sn.find()) fields.put("serialNumber", sn.group(1).trim());
         if (fields.isEmpty()) {
-            Matcher siko = SIKO_PATTERN.matcher(sysDescr);
-            if (siko.find()) {
-                fields.put("hardwareVersion", siko.group(2));
-                fields.put("firmwareVersion", "V" + siko.group(3) + "." + siko.group(4) + "." + siko.group(5));
-                fields.put("serialNumber", siko.group(1));
+            Matcher structured = STRUCTURED_PATTERN.matcher(sysDescr);
+            if (structured.find()) {
+                String[] prefixTokens = structured.group(1).trim().split("\\s+");
+                fields.put("model", prefixTokens[prefixTokens.length - 1]);
+                fields.put("serialNumber", structured.group(2));
+                fields.put("hardwareVersion", structured.group(3));
+                fields.put("firmwareVersion", "V" + structured.group(4) + "." + structured.group(5) + "." + structured.group(6));
             }
         }
         return fields;
+    }
+
+    private static String enterpriseNumber(String oid) {
+        String prefix = "1.3.6.1.4.1.";
+        if (!oid.startsWith(prefix)) return null;
+        String rest = oid.substring(prefix.length());
+        int dot = rest.indexOf('.');
+        return dot < 0 ? rest : rest.substring(0, dot);
     }
 
     // =========================================================================
@@ -159,12 +181,46 @@ public final class SnmpIdentity {
         return result;
     }
 
+    private static byte[] exchange(String ip, String community, byte[] oid) throws IOException {
+        try (DatagramSocket socket = new DatagramSocket()) {
+            socket.setSoTimeout(1500);
+            byte[] request = buildGetRequest(community, oid);
+            socket.send(new DatagramPacket(request, request.length, InetAddress.getByName(ip), SNMP_PORT));
+
+            byte[] buffer = new byte[2048];
+            DatagramPacket response = new DatagramPacket(buffer, buffer.length);
+            socket.receive(response);
+            return Arrays.copyOf(response.getData(), response.getLength());
+        }
+    }
+
+    private static String decodeOctetString(byte[] bytes) {
+        return new String(bytes, StandardCharsets.ISO_8859_1);
+    }
+
+    private static String decodeOid(byte[] bytes) {
+        StringBuilder sb = new StringBuilder();
+        int first = bytes[0] & 0xFF;
+        sb.append(first / 40).append('.').append(first % 40);
+        int pos = 1;
+        while (pos < bytes.length) {
+            long value = 0;
+            int b;
+            do {
+                b = bytes[pos++] & 0xFF;
+                value = (value << 7) | (b & 0x7F);
+            } while ((b & 0x80) != 0 && pos < bytes.length);
+            sb.append('.').append(value);
+        }
+        return sb.toString();
+    }
+
     // =========================================================================
     // BER decoding (response) - walks the exact fixed shape of a GetResponse-PDU
     // with one VarBind, rather than a general ASN.1 parser.
     // =========================================================================
 
-    private static String parseGetResponseString(byte[] data) throws IOException {
+    private static byte[] parseResponseValue(byte[] data, int expectedValueTag) throws IOException {
         int[] pos = {0};
         expectTag(data, pos, 0x30); // outer SEQUENCE
         readLength(data, pos);
@@ -199,9 +255,8 @@ public final class SnmpIdentity {
 
         int valueTag = nextTag(data, pos);
         int valueLen = readLength(data, pos);
-        if (valueTag != 0x04) throw new IOException("Unexpected value tag: 0x" + Integer.toHexString(valueTag));
-        byte[] valueBytes = Arrays.copyOfRange(data, pos[0], pos[0] + valueLen);
-        return new String(valueBytes, StandardCharsets.ISO_8859_1);
+        if (valueTag != expectedValueTag) throw new IOException("Unexpected value tag: 0x" + Integer.toHexString(valueTag));
+        return Arrays.copyOfRange(data, pos[0], pos[0] + valueLen);
     }
 
     private static int nextTag(byte[] data, int[] pos) {
