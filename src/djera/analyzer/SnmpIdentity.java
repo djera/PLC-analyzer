@@ -48,6 +48,7 @@ public final class SnmpIdentity {
     private static final Pattern HW_PATTERN = Pattern.compile("HW:\\s*([^,]+)");
     private static final Pattern FW_PATTERN = Pattern.compile("(?:FW|SW):\\s*([^,]+)");
     private static final Pattern SN_PATTERN = Pattern.compile("SN:\\s*(.+)$");
+    private static final Pattern TRAILING_UNLABELED_SERIAL_PATTERN = Pattern.compile("(?:FW|SW):\\s*[^,]+,\\s*([^,]+)$");
 
     // Several vendors' SNMP agents share this same unlabeled layout: some descriptive words,
     // then a run of digits for the serial, then a hardware-variant digit, then "V major minor
@@ -65,6 +66,11 @@ public final class SnmpIdentity {
     private static final Map<String, String> KNOWN_PRODUCT_MANUFACTURERS = new LinkedHashMap<>();
     static {
         KNOWN_PRODUCT_MANUFACTURERS.put("ServoDrive", "Lenze");
+    }
+
+    private static final Map<String, String> STRUCTURED_MODEL_MANUFACTURERS = new LinkedHashMap<>();
+    static {
+        STRUCTURED_MODEL_MANUFACTURERS.put("IOFW51ARXX", "Lenze");
     }
 
     private static final Pattern SEW_PATTERN = Pattern.compile("^SEW Profinet Device\\s*(.*)$");
@@ -135,7 +141,12 @@ public final class SnmpIdentity {
         Matcher fw = FW_PATTERN.matcher(sysDescr);
         if (fw.find()) fields.put("firmwareVersion", fw.group(1).trim());
         Matcher sn = SN_PATTERN.matcher(sysDescr);
-        if (sn.find()) fields.put("serialNumber", sn.group(1).trim());
+        if (sn.find()) {
+            fields.put("serialNumber", sn.group(1).trim());
+        } else {
+            Matcher trailingSerial = TRAILING_UNLABELED_SERIAL_PATTERN.matcher(sysDescr);
+            if (trailingSerial.find()) fields.put("serialNumber", trailingSerial.group(1).trim());
+        }
 
         Matcher prefix = LABELED_PREFIX_PATTERN.matcher(sysDescr);
         if (prefix.find()) {
@@ -155,7 +166,10 @@ public final class SnmpIdentity {
             Matcher structured = STRUCTURED_PATTERN.matcher(sysDescr);
             if (structured.find()) {
                 String[] prefixTokens = structured.group(1).trim().split("\\s+");
-                fields.put("model", prefixTokens[prefixTokens.length - 1]);
+                String model = prefixTokens[prefixTokens.length - 1];
+                fields.put("model", model);
+                String manufacturer = STRUCTURED_MODEL_MANUFACTURERS.get(model);
+                if (manufacturer != null) fields.put("manufacturer", manufacturer);
                 fields.put("serialNumber", structured.group(2));
                 fields.put("hardwareVersion", structured.group(3));
                 fields.put("firmwareVersion", "V" + structured.group(4) + "." + structured.group(5) + "." + structured.group(6));
