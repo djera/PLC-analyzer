@@ -82,6 +82,7 @@ public final class SnmpIdentity {
                 result.putAll(parseIdentityFields(sysDescr));
                 try {
                     String sysObjectId = decodeOid(parseResponseValue(exchange(ip, resolvedCommunity, SYSOBJECTID_OID), 0x06));
+                    result.put("sysObjectId", sysObjectId);
                     String vendor = SNMP_VENDOR_NAMES.get(enterpriseNumber(sysObjectId));
                     if (vendor != null) result.put("manufacturer", vendor);
                 } catch (IOException sysObjectIdError) {
