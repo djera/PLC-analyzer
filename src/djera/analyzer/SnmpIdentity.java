@@ -71,6 +71,7 @@ public final class SnmpIdentity {
     private static final Map<String, String> STRUCTURED_MODEL_MANUFACTURERS = new LinkedHashMap<>();
     static {
         STRUCTURED_MODEL_MANUFACTURERS.put("IOFW51ARXX", "Lenze");
+        STRUCTURED_MODEL_MANUFACTURERS.put("EL6631-0010", "Beckhoff");
     }
 
     private static final Pattern SEW_PATTERN = Pattern.compile("^SEW Profinet Device\\s*(.*)$");
