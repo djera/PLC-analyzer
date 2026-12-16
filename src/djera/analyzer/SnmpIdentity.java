@@ -75,6 +75,9 @@ public final class SnmpIdentity {
 
     private static final Pattern SEW_PATTERN = Pattern.compile("^SEW Profinet Device\\s*(.*)$");
 
+    private static final Pattern ANYBUS_XGATEWAY_PATTERN = Pattern.compile("^Anybus X-gateway\\s+Anybus X-gateway\\s+([A-Za-z0-9]+)\\s+(\\d+)\\s*V\\s*(\\d+)\\s*(\\d+)\\s*(\\d+)\\s*$");
+    private static final String HELMHOLZ_PN_SWITCH_PREFIX = "Helmholz PN-Switch,";
+
     public static Map<String, Object> readSysDescr(String ip, String community) {
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("ip", ip);
@@ -101,6 +104,19 @@ public final class SnmpIdentity {
                             if (webInfo.get(key) != null) result.put(key, webInfo.get(key));
                         }
                     }
+                }
+                Matcher anybusXgateway = ANYBUS_XGATEWAY_PATTERN.matcher(sysDescr.trim());
+                if (anybusXgateway.find()) {
+                    result.put("manufacturer", "HMS Industrial Networks");
+                    result.put("model", "Anybus X-gateway");
+                    result.put("serialNumber", anybusXgateway.group(1));
+                    result.put("hardwareVersion", anybusXgateway.group(2));
+                    result.put("firmwareVersion", "V" + anybusXgateway.group(3) + "." + anybusXgateway.group(4) + "." + anybusXgateway.group(5));
+                }
+                if (sysDescr.trim().startsWith(HELMHOLZ_PN_SWITCH_PREFIX)) {
+                    result.put("manufacturer", "Helmholz GmbH & Co. KG");
+                    String model = sysDescr.trim().substring(HELMHOLZ_PN_SWITCH_PREFIX.length()).trim();
+                    if (!model.isEmpty()) result.put("model", model);
                 }
                 if (!result.containsKey("manufacturer")) {
                     try {
