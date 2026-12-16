@@ -14,14 +14,16 @@ import java.util.concurrent.TimeUnit;
 public final class PingCheck {
     private PingCheck() { }
 
+    private static final int PACKET_COUNT = 3;
+
     public static Map<String, Object> check(String ip, int timeoutSeconds) {
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("ip", ip);
         try {
-            Process process = new ProcessBuilder("ping", "-c", "1", "-W", String.valueOf(timeoutSeconds), ip)
+            Process process = new ProcessBuilder("ping", "-c", String.valueOf(PACKET_COUNT), "-W", String.valueOf(timeoutSeconds), ip)
                 .redirectErrorStream(true)
                 .start();
-            boolean finished = process.waitFor(timeoutSeconds + 1L, TimeUnit.SECONDS);
+            boolean finished = process.waitFor((timeoutSeconds * (long) PACKET_COUNT) + 2L, TimeUnit.SECONDS);
             if (!finished) {
                 process.destroyForcibly();
                 result.put("ok", true);
