@@ -1,6 +1,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
+const net = require('node:net');
 const WebSocket = require('ws');
 
 function readPort(properties) {
@@ -8,6 +9,18 @@ function readPort(properties) {
   const port = match ? Number(match[1]) : 9000;
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('Invalid ws-port in application.properties');
   return port;
+}
+function readServer(properties) {
+  const match = properties.match(/^[ \t]*ws-server[ \t]*[=:][ \t]*([^\r\n]*)$/m);
+  const server = match?.[1].trim() || 'localhost';
+  const host = server.startsWith('[') && server.endsWith(']') ? server.slice(1, -1) : server;
+  const ipVersion = net.isIP(host);
+  if (ipVersion === 6) return '[' + host.toLowerCase() + ']';
+  if (ipVersion === 4 || /^[a-zA-Z0-9_](?:[a-zA-Z0-9_.-]*[a-zA-Z0-9_])?\.?$/.test(server)) return server.toLowerCase();
+  throw new Error('Invalid ws-server in application.properties: use a hostname or IP address; configure the port with ws-port');
+}
+function isLocalServer(server) {
+  return server === 'localhost' || server === 'localhost.' || net.isIP(server) === 4 && server.startsWith('127.');
 }
 function normalizeEndpoint(value) {
   const url = new URL(value);
@@ -31,13 +44,16 @@ class CoreSupervisor {
     this.child = null; this.stopping = false;
   }
   async start({ remote = false, endpoint } = {}) {
-    if (remote || endpoint) return normalizeEndpoint(endpoint || 'ws://127.0.0.1:9000/ws');
+    if (endpoint) return normalizeEndpoint(endpoint);
     const bundledConfig = path.join(this.resourcePath, 'core', 'application.properties');
     const config = path.join(this.userData, 'application.properties');
     fs.mkdirSync(this.userData, { recursive: true });
-    if (!fs.existsSync(config)) fs.copyFileSync(bundledConfig, config);
-    const port = readPort(fs.readFileSync(config, 'utf8'));
-    const target = 'ws://127.0.0.1:' + port + '/ws';
+    if (!fs.existsSync(config) && fs.existsSync(bundledConfig)) fs.copyFileSync(bundledConfig, config);
+    const properties = fs.existsSync(config) ? fs.readFileSync(config, 'utf8') : '';
+    const port = readPort(properties);
+    const server = readServer(properties);
+    const target = normalizeEndpoint('ws://' + server + ':' + port + '/ws');
+    if (remote || !isLocalServer(server)) return target;
     if (await probe(target)) return target;
     const java = path.join(this.resourcePath, 'runtime', 'bin', process.platform === 'win32' ? 'java.exe' : 'java');
     const jar = path.join(this.resourcePath, 'core', 'iba-core.jar');
@@ -82,4 +98,4 @@ class CoreSupervisor {
     this.child = null;
   }
 }
-module.exports = { CoreSupervisor, readPort, normalizeEndpoint, probe };
+module.exports = { CoreSupervisor, readPort, readServer, normalizeEndpoint, probe };

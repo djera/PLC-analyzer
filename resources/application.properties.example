@@ -1,5 +1,7 @@
 ws-port=9000
+ws-server=localhost
 db-server=localhost:5432
 db-user=ledinek
 db-password=ledinek
+db-database=iba
 dump-raw-program=true
