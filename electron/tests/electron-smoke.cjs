@@ -24,7 +24,9 @@ async function dragItem(page, source, destination) {
   const profile = fs.mkdtempSync(path.join(output, 'profile-'));
   const server = new WebSocketServer({ port: 0, host: '127.0.0.1' });
   await once(server, 'listening');
-  const endpoint = 'ws://127.0.0.1:' + server.address().port + '/ws';
+  const useConfig = process.env.IBA_TEST_USE_CONFIG === '1';
+  const endpoint = 'ws://' + (useConfig ? 'localhost' : '127.0.0.1') + ':' + server.address().port + '/ws';
+  if (useConfig) fs.writeFileSync(path.join(profile, 'application.properties'), 'ws-server=localhost\nws-port=' + server.address().port + '\n');
   const ip = '192.168.0.10';
   const values = [
     { name: 'Speed', type: 'REAL', offset: 0, memAddress: 'speed', readable: true, actualValue: '24', lastUpdateTime: Date.now() },
@@ -68,7 +70,7 @@ async function dragItem(page, source, destination) {
   try {
     const executablePath = process.env.IBA_TEST_EXE || require('electron');
     application = await electron.launch({ executablePath, args: [
-      ...(process.env.IBA_TEST_EXE ? [] : [root]), '--remote', '--endpoint=' + endpoint, '--user-data=' + profile
+      ...(process.env.IBA_TEST_EXE ? [] : [root]), ...(useConfig ? [] : ['--remote', '--endpoint=' + endpoint]), '--user-data=' + profile
     ], timeout: 30000 });
     const page = await application.firstWindow();
     const errors = [];

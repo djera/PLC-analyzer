@@ -14,6 +14,8 @@ The executable always opens the UI. It connects to an existing local IBA core if
 
 On first launch, application.properties is copied from the bundled core into Electron's user-data directory (normally %APPDATA%/iba-electron). Set `ws-server=localhost` and `ws-port=9000` there for the default local backend, or set `ws-server` to another backend's hostname or IP address. Remote hosts are connected directly without starting a local Java core. Localhost and IPv4 loopback hosts reuse an existing backend or start the bundled core. Use a host only for `ws-server`; use `--endpoint` for a complete `ws://` or `wss://` URL. Restart Electron after editing the settings; existing user configuration is preserved, and a missing `ws-server` defaults to localhost. Core logs are under logs/core.log in the same directory. React's IndexedDB session/group cache is also kept in this Electron profile, independently of your browser's cache.
 
+When using a remote backend, configure its database credentials on the remote core. The desktop's `db-*` settings apply only to a core it starts locally.
+
 Arguments:
 
 - --remote: use the configured ws-server and ws-port without starting a core.
