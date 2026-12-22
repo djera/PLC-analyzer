@@ -4,8 +4,8 @@ The existing IBA React view in a standalone Windows x64 application. The enclosi
 
 ## Run
 
-- Installer: release/PLC-analyzer-1.0.7-x64.exe
-- Portable distribution: release/PLC-analyzer-1.0.7-x64.zip
+- Installer: release/PLC-analyzer-1.0.8-x64.exe
+- Portable distribution: release/PLC-analyzer-1.0.8-x64.zip
 - Unpacked application: release/win-unpacked/PLC analyzer.exe
 
 The installer and ZIP include Electron, the Java runtime, and the Java core. Users do not need Node, Java, a browser server, or development tools. Extract the entire ZIP before running; do not distribute its executable by itself.

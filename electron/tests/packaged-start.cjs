@@ -17,6 +17,7 @@ const assert = require('node:assert/strict');
   const executablePath = process.env.IBA_TEST_EXE || path.resolve('release/win-unpacked/PLC analyzer.exe');
   const application = await electron.launch({ executablePath, args: ['--user-data=' + profile], timeout: 30000 });
   try {
+    assert.equal(await application.evaluate(({ app }) => app.getVersion()), require('../package.json').version);
     const page = await application.firstWindow();
     await expect(page.getByText('Connected', { exact: true })).toBeVisible();
     await expect(page.getByText('No open sessions.', { exact: true }).first()).toBeVisible();
