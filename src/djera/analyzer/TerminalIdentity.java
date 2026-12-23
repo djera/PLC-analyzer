@@ -30,7 +30,9 @@ public final class TerminalIdentity {
     public static Map<String, Object> read(String ip) {
         Map<String, Object> viaInfoService = TerminalInfoClient.readHardware(ip);
         if (Boolean.TRUE.equals(viaInfoService.get("ok"))) return viaInfoService;
-        return readViaSsh(ip);
+        Map<String, Object> result = readViaSsh(ip);
+        result.put("infoServiceError", viaInfoService.get("error"));
+        return result;
     }
 
     private static Map<String, Object> readViaSsh(String ip) {
