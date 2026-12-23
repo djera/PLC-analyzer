@@ -28,6 +28,12 @@ public final class TerminalIdentity {
     private static final Pattern SERIAL_PATTERN = Pattern.compile("(?m)^\\s*Serial Number:\\s*(.+)$");
 
     public static Map<String, Object> read(String ip) {
+        Map<String, Object> viaInfoService = TerminalInfoClient.readHardware(ip);
+        if (Boolean.TRUE.equals(viaInfoService.get("ok"))) return viaInfoService;
+        return readViaSsh(ip);
+    }
+
+    private static Map<String, Object> readViaSsh(String ip) {
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("ip", ip);
         String user = PropUtils.properties.getProperty("terminal-ssh-user");

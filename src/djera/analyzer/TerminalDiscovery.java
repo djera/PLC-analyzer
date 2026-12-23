@@ -18,15 +18,18 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 
 /**
- * Finds kiosk terminals on the server's own LAN by their VNC banner alone, with no SSH and no
- * hostname guess: every terminal provisioned by the ansible-terminal "kiosk" role runs
- * x0vncserver on TCP/5900 (kiosk/templates/new_vnc.service), so reading the RFB greeting those
- * 12 bytes identifies a terminal without attempting to authenticate.
+ * Finds kiosk terminals on the server's own LAN without a hostname guess: every terminal
+ * provisioned by the ansible-terminal "kiosk" role runs x0vncserver on TCP/5900
+ * (kiosk/templates/new_vnc.service) and sshd on TCP/22. Neither port alone is unique to a
+ * terminal (VMware consoles and other RFB-speaking appliances also answer on 5900), so both
+ * must be open before a device counts as a terminal. Reading the RFB greeting and checking the
+ * SSH port is open does not attempt to authenticate on either.
  */
 public final class TerminalDiscovery {
     private TerminalDiscovery() { }
 
     private static final int VNC_PORT = 5900;
+    private static final int SSH_PORT = 22;
     private static final int CONNECT_TIMEOUT_MS = 400;
     private static final int READ_TIMEOUT_MS = 500;
     private static final int CONCURRENCY = 40;
@@ -87,12 +90,22 @@ public final class TerminalDiscovery {
             }
             String banner = new String(buffer, 0, read, StandardCharsets.US_ASCII);
             if (!banner.startsWith("RFB ")) return null;
+            if (!isOpen(ip, SSH_PORT)) return null;
             Map<String, String> device = new LinkedHashMap<>();
             device.put("ip", ip);
             device.put("rfbVersion", banner.substring(4).trim());
             return device;
         } catch (IOException e) {
             return null;
+        }
+    }
+
+    private static boolean isOpen(String ip, int port) {
+        try (Socket socket = new Socket()) {
+            socket.connect(new InetSocketAddress(ip, port), CONNECT_TIMEOUT_MS);
+            return true;
+        } catch (IOException e) {
+            return false;
         }
     }
 
