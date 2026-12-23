@@ -57,38 +57,31 @@ public final class RecordingWriter implements AutoCloseable {
 
     public List<Map<String, Object>> getSignalList(UUID recordingId) throws SQLException {
         List<Map<String, Object>> result = new ArrayList<>();
-        String sql = "SELECT r.recording_uuid, r.mem_address, r.definition::text, r.min_value, r.max_value, "
-            + "s.timestamp_ns, s.integer_value, s.real_value, s.text_value "
-            + "FROM recording_signals r LEFT JOIN samples s ON s.signal_id=r.signal_id "
-            + "WHERE r.recording_uuid=? ORDER BY r.mem_address, s.timestamp_ns, s.producer_id, s.sample_seq";
-        try (Connection connection = database.openConnection();
-             PreparedStatement query = connection.prepareStatement(sql)) {
-            query.setObject(1, recordingId);
-            try (ResultSet rows = query.executeQuery()) {
-                String address = null;
-                List<Map<String, Object>> readings = null;
-                while (rows.next()) {
-                    String currentAddress = rows.getString(2);
-                    if (readings == null || !currentAddress.equals(address)) {
-                        address = currentAddress;
-                        Map<String, Object> signal = new LinkedHashMap<>(readSignal(rows));
-                        readings = new ArrayList<>();
-                        signal.put("rawData", readings);
-                        result.add(signal);
-                    }
-                    long timestampNs = rows.getLong(6);
-                    if (rows.wasNull()) continue;
-                    Object value = rows.getBigDecimal(7);
-                    if (value == null) value = rows.getObject(8);
-                    if (value == null) value = rows.getString(9);
-                    if (value instanceof Double && !Double.isFinite((Double) value)) value = value.toString();
-                    Map<String, Object> reading = new LinkedHashMap<>();
-                    reading.put("timestamp", timestampNs / 1_000_000L);
-                    reading.put("timestampNs", Long.toString(timestampNs));
-                    reading.put("value", value);
-                    readings.add(reading);
+        try (Connection connection = database.openConnection()) {
+            connection.setAutoCommit(false);
+            Map<Long, Map<String, Object>> definitions = new LinkedHashMap<>();
+            Map<Long, List<RecordingChunkCodec.Row>> values = new HashMap<>();
+            try (PreparedStatement query = connection.prepareStatement("SELECT recording_uuid,mem_address,definition::text,min_value,max_value,signal_id FROM recording_signals WHERE recording_uuid=? ORDER BY mem_address")) {
+                query.setObject(1, recordingId);
+                try (ResultSet rows = query.executeQuery()) {
+                    while (rows.next()) definitions.put(rows.getLong(6), new LinkedHashMap<>(readSignal(rows)));
                 }
             }
+            RecordingChunkStore.recording(connection, recordingId, row -> {
+                if (definitions.containsKey(row.signal)) values.computeIfAbsent(row.signal, ignored -> new ArrayList<>()).add(row);
+            });
+            for (Map.Entry<Long, Map<String, Object>> entry : definitions.entrySet()) {
+                List<RecordingChunkCodec.Row> samples = values.getOrDefault(entry.getKey(), new ArrayList<>());
+                samples.sort(RecordingChunkCodec.TIME_ORDER);
+                List<Map<String, Object>> readings = new ArrayList<>();
+                for (RecordingChunkCodec.Row row : samples) {
+                    Map<String, Object> reading = new LinkedHashMap<>();
+                    reading.put("timestamp", row.timestamp / 1_000_000L); reading.put("timestampNs", Long.toString(row.timestamp));
+                    reading.put("value", row.value()); readings.add(reading);
+                }
+                entry.getValue().put("rawData", readings); result.add(entry.getValue());
+            }
+            connection.commit();
         }
         return result;
     }
@@ -122,7 +115,7 @@ public final class RecordingWriter implements AutoCloseable {
             connection.setAutoCommit(false);
             try {
                 try (PreparedStatement sql = connection.prepareStatement("INSERT INTO recordings(recording_uuid,session_ip,started_at_ns,stopped_at_ns,recording,sample_count) VALUES(?,'test-100hz',?,?,false,?)")) {
-                    sql.setObject(1, recordingId); sql.setLong(2, startNs); sql.setLong(3, endNs); sql.setLong(4, count);
+                    sql.setObject(1, recordingId); sql.setLong(2, startNs); sql.setLong(3, endNs); sql.setLong(4, 0);
                     sql.executeUpdate();
                 }
                 long signalId;
@@ -132,9 +125,12 @@ public final class RecordingWriter implements AutoCloseable {
                     try (ResultSet row = sql.executeQuery()) { row.next(); signalId = row.getLong(1); }
                 }
                 long producer = insertProducers(connection, recordingId, Collections.singleton(producerId)).get(producerId);
-                try (PreparedStatement sql = connection.prepareStatement("INSERT INTO samples(signal_id,timestamp_ns,producer_id,sample_seq,integer_value) SELECT ?,? + n * 10000000::bigint,?,n+1,(n/50)%2 FROM generate_series(0,999999) AS series(n)")) {
-                    sql.setLong(1, signalId); sql.setLong(2, startNs); sql.setLong(3, producer);
-                    sql.executeUpdate();
+                for (long offset = 0; offset < count; offset += SAMPLE_BATCH_SIZE) {
+                    List<RecordingChunkCodec.Row> samples = new ArrayList<>();
+                    for (long n = offset; n < Math.min(count, offset + SAMPLE_BATCH_SIZE); n++)
+                        samples.add(new RecordingChunkCodec.Row(signalId, startNs + n * 10_000_000L, producer, n + 1,
+                            (n / 50) % 2 == 0 ? BigDecimal.ZERO : BigDecimal.ONE, null, null));
+                    RecordingChunkStore.insert(connection, samples);
                 }
                 try (PreparedStatement sql = connection.prepareStatement("INSERT INTO recording_rollup_progress(signal_id) VALUES(?)")) {
                     sql.setLong(1, signalId); sql.executeUpdate();
@@ -399,57 +395,10 @@ public final class RecordingWriter implements AutoCloseable {
     }
 
     private static void insertSamples(Connection connection, List<Sample> samples, Map<String, Long> signalIds, Map<String, Long> producers) throws SQLException {
-        // Aggregate only newly inserted rows: retries must not inflate counts or repeat rollup notifications.
-        String sql = "WITH inserted AS (INSERT INTO samples (signal_id,timestamp_ns,producer_id,sample_seq,integer_value,real_value,text_value) VALUES "
-            + String.join(",", Collections.nCopies(samples.size(), "(?,?,?,?,?,?,?)"))
-            + " ON CONFLICT DO NOTHING RETURNING signal_id,timestamp_ns,integer_value,real_value), "
-            + "counted AS (UPDATE recordings r SET sample_count=r.sample_count+c.n FROM "
-            + "(SELECT s.recording_uuid,count(*) n FROM inserted i JOIN recording_signals s ON s.signal_id=i.signal_id GROUP BY s.recording_uuid) c WHERE r.recording_uuid=c.recording_uuid RETURNING r.recording_uuid), "
-            + "numeric_samples AS (SELECT signal_id,COALESCE(integer_value,CASE WHEN real_value NOT IN ('NaN'::float8,'Infinity'::float8,'-Infinity'::float8) THEN real_value::numeric END) AS numeric_value FROM inserted), "
-            + "ranges AS (UPDATE recording_signals r SET min_value=LEAST(r.min_value,v.lo),max_value=GREATEST(r.max_value,v.hi) FROM "
-            + "(SELECT signal_id,min(numeric_value) AS lo,max(numeric_value) AS hi FROM numeric_samples GROUP BY signal_id) v WHERE r.signal_id=v.signal_id RETURNING r.signal_id) "
-            + "INSERT INTO recording_rollup_dirty(signal_id,bucket_ns) SELECT signal_id,(timestamp_ns/60000000000)*60000000000 FROM inserted "
-            + "GROUP BY signal_id,(timestamp_ns/60000000000)*60000000000 ORDER BY signal_id,(timestamp_ns/60000000000)*60000000000 "
-            + "ON CONFLICT(signal_id,bucket_ns) DO UPDATE SET revision=recording_rollup_dirty.revision+1";
-        try (PreparedStatement insert = connection.prepareStatement(sql)) {
-            for (int i = 0; i < samples.size(); i++) {
-                Sample sample = samples.get(i); int base = i * 7;
-                insert.setLong(base + 1, signalIds.get(signalKey(sample.recordingId, sample.memAddress)));
-                insert.setLong(base + 2, sample.timestampNs);
-                insert.setLong(base + 3, producers.get(signalKey(sample.recordingId, sample.producerId.toString())));
-                insert.setLong(base + 4, sample.sequence);
-                setValue(insert, sample, base);
-            }
-            insert.executeUpdate();
-        }
-    }
-
-    private static void setValue(PreparedStatement sql, Sample sample, int base) throws SQLException {
-        sql.setNull(base + 5, Types.NUMERIC);
-        sql.setNull(base + 6, Types.DOUBLE);
-        sql.setNull(base + 7, Types.VARCHAR);
-        if (sample.type != null && sample.value != null) {
-            try {
-                switch (sample.type) {
-                    case BOOL:
-                        if ("true".equalsIgnoreCase(sample.value) || "false".equalsIgnoreCase(sample.value)) {
-                            sql.setInt(base + 5, Boolean.parseBoolean(sample.value) ? 1 : 0); return;
-                        }
-                        break;
-                    case BYTE: case WORD: case DWORD: case INT: case DINT: case USINT:
-                    case UINT: case UDINT: case ULINT: case LINT: case TIME: case TIMESTAMP: case TIMESPAN: case RID:
-                        BigDecimal integer = new BigDecimal(sample.value);
-                        if (integer.stripTrailingZeros().scale() <= 0 && integer.abs().compareTo(new BigDecimal("100000000000000000000")) < 0) {
-                            sql.setBigDecimal(base + 5, integer); return;
-                        }
-                        break;
-                    case REAL: case LREAL:
-                        sql.setDouble(base + 6, Double.parseDouble(sample.value)); return;
-                    default: break;
-                }
-            } catch (NumberFormatException ignored) { /* Preserve nonnumeric representations as text. */ }
-        }
-        sql.setString(base + 7, sample.value);
+        List<RecordingChunkCodec.Row> rows = new ArrayList<>();
+        for (Sample sample : samples) rows.add(RecordingChunkCodec.Row.fromSample(sample,
+            signalIds.get(signalKey(sample.recordingId, sample.memAddress)), producers.get(signalKey(sample.recordingId, sample.producerId.toString()))));
+        RecordingChunkStore.insert(connection, rows);
     }
 
     @Override public void close() {

@@ -38,12 +38,13 @@ final class RecordedSignalReader {
                         signal = row.getLong(1);
                     }
                 }
-                List<Map<String, Object>> raw = readRaw(connection, signal, from, to, maxPoints + 1);
+                List<Map<String, Object>> raw = RecordingChunkStore.exceedsLimit(connection, signal, from, to, maxPoints)
+                    ? null : readRaw(connection, signal, from, to, maxPoints + 1);
                 Map<String, Object> result = new LinkedHashMap<>();
                 result.put("recordingId", recordingId.toString()); result.put("memAddress", address);
                 result.put("from", fromMs); result.put("to", toMs);
                 result.put("maxPoints", maxPoints);
-                if (raw.size() <= maxPoints) {
+                if (raw != null && raw.size() <= maxPoints) {
                     result.put("resolutionMs", 0); result.put("pending", false); result.put("points", raw);
                     connection.commit();
                     return result;
@@ -133,18 +134,8 @@ final class RecordedSignalReader {
 
     private static List<Map<String, Object>> readRaw(Connection connection, long signal, long from, long to, int limit) throws SQLException {
         List<Map<String, Object>> result = new ArrayList<>();
-        try (PreparedStatement query = connection.prepareStatement("SELECT timestamp_ns, integer_value, real_value, text_value FROM samples WHERE signal_id=? AND timestamp_ns>=? AND timestamp_ns<? ORDER BY timestamp_ns, producer_id, sample_seq LIMIT ?")) {
-            query.setLong(1, signal); query.setLong(2, from); query.setLong(3, to); query.setInt(4, limit);
-            try (ResultSet rows = query.executeQuery()) {
-                while (rows.next()) {
-                    Object value = rows.getBigDecimal(2);
-                    if (value == null) value = rows.getObject(3);
-                    if (value == null) value = rows.getString(4);
-                    if (value instanceof Double && !Double.isFinite((Double) value)) value = value.toString();
-                    result.add(point(rows.getLong(1), value));
-                }
-            }
-        }
+        for (RecordingChunkCodec.Row row : RecordingChunkStore.read(connection, signal, from, to, limit))
+            result.add(point(row.timestamp, row.value()));
         return result;
     }
 

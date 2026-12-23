@@ -11,6 +11,7 @@ import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.TreeMap;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
@@ -109,12 +110,7 @@ public final class RecordingRollups implements AutoCloseable {
             if (!row.next()) return false;
             signal = row.getLong(1); next = row.getLong(2);
         }
-        Long first = null;
-        // signal_id is globally unique and leads the compact raw time index.
-        try (PreparedStatement sql = connection.prepareStatement("SELECT timestamp_ns FROM samples WHERE signal_id=? AND timestamp_ns>=? ORDER BY timestamp_ns LIMIT 1")) {
-            sql.setLong(1, signal); sql.setLong(2, next);
-            try (ResultSet row = sql.executeQuery()) { if (row.next()) first = row.getLong(1); }
-        }
+        Long first = RecordingChunkStore.firstTimestamp(connection, signal, next);
         if (first != null) {
             long bucket = first / QUARTER_NS * QUARTER_NS;
             save(connection, signal, 60_000, aggregateRaw(connection, signal, bucket, bucket + QUARTER_NS, MINUTE_NS));
@@ -141,28 +137,40 @@ public final class RecordingRollups implements AutoCloseable {
     }
 
     static Map<Long, Summary> aggregateRaw(Connection connection, long signal, long from, long to, long width) throws SQLException {
-        String sql = "WITH source AS (SELECT (timestamp_ns / ?) * ? AS bucket_ns, timestamp_ns, producer_id, sample_seq, "
-            + "COALESCE(integer_value, CASE WHEN real_value NOT IN ('NaN'::float8, 'Infinity'::float8, '-Infinity'::float8) THEN real_value::numeric END) AS numeric_value, "
-            + "COALESCE(to_jsonb(integer_value), to_jsonb(real_value), to_jsonb(text_value), 'null'::jsonb) AS value "
-            + "FROM samples WHERE signal_id=? AND timestamp_ns>=? AND timestamp_ns<?), "
-            + "ranked AS (SELECT *, row_number() OVER (PARTITION BY bucket_ns ORDER BY timestamp_ns, producer_id, sample_seq) AS first_row, "
-            + "row_number() OVER (PARTITION BY bucket_ns ORDER BY timestamp_ns DESC, producer_id DESC, sample_seq DESC) AS last_row, "
-            + "row_number() OVER (PARTITION BY bucket_ns ORDER BY numeric_value ASC NULLS LAST, timestamp_ns, producer_id, sample_seq) AS min_row, "
-            + "row_number() OVER (PARTITION BY bucket_ns ORDER BY numeric_value DESC NULLS LAST, timestamp_ns, producer_id, sample_seq) AS max_row FROM source) "
-            + "SELECT bucket_ns, count(*), count(numeric_value), sum(numeric_value), "
-            + "jsonb_agg(jsonb_build_object('timestamp', timestamp_ns / 1000000, 'timestampNs', timestamp_ns::text, 'value', value, 'numeric', numeric_value) "
-            + "ORDER BY timestamp_ns, producer_id, sample_seq) FILTER (WHERE first_row=1 OR last_row=1 OR (numeric_value IS NOT NULL AND (min_row=1 OR max_row=1)))::text "
-            + "FROM ranked GROUP BY bucket_ns ORDER BY bucket_ns";
+        Map<Long, RawSummary> buckets = new TreeMap<>();
+        RecordingChunkStore.scan(connection, signal, from, to, row ->
+            buckets.computeIfAbsent(row.timestamp / width * width, ignored -> new RawSummary()).add(row));
         Map<Long, Summary> result = new LinkedHashMap<>();
-        try (PreparedStatement query = connection.prepareStatement(sql)) {
-            query.setQueryTimeout(5);
-            query.setLong(1, width); query.setLong(2, width);
-            query.setLong(3, signal); query.setLong(4, from); query.setLong(5, to);
-            try (ResultSet rows = query.executeQuery()) {
-                while (rows.next()) result.put(rows.getLong(1), readSummary(rows, 2));
-            }
-        }
+        buckets.forEach((bucket, summary) -> result.put(bucket, summary.finish()));
         return result;
+    }
+
+    private static final class RawSummary {
+        final Summary summary = new Summary();
+        RecordingChunkCodec.Row first, last, min, max;
+        void add(RecordingChunkCodec.Row row) {
+            summary.count++;
+            if (first == null || RecordingChunkCodec.TIME_ORDER.compare(row, first) < 0) first = row;
+            if (last == null || RecordingChunkCodec.TIME_ORDER.compare(row, last) > 0) last = row;
+            BigDecimal number = row.numeric();
+            if (number == null) return;
+            summary.numericCount++; summary.sum = summary.sum.add(number);
+            if (min == null || number.compareTo(min.numeric()) < 0 || number.compareTo(min.numeric()) == 0 && RecordingChunkCodec.TIME_ORDER.compare(row, min) < 0) min = row;
+            if (max == null || number.compareTo(max.numeric()) > 0 || number.compareTo(max.numeric()) == 0 && RecordingChunkCodec.TIME_ORDER.compare(row, max) < 0) max = row;
+        }
+        Summary finish() {
+            List<RecordingChunkCodec.Row> points = new ArrayList<>();
+            for (RecordingChunkCodec.Row row : new RecordingChunkCodec.Row[]{first, min, max, last})
+                if (row != null && !points.contains(row)) points.add(row);
+            points.sort(RecordingChunkCodec.TIME_ORDER);
+            Gson gson = new Gson();
+            for (RecordingChunkCodec.Row row : points) {
+                JsonObject point = new JsonObject(); point.addProperty("timestamp", row.timestamp / 1_000_000L);
+                point.addProperty("timestampNs", Long.toString(row.timestamp)); point.add("value", gson.toJsonTree(row.value()));
+                point.add("numeric", gson.toJsonTree(row.numeric())); summary.points.add(point);
+            }
+            return summary;
+        }
     }
 
     static Summary readSummary(ResultSet rows, int start) throws SQLException {

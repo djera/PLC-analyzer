@@ -5,8 +5,9 @@ import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.util.ArrayList;
 
-/** Compact raw samples; initialization and the legacy-table replacement commit atomically. */
+/** Raw chunk initialization and migration from either legacy row schema commit atomically. */
 final class RecordingSampleSchema {
     private RecordingSampleSchema() { }
 
@@ -19,29 +20,46 @@ final class RecordingSampleSchema {
         try (Statement sql = connection.createStatement()) {
             sql.execute("SELECT pg_advisory_xact_lock(7248312901452)");
             sql.executeUpdate("CREATE TABLE IF NOT EXISTS recording_producers (producer_id BIGSERIAL PRIMARY KEY, recording_uuid UUID NOT NULL REFERENCES recordings(recording_uuid), producer_uuid UUID NOT NULL, UNIQUE(recording_uuid,producer_uuid))");
-            if (hasColumn(connection, "samples", "recording_uuid")) {
-                System.out.println("Migrating raw samples to compact producer IDs; existing samples are locked until the atomic table replacement completes");
+            RecordingChunkStore.create(connection);
+            if (hasColumn(connection, "samples", "sample_seq")) {
+                System.out.println("Migrating raw samples to lossless chunks; the source table is locked until the atomic replacement completes");
                 sql.execute("LOCK TABLE samples IN ACCESS EXCLUSIVE MODE");
-                sql.executeUpdate("ALTER TABLE samples ADD COLUMN IF NOT EXISTS integer_value NUMERIC(20,0)");
+                try (ResultSet existing = sql.executeQuery("SELECT EXISTS(SELECT 1 FROM sample_chunks)")) {
+                    existing.next();
+                    if (existing.getBoolean(1)) throw new SQLException("Both raw samples and populated chunks exist; refusing an ambiguous migration");
+                }
+                boolean legacyIds = hasColumn(connection, "samples", "recording_uuid");
                 boolean legacyBool = hasColumn(connection, "samples", "bool_value");
-                sql.executeUpdate("INSERT INTO recording_producers(recording_uuid,producer_uuid) SELECT DISTINCT recording_uuid,producer_uuid FROM samples WHERE true ON CONFLICT DO NOTHING");
-                sql.executeUpdate(createTable("samples_compact"));
+                sql.executeUpdate("ALTER TABLE samples ADD COLUMN IF NOT EXISTS integer_value NUMERIC(20,0)");
+                if (legacyIds) sql.executeUpdate("INSERT INTO recording_producers(recording_uuid,producer_uuid) SELECT DISTINCT recording_uuid,producer_uuid FROM samples WHERE true ON CONFLICT DO NOTHING");
                 String integers = legacyBool ? "COALESCE(s.integer_value,CASE WHEN s.bool_value THEN 1 WHEN NOT s.bool_value THEN 0 END)" : "s.integer_value";
-                long rows = sql.executeLargeUpdate("INSERT INTO samples_compact(signal_id,timestamp_ns,producer_id,sample_seq,integer_value,real_value,text_value) "
-                    + "SELECT s.signal_id,s.timestamp_ns,p.producer_id,s.sample_seq," + integers + ",s.real_value,s.text_value "
-                    + "FROM samples s JOIN recording_producers p ON p.recording_uuid=s.recording_uuid AND p.producer_uuid=s.producer_uuid");
-                sql.executeUpdate("ALTER TABLE samples RENAME TO samples_legacy");
-                sql.executeUpdate("ALTER TABLE samples_compact RENAME TO samples");
-                // No CASCADE: unexpected external dependencies abort migration instead of being deleted.
-                sql.executeUpdate("DROP TABLE samples_legacy");
-                sql.executeUpdate("ALTER TABLE samples RENAME CONSTRAINT samples_compact_pkey TO samples_pkey");
-                sql.executeUpdate("CREATE INDEX samples_signal_time ON samples(signal_id,timestamp_ns)");
-                sql.execute("ANALYZE samples");
-                System.out.println("Migrated " + rows + " raw samples to compact storage");
-            } else {
-                sql.executeUpdate(createTable("samples").replace("CREATE TABLE ", "CREATE TABLE IF NOT EXISTS "));
-                sql.executeUpdate("CREATE INDEX IF NOT EXISTS samples_signal_time ON samples(signal_id,timestamp_ns)");
+                String producer = legacyIds ? "p.producer_id" : "s.producer_id";
+                String source = "SELECT s.signal_id,s.timestamp_ns," + producer + ",s.sample_seq," + integers + ",s.real_value,s.text_value FROM samples s "
+                    + (legacyIds ? "JOIN recording_producers p ON p.recording_uuid=s.recording_uuid AND p.producer_uuid=s.producer_uuid " : "")
+                    + "ORDER BY " + producer + ",s.sample_seq,s.timestamp_ns";
+                long count = 0;
+                try (PreparedStatement read = connection.prepareStatement(source)) {
+                    read.setFetchSize(2048);
+                    try (ResultSet rows = read.executeQuery()) {
+                        ArrayList<RecordingChunkCodec.Row> block = new ArrayList<>();
+                        RecordingChunkStore.Key key = null;
+                        while (rows.next()) {
+                            RecordingChunkCodec.Row row = RecordingChunkCodec.Row.fromSql(rows);
+                            RecordingChunkStore.Key next = new RecordingChunkStore.Key(row);
+                            if (key != null && (key.producer != next.producer || key.sequence != next.sequence)) {
+                                RecordingChunkStore.migrate(connection, block); block.clear();
+                            }
+                            block.add(row); key = next; count++;
+                            if (block.size() > 1_000_000) throw new SQLException("Legacy sequence block exceeds bounded migration size");
+                        }
+                        RecordingChunkStore.migrate(connection, block);
+                    }
+                }
+                // No CASCADE: unexpected dependencies abort migration and retain the original table.
+                sql.executeUpdate("DROP TABLE samples");
+                System.out.println("Encoded " + count + " raw samples into lossless recording chunks");
             }
+            RecordingChunkStore.indexes(connection);
             connection.commit();
         } catch (SQLException | RuntimeException failure) {
             try { connection.rollback(); } catch (SQLException rollback) { failure.addSuppressed(rollback); }
@@ -50,13 +68,6 @@ final class RecordingSampleSchema {
             connection.setAutoCommit(true);
             connection.setNetworkTimeout(Runnable::run, networkTimeout);
         }
-    }
-
-    private static String createTable(String name) {
-        return "CREATE TABLE " + name + " (signal_id BIGINT NOT NULL REFERENCES recording_signals(signal_id), "
-            + "timestamp_ns BIGINT NOT NULL, producer_id BIGINT NOT NULL REFERENCES recording_producers(producer_id), "
-            + "sample_seq BIGINT NOT NULL, integer_value NUMERIC(20,0), real_value DOUBLE PRECISION, text_value TEXT, "
-            + "PRIMARY KEY(producer_id,sample_seq,timestamp_ns))";
     }
 
     private static boolean hasColumn(Connection connection, String table, String column) throws SQLException {
