@@ -31,6 +31,7 @@ import djera.analyzer.SewSmlpIdentity;
 import djera.analyzer.SnmpIdentity;
 import djera.analyzer.TerminalDiscovery;
 import djera.analyzer.TerminalIdentity;
+import djera.analyzer.TerminalInfoClient;
 import javax.servlet.ServletException;
 import javax.servlet.http.HttpServlet;
 import javax.servlet.http.HttpServletRequest;
@@ -181,6 +182,19 @@ public final class ApiServlet extends HttpServlet {
             String ip = request.getParameter("ip");
             if (ip == null || ip.trim().isEmpty()) { error(response, 400, "ip is required"); return; }
             gson.toJson(TerminalIdentity.read(ip.trim()), response.getWriter());
+            return;
+        }
+        if ("/terminalDetails".equals(request.getPathInfo())) {
+            String ip = request.getParameter("ip");
+            String command = request.getParameter("command");
+            if (ip == null || ip.trim().isEmpty()) { error(response, 400, "ip is required"); return; }
+            if ("os".equals(command)) {
+                gson.toJson(TerminalInfoClient.readOs(ip.trim()), response.getWriter());
+            } else if ("packages".equals(command)) {
+                gson.toJson(TerminalInfoClient.readPackages(ip.trim()), response.getWriter());
+            } else {
+                error(response, 400, "command must be os or packages");
+            }
             return;
         }
         if ("/network".equals(request.getPathInfo())) {

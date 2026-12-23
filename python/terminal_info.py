@@ -26,9 +26,9 @@ PORT = int(CONFIG.get('port', '17621'))
 PLACEHOLDER_VALUES = {'not specified', 'default string'}
 
 
-def run(cmd):
+def run(cmd, timeout=5):
     try:
-        return subprocess.run(cmd, capture_output=True, text=True, timeout=5).stdout
+        return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout).stdout
     except Exception:
         return ''
 
@@ -44,6 +44,17 @@ def dmi_field(block, label):
     return None
 
 
+def read_mac():
+    iface = run(['bash', '-c', "ip -o -4 route show default | awk '{print $5; exit}'"]).strip()
+    if not iface:
+        return None
+    try:
+        with open('/sys/class/net/%s/address' % iface) as f:
+            return f.read().strip() or None
+    except Exception:
+        return None
+
+
 def read_hardware():
     system_block = run(['sudo', '-n', 'dmidecode', '-t', 'system'])
     bios_block = run(['sudo', '-n', 'dmidecode', '-t', 'bios'])
@@ -53,13 +64,97 @@ def read_hardware():
         'hardwareVersion': dmi_field(system_block, 'Version'),
         'serialNumber': dmi_field(system_block, 'Serial Number'),
         'firmwareVersion': dmi_field(bios_block, 'Version'),
+        'macAddress': read_mac(),
     }
     return {k: v for k, v in data.items() if v}
 
 
-# Add more commands here later (os, packages, ...) for CRA vulnerability checks.
+def read_os():
+    info = {}
+    try:
+        with open('/etc/os-release') as f:
+            for line in f:
+                line = line.strip()
+                if not line or '=' not in line:
+                    continue
+                key, value = line.split('=', 1)
+                info[key] = value.strip('"')
+    except Exception:
+        pass
+    kernel = run(['uname', '-r']).strip()
+    data = {
+        'distro': info.get('NAME'),
+        'version': info.get('VERSION_ID'),
+        'prettyName': info.get('PRETTY_NAME'),
+        'kernel': kernel or None,
+    }
+    return {k: v for k, v in data.items() if v}
+
+
+def parse_apt_policy(output):
+    """Maps each package name to its installed version's repo origin line, if any."""
+    origins = {}
+    lines = output.splitlines()
+    i, n = 0, len(lines)
+    current_pkg = None
+    while i < n:
+        line = lines[i]
+        if line and not line[0].isspace() and line.rstrip().endswith(':'):
+            current_pkg = line.rstrip()[:-1]
+            i += 1
+            continue
+        if current_pkg is not None and line.startswith(' ***'):
+            origin = None
+            j = i + 1
+            while j < n and lines[j].startswith('        '):
+                source_line = lines[j].strip()
+                if '/var/lib/dpkg/status' not in source_line and origin is None:
+                    parts = source_line.split(None, 1)
+                    if len(parts) == 2:
+                        origin = parts[1]
+                j += 1
+            origins[current_pkg] = origin
+            i = j
+            continue
+        i += 1
+    return origins
+
+
+def read_packages():
+    dpkg_output = run(['dpkg-query', '-W', '-f=${Package}\t${Version}\t${Architecture}\n'], timeout=15)
+    entries = []
+    for line in dpkg_output.splitlines():
+        parts = line.split('\t')
+        if len(parts) == 3:
+            entries.append({'name': parts[0], 'version': parts[1], 'arch': parts[2]})
+
+    names = [entry['name'] for entry in entries]
+    policy_output = run(['apt-cache', 'policy'] + names, timeout=60) if names else ''
+    origins = parse_apt_policy(policy_output)
+
+    packages = [
+        {'name': e['name'], 'version': e['version'], 'arch': e['arch'], 'source': 'apt', 'origin': origins.get(e['name'])}
+        for e in entries
+    ]
+
+    snap_lines = run(['snap', 'list'], timeout=10).splitlines()
+    for line in snap_lines[1:]:
+        fields = line.split()
+        if len(fields) >= 5:
+            packages.append({
+                'name': fields[0],
+                'version': fields[1],
+                'arch': None,
+                'source': 'snap',
+                'origin': '%s / %s' % (fields[3], fields[4]),
+            })
+    return packages
+
+
 COMMANDS = {
     'hardware': read_hardware,
+    'os': read_os,
+    'packages': read_packages,
 }
 
 

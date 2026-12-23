@@ -62,6 +62,7 @@ public final class TerminalIdentity {
             putIfMeaningful(result, "serialNumber", firstMatch(SERIAL_PATTERN, systemBlock));
             putIfMeaningful(result, "firmwareVersion", firstMatch(VERSION_PATTERN, biosBlock));
             result.put("ok", true);
+            result.put("via", "terminal-ssh");
         } catch (JSchException | IOException e) {
             result.put("ok", false);
             result.put("error", e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage());
