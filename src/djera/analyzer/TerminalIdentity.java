@@ -45,7 +45,7 @@ public final class TerminalIdentity {
             session.setConfig("StrictHostKeyChecking", "no");
             session.connect(CONNECT_TIMEOUT_MS);
 
-            String output = exec(session, "dmidecode -t system; echo '" + BIOS_MARKER + "'; dmidecode -t bios");
+            String output = exec(session, "sudo -n dmidecode -t system; echo '" + BIOS_MARKER + "'; sudo -n dmidecode -t bios");
             int markerIndex = output.indexOf(BIOS_MARKER);
             String systemBlock = markerIndex >= 0 ? output.substring(0, markerIndex) : output;
             String biosBlock = markerIndex >= 0 ? output.substring(markerIndex + BIOS_MARKER.length()) : "";
@@ -71,6 +71,7 @@ public final class TerminalIdentity {
         channel.setInputStream(null);
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         channel.setOutputStream(out);
+        channel.setErrStream(out);
         channel.connect(CONNECT_TIMEOUT_MS);
         long deadline = System.currentTimeMillis() + COMMAND_TIMEOUT_MS;
         try {
