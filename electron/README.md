@@ -4,20 +4,22 @@ The existing IBA React view in a standalone Windows x64 application. The enclosi
 
 ## Run
 
-- Installer: release/PLC-analyzer-1.0.7-x64.exe
-- Portable distribution: release/PLC-analyzer-1.0.7-x64.zip
+- Installer: release/PLC-analyzer-1.0.9-x64.exe
+- Portable distribution: release/PLC-analyzer-1.0.9-x64.zip
 - Unpacked application: release/win-unpacked/PLC analyzer.exe
 
 The installer and ZIP include Electron, the Java runtime, and the Java core. Users do not need Node, Java, a browser server, or development tools. Extract the entire ZIP before running; do not distribute its executable by itself.
 
 The executable always opens the UI. It connects to an existing local IBA core if available; otherwise it starts its bundled core. Closing the window stops only a core process it started. Existing headless usage remains unchanged.
 
-On first launch, application.properties is copied from the bundled core into Electron's user-data directory (normally %APPDATA%/iba-electron). Edit that copy to change ws-port. Core logs are under logs/core.log in the same directory. React's IndexedDB session/group cache is also kept in this Electron profile, independently of your browser's cache.
+On first launch, application.properties is copied from the bundled core into Electron's user-data directory (normally %APPDATA%/iba-electron). Set `ws-server=localhost` and `ws-port=9000` there for the default local backend, or set `ws-server` to another backend's hostname or IP address. Remote hosts are connected directly without starting a local Java core. Localhost and IPv4 loopback hosts reuse an existing backend or start the bundled core. Use a host only for `ws-server`; use `--endpoint` for a complete `ws://` or `wss://` URL. Restart Electron after editing the settings; existing user configuration is preserved, and a missing `ws-server` defaults to localhost. Core logs are under logs/core.log in the same directory. React's IndexedDB session/group cache is also kept in this Electron profile, independently of your browser's cache.
+
+When using a remote backend, configure its database credentials on the remote core. The desktop's `db-*` settings apply only to a core it starts locally.
 
 Arguments:
 
-- --remote: connect to ws://127.0.0.1:9000/ws without starting a core.
-- --endpoint=ws://host:9000/ws: use a remote/existing core; implies remote mode.
+- --remote: use the configured ws-server and ws-port without starting a core.
+- --endpoint=ws://host:9000/ws: override the configured backend; implies remote mode.
 - --user-data=C:/path/to/profile: use a separate configuration/cache directory.
 
 The Windows installer is unsigned; signing can be added when a distribution certificate is available.
