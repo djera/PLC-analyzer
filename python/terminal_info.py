@@ -1,10 +1,15 @@
 #!/usr/bin/env python3
+import datetime
+import gzip
 import json
+import os
 import socketserver
+import struct
 import subprocess
 import sys
 
 CONFIG_PATH = '/etc/ledinek/terminal-info.conf'
+DATA_DIR = os.path.expanduser('~/bom')
 
 
 def load_config():
@@ -158,6 +163,24 @@ COMMANDS = {
 }
 
 
+def data_path(command):
+    return os.path.join(DATA_DIR, command + '.json')
+
+
+def read_stored_or_generate(command, handler, force):
+    path = data_path(command)
+    if not force and os.path.exists(path):
+        with open(path) as f:
+            stored = json.load(f)
+        return stored['data'], stored['generatedAt'], True
+    data = handler()
+    generated_at = datetime.datetime.utcnow().strftime('%Y-%m-%dT%H:%M:%SZ')
+    os.makedirs(DATA_DIR, exist_ok=True)
+    with open(path, 'w') as f:
+        json.dump({'generatedAt': generated_at, 'data': data}, f)
+    return data, generated_at, False
+
+
 class Handler(socketserver.StreamRequestHandler):
     timeout = 5
 
@@ -166,8 +189,10 @@ class Handler(socketserver.StreamRequestHandler):
             line = self.rfile.readline(1024).decode('utf-8', 'replace').strip()
         except Exception:
             return
-        key, _, command = line.partition(' ')
-        command = command.strip()
+        key, _, rest = line.partition(' ')
+        parts = rest.split()
+        command = parts[0] if parts else ''
+        force = len(parts) > 1 and parts[1] == 'refresh'
         if key != API_KEY:
             self._reply({'ok': False, 'error': 'unauthorized'})
             return
@@ -176,13 +201,16 @@ class Handler(socketserver.StreamRequestHandler):
             self._reply({'ok': False, 'error': 'unknown command'})
             return
         try:
-            self._reply({'ok': True, 'command': command, 'data': handler()})
+            data, generated_at, already_stored = read_stored_or_generate(command, handler, force)
+            self._reply({'ok': True, 'command': command, 'data': data, 'generatedAt': generated_at, 'alreadyStored': already_stored})
         except Exception as e:
             self._reply({'ok': False, 'error': str(e)})
 
     def _reply(self, payload):
         try:
-            self.wfile.write((json.dumps(payload) + '\n').encode('utf-8'))
+            body = gzip.compress(json.dumps(payload).encode('utf-8'))
+            self.wfile.write(struct.pack('>I', len(body)))
+            self.wfile.write(body)
         except Exception:
             pass
 

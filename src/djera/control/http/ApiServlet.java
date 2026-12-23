@@ -187,11 +187,12 @@ public final class ApiServlet extends HttpServlet {
         if ("/terminalDetails".equals(request.getPathInfo())) {
             String ip = request.getParameter("ip");
             String command = request.getParameter("command");
+            boolean refresh = "true".equals(request.getParameter("refresh"));
             if (ip == null || ip.trim().isEmpty()) { error(response, 400, "ip is required"); return; }
             if ("os".equals(command)) {
-                gson.toJson(TerminalInfoClient.readOs(ip.trim()), response.getWriter());
+                gson.toJson(TerminalInfoClient.readOs(ip.trim(), refresh), response.getWriter());
             } else if ("packages".equals(command)) {
-                gson.toJson(TerminalInfoClient.readPackages(ip.trim()), response.getWriter());
+                gson.toJson(TerminalInfoClient.readPackages(ip.trim(), refresh), response.getWriter());
             } else {
                 error(response, 400, "command must be os or packages");
             }
