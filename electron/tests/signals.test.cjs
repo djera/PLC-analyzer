@@ -2432,3 +2432,9 @@ test('FU HTTP API preserves snapshot data and validates standalone drive request
   assert.match(run(java('java'), [...javaOptions, '-cp', classpath, 'SignalApiTest', 'fu-api']),
     /FU API payload, snapshot parity, validation, catalog and capacity tests passed/);
 });
+
+
+test('monitoring rotates balanced observation batches capped at 65 signals', () => {
+  assert.match(run(java('java'), [...javaOptions, '-cp', classpath, 'SignalApiTest', 'observation-batches']),
+    /Balanced observation batches, cycling, response mapping and selection changes passed/);
+});

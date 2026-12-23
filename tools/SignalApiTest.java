@@ -10,6 +10,7 @@ import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.util.*;
+import java.util.HexFormat;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicLong;
 import djera.analyzer.program.elements.Element;
@@ -266,6 +267,9 @@ public final class SignalApiTest {
         }
         if (args.length > 0 && args[0].equals("legacy-instructions")) {
             legacyInstructions(); System.out.println("SD SF NContact parser and runtime tests passed"); return;
+        }
+        if (args.length > 0 && args[0].equals("observation-batches")) {
+            observationBatches(); System.out.println("Balanced observation batches, cycling, response mapping and selection changes passed"); return;
         }
         if (args.length > 0 && args[0].equals("rejected-observation")) {
             rejectedObservation(); System.out.println("Rejected observation isolation and removal tests passed"); return;
@@ -533,6 +537,53 @@ public final class SignalApiTest {
         sf.setInput("in", true); sf.tick(); sf.setInput("R", true); sf.tick();
         check(sf.getOutput("Q").equals(false) && sf.getOutput("BI").equals(0), "reset overrides active SF start and clears remaining time");
         sd.setInput("<Operand1>", 0x1a); check(sd.tick().status == TickResult.Status.INVALID_INPUT, "invalid S5TIME rejected");
+    }
+
+    private static void observationBatches() throws Exception {
+        Method next = PLCS7PlusConn.class.getDeclaredMethod("nextObservationRead"); next.setAccessible(true);
+        Method process = PLCS7PlusConn.class.getDeclaredMethod("processV3", S7CommPlusPacket.class); process.setAccessible(true);
+        Field active = PLCS7PlusConn.class.getDeclaredField("activeObservationRead"); active.setAccessible(true);
+        for (int count : new int[]{0, 1, 65, 66, 130, 131, 1000}) {
+            Session session = new Session(); session.ip = "test-plc";
+            ArrayList<DBValue> observed = new ArrayList<>(); HashMap<String, DBValue> flat = new HashMap<>();
+            for (int i = 0; i < count; i++) {
+                DBValue signal = new DBValue(); signal.name = "s" + i; signal.type = DBValue.DBValueType.BOOL;
+                signal.relationId = 0x8a0e0001L; signal.lid = new long[]{i + 1}; signal.readable = true;
+                signal.memAddress = DBValue.addressKey(signal.relationId, signal.lid);
+                observed.add(signal); flat.put(signal.memAddress, signal);
+            }
+            session.updateHashMap(flat); session.updateObservingValues(observed);
+            PLCS7PlusConn connection = new PLCS7PlusConn(session, "test", "127.0.0.1", (short)5);
+            connection.setObservingItems(observed);
+            int batches = count == 0 ? 1 : 1 + (count - 1) / PLCS7PlusConn.MAX_OBSERVATION_BATCH_SIZE;
+            for (int cycle = 0; cycle < 2; cycle++) {
+                Set<Long> seen = new HashSet<>(); int min = Integer.MAX_VALUE, max = 0;
+                for (int b = 0; b < batches; b++) {
+                    S7CommPlusPacket.ItemAddress[] addresses = (S7CommPlusPacket.ItemAddress[])next.invoke(connection);
+                    check(addresses.length <= 65, "Observation request never exceeds configured limit");
+                    min = Math.min(min, addresses.length); max = Math.max(max, addresses.length);
+                    S7CommPlusPacket packet = parseCapturedArray(HexFormat.of().parseHex("320000054c0000000434010072030000"));
+                    packet.requestData.put("retCode", new byte[]{0}); packet.rootObject = response().rootObject;
+                    for (S7CommPlusPacket.ItemAddress address : addresses) {
+                        check(seen.add(address.lids[0]), "Each signal is polled once per cycle");
+                        packet.rootObject.add(new S7CommPlusPacket.Attribute(1, new S7CommPlusPacket.BoolValue(address.lids[0] % 2 == 0)));
+                    }
+                    active.set(connection, addresses); connection.connectionState = PLCS7PlusConn.ConnectionState.V3_GET_MULTIVARIABLE_SENT;
+                    process.invoke(connection, packet);
+                }
+                check(seen.size() == count && max - min <= 1, "Balanced cycle covers every selected signal");
+            }
+            for (DBValue signal : observed)
+                check(signal.actualValue.equals(Boolean.toString(signal.lid[0] % 2 == 0)), "Responses update the matching batch's addresses");
+            if (count > 65) {
+                session.updateObservingValues(new ArrayList<>(Arrays.asList(observed.get(count - 1))));
+                connection.setObservingItems(session.observingList);
+                S7CommPlusPacket.ItemAddress[] selected = (S7CommPlusPacket.ItemAddress[])next.invoke(connection);
+                check(selected.length == 1 && selected[0].lids[0] == count, "Changed selection replaces previous batch cycle");
+            }
+            session.updateObservingValues(new ArrayList<>()); connection.setObservingItems(session.observingList);
+            check(((S7CommPlusPacket.ItemAddress[])next.invoke(connection)).length == 0, "Empty selection stops monitoring reads");
+        }
     }
 
     private static void rejectedObservation() throws Exception {

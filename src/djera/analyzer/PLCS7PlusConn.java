@@ -38,6 +38,8 @@ import djera.analyzer.models.S7CommPlusRequests.SetMultiVariablesRequest;
 import djera.session.manager.Session;
 
 public class PLCS7PlusConn implements Runnable {
+    public static final int MAX_OBSERVATION_BATCH_SIZE = 65;
+    private int observationBatchIndex;
 	private final Session owner;
     private ItemAddress[] activeObservationRead;
     private final ArrayDeque<ItemAddress[]> rejectedObservationProbes = new ArrayDeque<>();
@@ -52,7 +54,18 @@ public class PLCS7PlusConn implements Runnable {
                             && Arrays.equals(candidate.lids, observed.lids)) { selected.add(candidate); break; }
             if (!selected.isEmpty()) return selected.toArray(new ItemAddress[0]);
         }
-        return current;
+        if (current.length == 0) {
+            observationBatchIndex = 0;
+            return current;
+        }
+        // Balance the batches so each cycle reads the entire selection without a tiny final batch.
+        int batchCount = 1 + (current.length - 1) / MAX_OBSERVATION_BATCH_SIZE;
+        if (observationBatchIndex >= batchCount) observationBatchIndex = 0;
+        int size = current.length / batchCount, extra = current.length % batchCount;
+        int start = observationBatchIndex * size + Math.min(observationBatchIndex, extra);
+        int count = size + (observationBatchIndex < extra ? 1 : 0);
+        observationBatchIndex = (observationBatchIndex + 1) % batchCount;
+        return Arrays.copyOfRange(current, start, start + count);
     }
 
     private void rejectObservationRead() {
@@ -280,6 +293,7 @@ public class PLCS7PlusConn implements Runnable {
         currentVarSetObject = null; // Never replay a write whose delivery is uncertain.
         activeObservationRead = null;
         rejectedObservationProbes.clear();
+        observationBatchIndex = 0;
 	}
  
     
