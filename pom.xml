@@ -123,5 +123,10 @@
 			<artifactId>pcap4j-core</artifactId>
 			<version>1.8.2</version>
 		</dependency>
+		<dependency>
+			<groupId>com.github.mwiede</groupId>
+			<artifactId>jsch</artifactId>
+			<version>2.28.9</version>
+		</dependency>
 	</dependencies>
 </project>

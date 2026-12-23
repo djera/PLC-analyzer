@@ -30,6 +30,7 @@ import djera.analyzer.ProfinetDiscovery;
 import djera.analyzer.SewSmlpIdentity;
 import djera.analyzer.SnmpIdentity;
 import djera.analyzer.TerminalDiscovery;
+import djera.analyzer.TerminalIdentity;
 import javax.servlet.ServletException;
 import javax.servlet.http.HttpServlet;
 import javax.servlet.http.HttpServletRequest;
@@ -174,6 +175,12 @@ public final class ApiServlet extends HttpServlet {
         }
         if ("/terminalSweep".equals(request.getPathInfo())) {
             gson.toJson(TerminalDiscovery.sweep(), response.getWriter());
+            return;
+        }
+        if ("/terminalIdentity".equals(request.getPathInfo())) {
+            String ip = request.getParameter("ip");
+            if (ip == null || ip.trim().isEmpty()) { error(response, 400, "ip is required"); return; }
+            gson.toJson(TerminalIdentity.read(ip.trim()), response.getWriter());
             return;
         }
         if ("/network".equals(request.getPathInfo())) {
