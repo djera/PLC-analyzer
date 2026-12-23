@@ -6,6 +6,7 @@ import java.io.Reader;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
@@ -26,6 +27,7 @@ import java.util.concurrent.Semaphore;
 import djera.analyzer.drive.LenzeSnapshot;
 import djera.analyzer.PingCheck;
 import djera.analyzer.PlcIdentitySnapshot;
+import djera.analyzer.OsvClient;
 import djera.analyzer.ProfinetDiscovery;
 import djera.analyzer.SewSmlpIdentity;
 import djera.analyzer.SnmpIdentity;
@@ -285,6 +287,10 @@ public final class ApiServlet extends HttpServlet {
             handleFuSnapshot(request, response);
             return;
         }
+        if ("/packageVulnerabilities".equals(request.getPathInfo())) {
+            handlePackageVulnerabilities(request, response);
+            return;
+        }
         if ("/programCall".equals(request.getPathInfo())) {
             handleProgramCall(request, response);
             return;
@@ -379,6 +385,31 @@ public final class ApiServlet extends HttpServlet {
             envelope.put("data", fuCapture.apply(capture));
             gson.toJson(envelope, response.getWriter());
         } finally { fuReads.release(); }
+    }
+
+    private void handlePackageVulnerabilities(HttpServletRequest request, HttpServletResponse response) throws IOException {
+        try {
+            JsonObject payload = gson.fromJson(request.getReader(), JsonObject.class);
+            if (payload == null || !payload.has("packages") || !payload.get("packages").isJsonArray()) {
+                throw new IllegalArgumentException("packages array is required");
+            }
+            String osVersion = payload.has("osVersion") && !payload.get("osVersion").isJsonNull() ? payload.get("osVersion").getAsString() : "24.04";
+            List<Map<String, String>> packages = new ArrayList<>();
+            for (JsonElement element : payload.getAsJsonArray("packages")) {
+                JsonObject obj = element.getAsJsonObject();
+                Map<String, String> pkg = new LinkedHashMap<>();
+                pkg.put("name", obj.has("name") ? obj.get("name").getAsString() : "");
+                pkg.put("version", obj.has("version") ? obj.get("version").getAsString() : "");
+                pkg.put("source", obj.has("source") ? obj.get("source").getAsString() : "");
+                packages.add(pkg);
+            }
+            Map<String, Object> body = new LinkedHashMap<>();
+            body.put("ok", true);
+            body.put("results", OsvClient.checkPackages(packages, osVersion));
+            gson.toJson(body, response.getWriter());
+        } catch (JsonParseException | IllegalArgumentException | NullPointerException | UnsupportedOperationException e) {
+            error(response, 400, "Expected a packages array: " + (e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage()));
+        }
     }
 
     private boolean waitForAddressBook(Session session, long timeoutMillis) {
@@ -686,7 +717,8 @@ public final class ApiServlet extends HttpServlet {
                 && !"/traceSignal".equals(request.getPathInfo()) && !"/exploreSignal".equals(request.getPathInfo())
                 && !"/programCall".equals(request.getPathInfo())
                 && !"/multiSignalTrace".equals(request.getPathInfo())
-                && !"/fuSnapshot".equals(request.getPathInfo())) {
+                && !"/fuSnapshot".equals(request.getPathInfo())
+                && !"/packageVulnerabilities".equals(request.getPathInfo())) {
             super.doOptions(request, response);
             return;
         }

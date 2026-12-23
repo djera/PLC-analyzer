@@ -168,11 +168,28 @@ def data_path(command):
     return os.path.join(DATA_DIR, command + '.json')
 
 
+def history_dir():
+    return os.path.join(DATA_DIR, 'history')
+
+
 LOCKS = {name: threading.Lock() for name in COMMANDS}
 
 
 def is_generating(command):
     return LOCKS[command].locked()
+
+
+def archive_existing(command, path):
+    """Moves the current stored file aside before it gets overwritten, so each refresh keeps
+    the prior snapshot instead of discarding it (CRA support-period audit trail)."""
+    try:
+        with open(path) as f:
+            stored = json.load(f)
+        generated_at = stored.get('generatedAt', 'unknown').replace(':', '-')
+        os.makedirs(history_dir(), exist_ok=True)
+        os.replace(path, os.path.join(history_dir(), '%s-%s.json' % (command, generated_at)))
+    except Exception:
+        pass
 
 
 def read_stored_or_generate(command, handler, force):
@@ -186,6 +203,8 @@ def read_stored_or_generate(command, handler, force):
             with open(path) as f:
                 stored = json.load(f)
             return stored['data'], stored['generatedAt'], True
+        if force and os.path.exists(path):
+            archive_existing(command, path)
         data = handler()
         generated_at = datetime.datetime.utcnow().strftime('%Y-%m-%dT%H:%M:%SZ')
         os.makedirs(DATA_DIR, exist_ok=True)
