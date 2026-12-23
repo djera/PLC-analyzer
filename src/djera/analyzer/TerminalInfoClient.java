@@ -23,11 +23,16 @@ import java.util.zip.GZIPInputStream;
  * any terminal that has it. Not yet on every terminal, so TerminalIdentity falls back to SSH
  * when this comes back empty. Commands beyond "hardware" (os, packages, ...) are for on-demand
  * CRA software-inventory lookups, not the main BOM scan. The service stores each command's last
- * result under ~/bom on the terminal and serves that back instantly unless "refresh" is passed,
- * which forces it to regenerate.
+ * result under ~/bom on the terminal. Mode MODE_DEFAULT serves the stored copy if present, else
+ * generates and stores it; MODE_REFRESH always regenerates; MODE_CHECK only reports whether a
+ * stored copy exists, without ever generating one.
  */
 public final class TerminalInfoClient {
     private TerminalInfoClient() { }
+
+    public static final String MODE_DEFAULT = "";
+    public static final String MODE_REFRESH = "refresh";
+    public static final String MODE_CHECK = "check";
 
     private static final int CONNECT_TIMEOUT_MS = 1000;
     private static final int DEFAULT_PORT = 17621;
@@ -35,38 +40,33 @@ public final class TerminalInfoClient {
     public static Map<String, Object> readHardware(String ip) {
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("ip", ip);
-        JsonElement data = request(ip, "hardware", false, 5000, result);
+        JsonElement data = request(ip, "hardware", MODE_DEFAULT, 5000, result);
         if (data == null) return result;
         JsonObject hardware = data.getAsJsonObject();
         for (String key : new String[] { "manufacturer", "model", "hardwareVersion", "firmwareVersion", "serialNumber", "macAddress" }) {
             if (hardware.has(key)) result.put(key, hardware.get(key).getAsString());
         }
-        result.put("ok", true);
         result.put("via", "terminal-info");
         return result;
     }
 
-    public static Map<String, Object> readOs(String ip, boolean force) {
+    public static Map<String, Object> readOs(String ip, String mode) {
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("ip", ip);
-        JsonElement data = request(ip, "os", force, 5000, result);
-        if (data == null) return result;
-        result.put("ok", true);
-        result.put("data", data);
+        JsonElement data = request(ip, "os", mode, 5000, result);
+        if (data != null) result.put("data", data);
         return result;
     }
 
-    public static Map<String, Object> readPackages(String ip, boolean force) {
+    public static Map<String, Object> readPackages(String ip, String mode) {
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("ip", ip);
-        JsonElement data = request(ip, "packages", force, 60000, result);
-        if (data == null) return result;
-        result.put("ok", true);
-        result.put("data", data);
+        JsonElement data = request(ip, "packages", mode, 60000, result);
+        if (data != null) result.put("data", data);
         return result;
     }
 
-    private static JsonElement request(String ip, String command, boolean force, int readTimeoutMs, Map<String, Object> result) {
+    private static JsonElement request(String ip, String command, String mode, int readTimeoutMs, Map<String, Object> result) {
         String apiKey = PropUtils.properties.getProperty("terminal-info-api-key");
         if (apiKey == null) {
             result.put("ok", false);
@@ -77,15 +77,18 @@ public final class TerminalInfoClient {
         try (Socket socket = new Socket()) {
             socket.connect(new InetSocketAddress(ip, port), CONNECT_TIMEOUT_MS);
             socket.setSoTimeout(readTimeoutMs);
-            JsonObject response = exchange(socket, apiKey, command, force);
+            JsonObject response = exchange(socket, apiKey, command, mode);
             if (!response.has("ok") || !response.get("ok").getAsBoolean()) {
                 result.put("ok", false);
                 result.put("error", response.has("error") ? response.get("error").getAsString() : "Terminal info service returned an error");
                 return null;
             }
+            if (response.has("exists")) result.put("exists", response.get("exists").getAsBoolean());
+            if (response.has("generating")) result.put("generating", response.get("generating").getAsBoolean());
             if (response.has("generatedAt")) result.put("generatedAt", response.get("generatedAt").getAsString());
             if (response.has("alreadyStored")) result.put("alreadyStored", response.get("alreadyStored").getAsBoolean());
-            return response.get("data");
+            result.put("ok", true);
+            return response.has("data") ? response.get("data") : null;
         } catch (IOException | RuntimeException e) {
             result.put("ok", false);
             result.put("error", e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage());
@@ -93,9 +96,9 @@ public final class TerminalInfoClient {
         }
     }
 
-    private static JsonObject exchange(Socket socket, String apiKey, String command, boolean force) throws IOException {
+    private static JsonObject exchange(Socket socket, String apiKey, String command, String mode) throws IOException {
         OutputStream out = socket.getOutputStream();
-        String line = force ? apiKey + " " + command + " refresh\n" : apiKey + " " + command + "\n";
+        String line = mode.isEmpty() ? apiKey + " " + command + "\n" : apiKey + " " + command + " " + mode + "\n";
         out.write(line.getBytes(StandardCharsets.UTF_8));
         out.flush();
         InputStream in = socket.getInputStream();

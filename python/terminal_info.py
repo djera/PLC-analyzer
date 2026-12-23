@@ -7,6 +7,7 @@ import socketserver
 import struct
 import subprocess
 import sys
+import threading
 
 CONFIG_PATH = '/etc/ledinek/terminal-info.conf'
 DATA_DIR = os.path.expanduser('~/bom')
@@ -167,18 +168,38 @@ def data_path(command):
     return os.path.join(DATA_DIR, command + '.json')
 
 
+LOCKS = {name: threading.Lock() for name in COMMANDS}
+
+
+def is_generating(command):
+    return LOCKS[command].locked()
+
+
 def read_stored_or_generate(command, handler, force):
     path = data_path(command)
     if not force and os.path.exists(path):
         with open(path) as f:
             stored = json.load(f)
         return stored['data'], stored['generatedAt'], True
-    data = handler()
-    generated_at = datetime.datetime.utcnow().strftime('%Y-%m-%dT%H:%M:%SZ')
-    os.makedirs(DATA_DIR, exist_ok=True)
-    with open(path, 'w') as f:
-        json.dump({'generatedAt': generated_at, 'data': data}, f)
-    return data, generated_at, False
+    with LOCKS[command]:
+        if not force and os.path.exists(path):
+            with open(path) as f:
+                stored = json.load(f)
+            return stored['data'], stored['generatedAt'], True
+        data = handler()
+        generated_at = datetime.datetime.utcnow().strftime('%Y-%m-%dT%H:%M:%SZ')
+        os.makedirs(DATA_DIR, exist_ok=True)
+        with open(path, 'w') as f:
+            json.dump({'generatedAt': generated_at, 'data': data}, f)
+        return data, generated_at, False
+
+
+def warm_up():
+    """On startup, generate anything not already stored, in the background, so the frontend
+    finds data ready (or already in progress) rather than idle and never-generated."""
+    for name, handler in COMMANDS.items():
+        if not os.path.exists(data_path(name)):
+            threading.Thread(target=read_stored_or_generate, args=(name, handler, False), daemon=True).start()
 
 
 class Handler(socketserver.StreamRequestHandler):
@@ -192,7 +213,7 @@ class Handler(socketserver.StreamRequestHandler):
         key, _, rest = line.partition(' ')
         parts = rest.split()
         command = parts[0] if parts else ''
-        force = len(parts) > 1 and parts[1] == 'refresh'
+        mode = parts[1] if len(parts) > 1 else ''
         if key != API_KEY:
             self._reply({'ok': False, 'error': 'unauthorized'})
             return
@@ -201,8 +222,20 @@ class Handler(socketserver.StreamRequestHandler):
             self._reply({'ok': False, 'error': 'unknown command'})
             return
         try:
-            data, generated_at, already_stored = read_stored_or_generate(command, handler, force)
-            self._reply({'ok': True, 'command': command, 'data': data, 'generatedAt': generated_at, 'alreadyStored': already_stored})
+            if mode == 'check':
+                path = data_path(command)
+                exists = os.path.exists(path)
+                response = {'ok': True, 'command': command, 'exists': exists, 'generating': is_generating(command)}
+                if exists:
+                    with open(path) as f:
+                        stored = json.load(f)
+                    response['data'] = stored['data']
+                    response['generatedAt'] = stored['generatedAt']
+                    response['alreadyStored'] = True
+                self._reply(response)
+                return
+            data, generated_at, already_stored = read_stored_or_generate(command, handler, mode == 'refresh')
+            self._reply({'ok': True, 'command': command, 'exists': True, 'data': data, 'generatedAt': generated_at, 'alreadyStored': already_stored})
         except Exception as e:
             self._reply({'ok': False, 'error': str(e)})
 
@@ -221,6 +254,7 @@ class Server(socketserver.ThreadingTCPServer):
 
 
 if __name__ == '__main__':
+    warm_up()
     try:
         with Server(('0.0.0.0', PORT), Handler) as server:
             server.serve_forever()
