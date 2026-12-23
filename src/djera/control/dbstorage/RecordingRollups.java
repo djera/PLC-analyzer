@@ -110,9 +110,9 @@ public final class RecordingRollups implements AutoCloseable {
             signal = row.getLong(1); next = row.getLong(2);
         }
         Long first = null;
-        // signal_id is globally unique; recording_uuid is supplied to use the existing raw time index.
-        try (PreparedStatement sql = connection.prepareStatement("SELECT timestamp_ns FROM samples WHERE recording_uuid=(SELECT recording_uuid FROM recording_signals WHERE signal_id=?) AND signal_id=? AND timestamp_ns>=? ORDER BY timestamp_ns LIMIT 1")) {
-            sql.setLong(1, signal); sql.setLong(2, signal); sql.setLong(3, next);
+        // signal_id is globally unique and leads the compact raw time index.
+        try (PreparedStatement sql = connection.prepareStatement("SELECT timestamp_ns FROM samples WHERE signal_id=? AND timestamp_ns>=? ORDER BY timestamp_ns LIMIT 1")) {
+            sql.setLong(1, signal); sql.setLong(2, next);
             try (ResultSet row = sql.executeQuery()) { if (row.next()) first = row.getLong(1); }
         }
         if (first != null) {
@@ -141,23 +141,23 @@ public final class RecordingRollups implements AutoCloseable {
     }
 
     static Map<Long, Summary> aggregateRaw(Connection connection, long signal, long from, long to, long width) throws SQLException {
-        String sql = "WITH source AS (SELECT (timestamp_ns / ?) * ? AS bucket_ns, timestamp_ns, producer_uuid, sample_seq, "
+        String sql = "WITH source AS (SELECT (timestamp_ns / ?) * ? AS bucket_ns, timestamp_ns, producer_id, sample_seq, "
             + "COALESCE(integer_value, CASE WHEN real_value NOT IN ('NaN'::float8, 'Infinity'::float8, '-Infinity'::float8) THEN real_value::numeric END) AS numeric_value, "
             + "COALESCE(to_jsonb(integer_value), to_jsonb(real_value), to_jsonb(text_value), 'null'::jsonb) AS value "
-            + "FROM samples WHERE recording_uuid=(SELECT recording_uuid FROM recording_signals WHERE signal_id=?) AND signal_id=? AND timestamp_ns>=? AND timestamp_ns<?), "
-            + "ranked AS (SELECT *, row_number() OVER (PARTITION BY bucket_ns ORDER BY timestamp_ns, producer_uuid, sample_seq) AS first_row, "
-            + "row_number() OVER (PARTITION BY bucket_ns ORDER BY timestamp_ns DESC, producer_uuid DESC, sample_seq DESC) AS last_row, "
-            + "row_number() OVER (PARTITION BY bucket_ns ORDER BY numeric_value ASC NULLS LAST, timestamp_ns, producer_uuid, sample_seq) AS min_row, "
-            + "row_number() OVER (PARTITION BY bucket_ns ORDER BY numeric_value DESC NULLS LAST, timestamp_ns, producer_uuid, sample_seq) AS max_row FROM source) "
+            + "FROM samples WHERE signal_id=? AND timestamp_ns>=? AND timestamp_ns<?), "
+            + "ranked AS (SELECT *, row_number() OVER (PARTITION BY bucket_ns ORDER BY timestamp_ns, producer_id, sample_seq) AS first_row, "
+            + "row_number() OVER (PARTITION BY bucket_ns ORDER BY timestamp_ns DESC, producer_id DESC, sample_seq DESC) AS last_row, "
+            + "row_number() OVER (PARTITION BY bucket_ns ORDER BY numeric_value ASC NULLS LAST, timestamp_ns, producer_id, sample_seq) AS min_row, "
+            + "row_number() OVER (PARTITION BY bucket_ns ORDER BY numeric_value DESC NULLS LAST, timestamp_ns, producer_id, sample_seq) AS max_row FROM source) "
             + "SELECT bucket_ns, count(*), count(numeric_value), sum(numeric_value), "
             + "jsonb_agg(jsonb_build_object('timestamp', timestamp_ns / 1000000, 'timestampNs', timestamp_ns::text, 'value', value, 'numeric', numeric_value) "
-            + "ORDER BY timestamp_ns, producer_uuid, sample_seq) FILTER (WHERE first_row=1 OR last_row=1 OR (numeric_value IS NOT NULL AND (min_row=1 OR max_row=1)))::text "
+            + "ORDER BY timestamp_ns, producer_id, sample_seq) FILTER (WHERE first_row=1 OR last_row=1 OR (numeric_value IS NOT NULL AND (min_row=1 OR max_row=1)))::text "
             + "FROM ranked GROUP BY bucket_ns ORDER BY bucket_ns";
         Map<Long, Summary> result = new LinkedHashMap<>();
         try (PreparedStatement query = connection.prepareStatement(sql)) {
             query.setQueryTimeout(5);
             query.setLong(1, width); query.setLong(2, width);
-            query.setLong(3, signal); query.setLong(4, signal); query.setLong(5, from); query.setLong(6, to);
+            query.setLong(3, signal); query.setLong(4, from); query.setLong(5, to);
             try (ResultSet rows = query.executeQuery()) {
                 while (rows.next()) result.put(rows.getLong(1), readSummary(rows, 2));
             }

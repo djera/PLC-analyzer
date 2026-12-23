@@ -28,6 +28,11 @@ public final class RecordingWriter implements AutoCloseable {
             return size() > MAX_CACHED_SIGNAL_IDS;
         }
     };
+    private final Map<String, Long> producerIdCache = new LinkedHashMap<String, Long>(64, 0.75f, true) {
+        @Override protected boolean removeEldestEntry(Map.Entry<String, Long> eldest) {
+            return size() > MAX_CACHED_SIGNAL_IDS;
+        }
+    };
     private final PostgresDatabase database;
     private final SessionManager manager;
     private final ConcurrentMap<RecordingSession, String> tracked = new ConcurrentHashMap<>();
@@ -54,8 +59,8 @@ public final class RecordingWriter implements AutoCloseable {
         List<Map<String, Object>> result = new ArrayList<>();
         String sql = "SELECT r.recording_uuid, r.mem_address, r.definition::text, r.min_value, r.max_value, "
             + "s.timestamp_ns, s.integer_value, s.real_value, s.text_value "
-            + "FROM recording_signals r LEFT JOIN samples s ON s.recording_uuid=r.recording_uuid AND s.signal_id=r.signal_id "
-            + "WHERE r.recording_uuid=? ORDER BY r.mem_address, s.timestamp_ns, s.producer_uuid, s.sample_seq";
+            + "FROM recording_signals r LEFT JOIN samples s ON s.signal_id=r.signal_id "
+            + "WHERE r.recording_uuid=? ORDER BY r.mem_address, s.timestamp_ns, s.producer_id, s.sample_seq";
         try (Connection connection = database.openConnection();
              PreparedStatement query = connection.prepareStatement(sql)) {
             query.setObject(1, recordingId);
@@ -126,8 +131,9 @@ public final class RecordingWriter implements AutoCloseable {
                     sql.setString(3, "{\"name\":\"Test: 1 Hz BOOL at 100 Hz (1,000,000 samples)\",\"type\":\"BOOL\",\"synthetic\":true}");
                     try (ResultSet row = sql.executeQuery()) { row.next(); signalId = row.getLong(1); }
                 }
-                try (PreparedStatement sql = connection.prepareStatement("INSERT INTO samples(recording_uuid,signal_id,timestamp_ns,producer_uuid,sample_seq,integer_value) SELECT ?,?,? + n * 10000000::bigint,?,n+1,(n/50)%2 FROM generate_series(0,999999) AS series(n)")) {
-                    sql.setObject(1, recordingId); sql.setLong(2, signalId); sql.setLong(3, startNs); sql.setObject(4, producerId);
+                long producer = insertProducers(connection, recordingId, Collections.singleton(producerId)).get(producerId);
+                try (PreparedStatement sql = connection.prepareStatement("INSERT INTO samples(signal_id,timestamp_ns,producer_id,sample_seq,integer_value) SELECT ?,? + n * 10000000::bigint,?,n+1,(n/50)%2 FROM generate_series(0,999999) AS series(n)")) {
+                    sql.setLong(1, signalId); sql.setLong(2, startNs); sql.setLong(3, producer);
                     sql.executeUpdate();
                 }
                 try (PreparedStatement sql = connection.prepareStatement("INSERT INTO recording_rollup_progress(signal_id) VALUES(?)")) {
@@ -215,12 +221,8 @@ public final class RecordingWriter implements AutoCloseable {
             sql.executeUpdate("CREATE TABLE IF NOT EXISTS recordings (recording_uuid UUID PRIMARY KEY, session_ip TEXT NOT NULL, started_at_ns BIGINT NOT NULL, stopped_at_ns BIGINT, recording BOOLEAN NOT NULL, sample_count BIGINT NOT NULL DEFAULT 0)");
             sql.executeUpdate("CREATE TABLE IF NOT EXISTS recording_signals (signal_id BIGSERIAL PRIMARY KEY, recording_uuid UUID NOT NULL REFERENCES recordings(recording_uuid), mem_address TEXT NOT NULL, definition JSONB NOT NULL, UNIQUE(recording_uuid, mem_address), UNIQUE(recording_uuid, signal_id))");
             sql.executeUpdate("ALTER TABLE recording_signals ADD COLUMN IF NOT EXISTS min_value NUMERIC, ADD COLUMN IF NOT EXISTS max_value NUMERIC");
-            sql.executeUpdate("CREATE TABLE IF NOT EXISTS samples (recording_uuid UUID NOT NULL, signal_id BIGINT NOT NULL, timestamp_ns BIGINT NOT NULL, producer_uuid UUID NOT NULL, sample_seq BIGINT NOT NULL, integer_value NUMERIC(20,0), real_value DOUBLE PRECISION, text_value TEXT, PRIMARY KEY(recording_uuid, producer_uuid, sample_seq, timestamp_ns), FOREIGN KEY(recording_uuid, signal_id) REFERENCES recording_signals(recording_uuid, signal_id))");
-            sql.executeUpdate("DO $$ BEGIN IF EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid=to_regclass('samples') AND attname='bool_value' AND NOT attisdropped) THEN "
-                + "UPDATE samples SET integer_value=CASE WHEN bool_value THEN 1 ELSE 0 END WHERE bool_value IS NOT NULL; "
-                + "ALTER TABLE samples DROP COLUMN bool_value; END IF; END; $$;");
-            sql.executeUpdate("CREATE INDEX IF NOT EXISTS samples_recording_signal_time ON samples(recording_uuid, signal_id, timestamp_ns)");
         }
+        RecordingSampleSchema.initialize(connection);
         RecordingRollups.initialize(connection);
         initialized = true;
     }
@@ -289,11 +291,14 @@ public final class RecordingWriter implements AutoCloseable {
                 event.executeBatch();
             }
             Map<String, Long> signalIds = resolveSignalIds(connection, ip, samples, definitions);
-            if (!samples.isEmpty()) insertSamples(connection, samples, signalIds);
+            Map<String, Long> producers = resolveProducerIds(connection, samples);
+            if (!samples.isEmpty()) insertSamples(connection, samples, signalIds, producers);
             connection.commit();
             signalIdCache.putAll(signalIds);
+            producerIdCache.putAll(producers);
         } catch (SQLException | RuntimeException e) {
             signalIdCache.clear();
+            producerIdCache.clear();
             try { connection.rollback(); } catch (SQLException rollback) { e.addSuppressed(rollback); }
             throw e;
         } finally { connection.setAutoCommit(true); }
@@ -358,26 +363,61 @@ public final class RecordingWriter implements AutoCloseable {
         return ids;
     }
 
-    private static void insertSamples(Connection connection, List<Sample> samples, Map<String, Long> signalIds) throws SQLException {
+    private Map<String, Long> resolveProducerIds(Connection connection, List<Sample> samples) throws SQLException {
+        Map<String, Long> ids = new HashMap<>();
+        Map<UUID, Set<UUID>> missing = new LinkedHashMap<>();
+        for (Sample sample : samples) {
+            String key = signalKey(sample.recordingId, sample.producerId.toString());
+            Long id = producerIdCache.get(key);
+            if (id != null) ids.put(key, id);
+            else missing.computeIfAbsent(sample.recordingId, ignored -> new LinkedHashSet<>()).add(sample.producerId);
+        }
+        for (Map.Entry<UUID, Set<UUID>> entry : missing.entrySet())
+            for (Map.Entry<UUID, Long> producer : insertProducers(connection, entry.getKey(), entry.getValue()).entrySet())
+                ids.put(signalKey(entry.getKey(), producer.getKey().toString()), producer.getValue());
+        return ids;
+    }
+
+    private static Map<UUID, Long> insertProducers(Connection connection, UUID recording, Collection<UUID> producers) throws SQLException {
+        ArrayList<UUID> selected = new ArrayList<>(producers);
+        Map<UUID, Long> result = new HashMap<>();
+        for (int offset = 0; offset < selected.size(); offset += SIGNAL_BATCH_SIZE) {
+            int count = Math.min(SIGNAL_BATCH_SIZE, selected.size() - offset);
+            String sql = "INSERT INTO recording_producers(recording_uuid,producer_uuid) VALUES "
+                + String.join(",", Collections.nCopies(count, "(?,?)"))
+                + " ON CONFLICT(recording_uuid,producer_uuid) DO UPDATE SET producer_uuid=EXCLUDED.producer_uuid RETURNING producer_uuid,producer_id";
+            try (PreparedStatement insert = connection.prepareStatement(sql)) {
+                for (int i = 0; i < count; i++) {
+                    insert.setObject(i * 2 + 1, recording); insert.setObject(i * 2 + 2, selected.get(offset + i));
+                }
+                try (ResultSet rows = insert.executeQuery()) {
+                    while (rows.next()) result.put((UUID)rows.getObject(1), rows.getLong(2));
+                }
+            }
+        }
+        return result;
+    }
+
+    private static void insertSamples(Connection connection, List<Sample> samples, Map<String, Long> signalIds, Map<String, Long> producers) throws SQLException {
         // Aggregate only newly inserted rows: retries must not inflate counts or repeat rollup notifications.
-        String sql = "WITH inserted AS (INSERT INTO samples (recording_uuid,signal_id,timestamp_ns,producer_uuid,sample_seq,integer_value,real_value,text_value) VALUES "
-            + String.join(",", Collections.nCopies(samples.size(), "(?,?,?,?,?,?,?,?)"))
-            + " ON CONFLICT DO NOTHING RETURNING recording_uuid,signal_id,timestamp_ns,integer_value,real_value), "
+        String sql = "WITH inserted AS (INSERT INTO samples (signal_id,timestamp_ns,producer_id,sample_seq,integer_value,real_value,text_value) VALUES "
+            + String.join(",", Collections.nCopies(samples.size(), "(?,?,?,?,?,?,?)"))
+            + " ON CONFLICT DO NOTHING RETURNING signal_id,timestamp_ns,integer_value,real_value), "
             + "counted AS (UPDATE recordings r SET sample_count=r.sample_count+c.n FROM "
-            + "(SELECT recording_uuid,count(*) n FROM inserted GROUP BY recording_uuid) c WHERE r.recording_uuid=c.recording_uuid RETURNING r.recording_uuid), "
-            + "numeric_samples AS (SELECT signal_id,COALESCE(integer_value,CASE WHEN real_value NOT IN ('NaN'::float8,'Infinity'::float8,'-Infinity'::float8) THEN real_value::numeric END) value FROM inserted), "
+            + "(SELECT s.recording_uuid,count(*) n FROM inserted i JOIN recording_signals s ON s.signal_id=i.signal_id GROUP BY s.recording_uuid) c WHERE r.recording_uuid=c.recording_uuid RETURNING r.recording_uuid), "
+            + "numeric_samples AS (SELECT signal_id,COALESCE(integer_value,CASE WHEN real_value NOT IN ('NaN'::float8,'Infinity'::float8,'-Infinity'::float8) THEN real_value::numeric END) AS numeric_value FROM inserted), "
             + "ranges AS (UPDATE recording_signals r SET min_value=LEAST(r.min_value,v.lo),max_value=GREATEST(r.max_value,v.hi) FROM "
-            + "(SELECT signal_id,min(value) lo,max(value) hi FROM numeric_samples GROUP BY signal_id) v WHERE r.signal_id=v.signal_id RETURNING r.signal_id) "
+            + "(SELECT signal_id,min(numeric_value) AS lo,max(numeric_value) AS hi FROM numeric_samples GROUP BY signal_id) v WHERE r.signal_id=v.signal_id RETURNING r.signal_id) "
             + "INSERT INTO recording_rollup_dirty(signal_id,bucket_ns) SELECT signal_id,(timestamp_ns/60000000000)*60000000000 FROM inserted "
             + "GROUP BY signal_id,(timestamp_ns/60000000000)*60000000000 ORDER BY signal_id,(timestamp_ns/60000000000)*60000000000 "
             + "ON CONFLICT(signal_id,bucket_ns) DO UPDATE SET revision=recording_rollup_dirty.revision+1";
         try (PreparedStatement insert = connection.prepareStatement(sql)) {
             for (int i = 0; i < samples.size(); i++) {
-                Sample sample = samples.get(i); int base = i * 8;
-                insert.setObject(base + 1, sample.recordingId);
-                insert.setLong(base + 2, signalIds.get(signalKey(sample.recordingId, sample.memAddress)));
-                insert.setLong(base + 3, sample.timestampNs);
-                insert.setObject(base + 4, sample.producerId); insert.setLong(base + 5, sample.sequence);
+                Sample sample = samples.get(i); int base = i * 7;
+                insert.setLong(base + 1, signalIds.get(signalKey(sample.recordingId, sample.memAddress)));
+                insert.setLong(base + 2, sample.timestampNs);
+                insert.setLong(base + 3, producers.get(signalKey(sample.recordingId, sample.producerId.toString())));
+                insert.setLong(base + 4, sample.sequence);
                 setValue(insert, sample, base);
             }
             insert.executeUpdate();
@@ -385,31 +425,31 @@ public final class RecordingWriter implements AutoCloseable {
     }
 
     private static void setValue(PreparedStatement sql, Sample sample, int base) throws SQLException {
-        sql.setNull(base + 6, Types.NUMERIC);
-        sql.setNull(base + 7, Types.DOUBLE);
-        sql.setNull(base + 8, Types.VARCHAR);
+        sql.setNull(base + 5, Types.NUMERIC);
+        sql.setNull(base + 6, Types.DOUBLE);
+        sql.setNull(base + 7, Types.VARCHAR);
         if (sample.type != null && sample.value != null) {
             try {
                 switch (sample.type) {
                     case BOOL:
                         if ("true".equalsIgnoreCase(sample.value) || "false".equalsIgnoreCase(sample.value)) {
-                            sql.setInt(base + 6, Boolean.parseBoolean(sample.value) ? 1 : 0); return;
+                            sql.setInt(base + 5, Boolean.parseBoolean(sample.value) ? 1 : 0); return;
                         }
                         break;
                     case BYTE: case WORD: case DWORD: case INT: case DINT: case USINT:
                     case UINT: case UDINT: case ULINT: case LINT: case TIME: case TIMESTAMP: case TIMESPAN: case RID:
                         BigDecimal integer = new BigDecimal(sample.value);
                         if (integer.stripTrailingZeros().scale() <= 0 && integer.abs().compareTo(new BigDecimal("100000000000000000000")) < 0) {
-                            sql.setBigDecimal(base + 6, integer); return;
+                            sql.setBigDecimal(base + 5, integer); return;
                         }
                         break;
                     case REAL: case LREAL:
-                        sql.setDouble(base + 7, Double.parseDouble(sample.value)); return;
+                        sql.setDouble(base + 6, Double.parseDouble(sample.value)); return;
                     default: break;
                 }
             } catch (NumberFormatException ignored) { /* Preserve nonnumeric representations as text. */ }
         }
-        sql.setString(base + 8, sample.value);
+        sql.setString(base + 7, sample.value);
     }
 
     @Override public void close() {

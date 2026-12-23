@@ -50,9 +50,9 @@ public final class RecordingBulkTest {
         }
     }
     public static void main(String[] args) throws Exception {
-        if (args.length != 1) throw new IllegalArgumentException("Supply the disposable PostgreSQL port");
+        if (args.length < 1 || args.length > 2) throw new IllegalArgumentException("Supply the disposable PostgreSQL port and optional empty database");
         Properties settings = new Properties(); settings.setProperty("db-server", "127.0.0.1:" + Integer.parseInt(args[0]));
-        settings.setProperty("db-database", "postgres"); settings.setProperty("db-user", "bulk_test"); settings.setProperty("db-password", "");
+        settings.setProperty("db-database", args.length == 2 ? args[1] : "postgres"); settings.setProperty("db-user", "bulk_test"); settings.setProperty("db-password", "");
         PostgresDatabase database = new PostgresDatabase(settings);
         write = RecordingWriter.class.getDeclaredMethod("writeBatch", Connection.class, String.class, RecordingSession.class); write.setAccessible(true);
         try (Connection connection = database.openConnection(); RecordingWriter writer = new RecordingWriter(database, new SessionManager(null))) {
