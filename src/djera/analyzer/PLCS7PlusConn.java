@@ -787,17 +787,13 @@ public class PLCS7PlusConn implements Runnable {
 				case DATA_ACQUISITION:
 					switch(this.connectionState) {
 						case V3_GET_MULTIVARIABLE_SENT:
-							break;
-						case V3_GET_MULTIVARIABLE_RECEIVED:
-							this.connectionState = ConnectionState.WAIT_FOR_COMMAND;
-							break;
 						case V3_SET_MULTIVARIABLE_SENT:
-							break;
-						case V3_SET_MULTIVARIABLE_RECEIVED:
-							this.connectionState = ConnectionState.WAIT_FOR_COMMAND;
-							break;
 						case DELETE_OBJECT:
 							break;
+						case V3_GET_MULTIVARIABLE_RECEIVED:
+						case V3_SET_MULTIVARIABLE_RECEIVED:
+							this.connectionState = ConnectionState.WAIT_FOR_COMMAND;
+                            // Fall through: dispatch before another idle socket read and loop sleep.
 						case WAIT_FOR_COMMAND:
                             ArrayList<DBValue> signalValues = this.owner.beginSignalRead();
                             if (signalValues != null) {

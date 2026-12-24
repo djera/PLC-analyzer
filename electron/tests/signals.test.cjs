@@ -75,7 +75,7 @@ test.before(async () => {
     'src/djera/analyzer/program/elements/instructions/PositiveEdgeContactElement.java',
     'src/djera/analyzer/program/elements/instructions/NormallyOpenContactElement.java',
     'src/djera/analyzer/program/elements/instructions/NormallyClosedContactElement.java',
-    'src/djera/analyzer/PLCS7PlusConn.java', 'src/djera/control/ws/WsServer.java', 'tools/SignalApiTest.java', 'tools/NetworkViewTest.java', 'tools/PackedValuesSmokeTest.java', 'tools/SafetySymbolsSmokeTest.java',
+    'src/djera/analyzer/PLCS7PlusConn.java', 'src/djera/control/ws/WsServer.java', 'tools/PollingLoopTest.java', 'tools/SignalApiTest.java', 'tools/NetworkViewTest.java', 'tools/PackedValuesSmokeTest.java', 'tools/SafetySymbolsSmokeTest.java',
     'tools/CreateObjectParserSmokeTest.java', 'tools/AuthorizationDiagnosticsSmokeTest.java', 'tools/ScaleXSmokeTest.java', 'tools/UdtIdentitySmokeTest.java', 'tools/StructuredIoSmokeTest.java']);
 });
 
@@ -2437,4 +2437,10 @@ test('FU HTTP API preserves snapshot data and validates standalone drive request
 test('monitoring rotates balanced observation batches capped at 65 signals', () => {
   assert.match(run(java('java'), [...javaOptions, '-cp', classpath, 'SignalApiTest', 'observation-batches']),
     /Balanced observation batches, cycling, response mapping and selection changes passed/);
+});
+
+
+test('polling loop dispatches the next command without an idle socket read after completion', () => {
+  assert.match(run(java('java'), [...javaOptions, '-cp', classpath, 'djera.analyzer.PollingLoopTest']),
+    /Polling loop dispatch, in-flight isolation and read\/write completion tests passed/);
 });
