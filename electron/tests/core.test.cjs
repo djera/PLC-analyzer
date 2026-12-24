@@ -4,6 +4,7 @@ const { WebSocketServer } = require('ws');
 const { once } = require('node:events');
 const fs = require('node:fs');
 const path = require('node:path');
+const vm = require('node:vm');
 const { CoreSupervisor, readPort, readServer, normalizeEndpoint, probe } = require('../electron/core.cjs');
 
 function configuration(properties, defaults = 'ws-server=localhost\nws-port=9000\n') {
@@ -62,17 +63,19 @@ test('explicit endpoint overrides configuration and remote mode respects the con
   assert.equal(remote.child, null);
 });
 
-test('localhost configuration reuses an existing core without owning it', async () => {
+test('localhost and legacy configuration retain hostname resolution and reuse an existing core without owning it', async () => {
   const server = new WebSocketServer({ port: 0, host: '127.0.0.1' });
   await once(server, 'listening');
   server.on('connection', socket => socket.on('message', () => socket.send(JSON.stringify({ identifier: 'current-state' }))));
-  const { supervisor } = configuration('ws-server=localhost\nws-port=' + server.address().port + '\n');
   try {
-    const endpoint = await supervisor.start();
-    assert.equal(endpoint, 'ws://localhost:' + server.address().port + '/ws');
-    assert.equal(supervisor.child, null);
-    await supervisor.stop();
-    assert.equal(await probe(endpoint), true);
+    for (const prefix of ['', 'ws-server=localhost\n']) {
+      const { supervisor } = configuration(prefix + 'ws-port=' + server.address().port + '\n');
+      const endpoint = await supervisor.start();
+      assert.equal(endpoint, 'ws://localhost:' + server.address().port + '/ws');
+      assert.equal(supervisor.child, null);
+      await supervisor.stop();
+      assert.equal(await probe(endpoint), true);
+    }
   } finally { for (const client of server.clients) client.terminate(); await new Promise(resolve => server.close(resolve)); }
 });
 test('remote mode never owns or starts a core', async () => {
@@ -80,6 +83,27 @@ test('remote mode never owns or starts a core', async () => {
   assert.equal(await supervisor.start({ remote: true, endpoint: 'ws://localhost:9999/ws' }), 'ws://localhost:9999/ws');
   assert.equal(supervisor.child, null);
   await supervisor.stop();
+});
+
+test('preload preserves the real hostname and IPv6 endpoint while sharing only the legacy localhost cache key', () => {
+  const source = fs.readFileSync(path.resolve(__dirname, '../electron/preload.cjs'), 'utf8');
+  for (const [endpoint, cacheHost] of [
+    ['ws://localhost:9000/ws', '127.0.0.1:9000'],
+    ['ws://[::1]:9123/ws', '[::1]:9123'],
+    ['ws://backend.example:9234/ws', 'backend.example:9234']
+  ]) {
+    let exposed;
+    vm.runInNewContext(source, {
+      URL, process: { argv: ['--iba-endpoint=' + endpoint] },
+      require: name => {
+        assert.equal(name, 'electron');
+        return { contextBridge: { exposeInMainWorld: (key, value) => { assert.equal(key, 'ibaDesktop'); exposed = value; } } };
+      }
+    });
+    assert.equal(exposed.endpoint, endpoint);
+    assert.equal(exposed.cacheHost, cacheHost);
+    assert.equal(Object.isFrozen(exposed), true);
+  }
 });
 test('probe accepts IBA protocol and does not close an existing server', async () => {
   const server = new WebSocketServer({ port: 0, host: '127.0.0.1' });

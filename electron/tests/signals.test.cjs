@@ -2440,7 +2440,7 @@ test('monitoring rotates balanced observation batches capped at 65 signals', () 
 });
 
 
-test('polling loop dispatches the next command without an idle socket read after completion', () => {
+test('polling loop waits for the configured 3 ms idle period without an extra socket read after completion', () => {
   assert.match(run(java('java'), [...javaOptions, '-cp', classpath, 'djera.analyzer.PollingLoopTest']),
     /Polling loop dispatch, in-flight isolation and read\/write completion tests passed/);
 });

@@ -60,7 +60,7 @@ export default function useIbaWebSocket() {
     let timer;
     const frame = requestAnimationFrame(() => {
       timer = setTimeout(() => {
-        readSessionCache(endpoint.host, {
+        readSessionCache((window.ibaDesktop?.cacheHost || endpoint.host), {
           isCancelled: () => cancelled,
           onProgress: (progress) => {
             if (!cancelled) setCacheProgress(progress);
@@ -111,7 +111,7 @@ export default function useIbaWebSocket() {
     if (!Object.keys(updates).length) return;
     savedCache.current = { schemas: schemaVersions, monitoring };
     cacheWrites.current = cacheWrites.current
-      .then(() => writeSessionCache(endpoint.host, updates))
+      .then(() => writeSessionCache((window.ibaDesktop?.cacheHost || endpoint.host), updates))
       .catch((error) => {
         savedCache.current = { schemas: null, monitoring: null };
         console.warn('Unable to save IBA cache', error);

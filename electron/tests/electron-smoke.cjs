@@ -129,6 +129,7 @@ async function dragItem(page, source, destination) {
     await page.getByRole('button', { name: 'Play graphs', exact: true }).click();
     await dragItem(page, page.getByLabel('Move Speed', { exact: true }), page.getByLabel('Drop here to create a subgroup', { exact: true }));
     await expect(page.getByText('Subgroup 1', { exact: true }).first()).toBeVisible();
+    const cacheHost = await page.evaluate(() => window.ibaDesktop.cacheHost);
     await expect.poll(() => page.evaluate(host => new Promise((resolve, reject) => {
       const open = indexedDB.open('iba-session-cache', 1);
       open.onerror = () => reject(open.error);
@@ -138,7 +139,7 @@ async function dragItem(page, source, destination) {
         request.onsuccess = () => { const saved = typeof request.result === 'string' ? JSON.parse(request.result) : request.result; db.close(); resolve(saved?.groups?.some(group => group.objects.some(item => item.subgroupId === 'subgroup-3')) || false); };
         request.onerror = () => { db.close(); reject(request.error); };
       };
-    }), new URL(endpoint).host)).toBe(true);
+    }), cacheHost)).toBe(true);
     await page.reload();
     await expect(page.getByLabel('Move Speed', { exact: true })).toBeVisible();
     await expect(page.getByText('Subgroup 1', { exact: true }).first()).toBeVisible();

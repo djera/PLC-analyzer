@@ -4,7 +4,6 @@ import djera.control.http.ApiServlet;
 import djera.analyzer.drive.LenzeSnapshot;
 import djera.analyzer.drive.FuSnapshotArchive;
 import djera.control.models.WebStatusMap;
-import java.net.InetSocketAddress;
 import org.eclipse.jetty.servlet.ServletHolder;
 
 import java.io.ByteArrayOutputStream;
@@ -143,7 +142,8 @@ public final class WsServer implements Runnable, AutoCloseable {
             session.getUserProperties().put("sessionUUID", sessionUUID.getAsString());
             System.out.println("iba-subscribe clientUUID: " + message.clientUUID + ", sessionUUID: " + sessionUUID.getAsString());
         });
-        server = new Server(new InetSocketAddress("0.0.0.0", port));
+        // Let the JVM select its wildcard listener, including IPv6 when enabled.
+        server = new Server(port);
         server.setStopTimeout(5000);
         ServletContextHandler context = new ServletContextHandler(ServletContextHandler.SESSIONS);
         context.setContextPath("/");

@@ -23,6 +23,10 @@ async function visit(relative = '') {
       const setting = 'process.env.REACT_APP_IBA_LOCALHOST?.trim()';
       if (!content.includes(setting)) throw new Error('WebSocket endpoint changed; review the desktop adapter');
       content = content.replaceAll(setting, '(window.ibaDesktop?.endpoint || process.env.REACT_APP_IBA_LOCALHOST?.trim())');
+      if (!content.includes('readSessionCache(endpoint.host,') || !content.includes('writeSessionCache(endpoint.host,'))
+        throw new Error('Session cache addressing changed; review the desktop adapter');
+      content = content.replaceAll('readSessionCache(endpoint.host,', 'readSessionCache((window.ibaDesktop?.cacheHost || endpoint.host),');
+      content = content.replaceAll('writeSessionCache(endpoint.host,', 'writeSessionCache((window.ibaDesktop?.cacheHost || endpoint.host),');
     }
     await mkdir(path.dirname(path.join(destination, name)), { recursive: true });
     await writeFile(path.join(destination, name), content);
@@ -31,5 +35,5 @@ async function visit(relative = '') {
 }
 await visit();
 await writeFile('react-baseline.json', JSON.stringify({ source: path.resolve(source), captured: new Date().toISOString(), files }, null, 2));
-console.log('Synchronized', files.length, 'IBA source files; only the outer-app adapter and endpoint were changed.');
+console.log('Synchronized', files.length, 'IBA source files with desktop shell, endpoint and cache adapters.');
 

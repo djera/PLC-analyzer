@@ -20,7 +20,8 @@ function readServer(properties) {
   throw new Error('Invalid ws-server in application.properties: use a hostname or IP address; configure the port with ws-port');
 }
 function isLocalServer(server) {
-  return server === 'localhost' || server === 'localhost.' || net.isIP(server) === 4 && server.startsWith('127.');
+  return server === 'localhost' || server === 'localhost.' || server === '[::1]'
+    || net.isIP(server) === 4 && server.startsWith('127.');
 }
 function normalizeEndpoint(value) {
   const url = new URL(value);

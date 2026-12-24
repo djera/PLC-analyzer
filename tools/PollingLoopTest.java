@@ -10,6 +10,7 @@ import java.util.ArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.TimeUnit;
 
 /** Exercise the real acquisition loop with a deterministic socket-read/state-handoff stub. */
 public final class PollingLoopTest {
@@ -63,15 +64,21 @@ public final class PollingLoopTest {
         if (worker.isAlive()) { connection.close(); worker.interrupt(); worker.join(1000); }
         check(!worker.isAlive(), "Acquisition test terminates");
         if (failure.get() != null) throw new AssertionError("Acquisition loop failed", failure.get());
+        long idleNanos = dispatchedAt.get() - responseAt.get();
         System.out.printf("%s: completion -> next command %.3f ms; unnecessary socket reads: %d%n",
-            received, (dispatchedAt.get() - responseAt.get()) / 1e6, unnecessaryReads.get());
+            received, idleNanos / 1e6, unnecessaryReads.get());
         check(polls.get() == 1, "Completion dispatches the next command exactly once");
+        check(idleNanos >= TimeUnit.MILLISECONDS.toNanos(PLCS7PlusConn.POLL_IDLE_TIME_MS),
+            "Next request waits for the configured idle period even when the ordinary loop delay is shorter");
         check(reads.get() == 3 && unnecessaryReads.get() == 0, "No extra idle socket read between completion and next dispatch");
     }
 
     public static void main(String[] args) throws Exception {
+        check(PLCS7PlusConn.POLL_IDLE_TIME_MS == 3, "Requested acquisition idle interval is 3 ms");
         completed(PLCS7PlusConn.ConnectionState.V3_GET_MULTIVARIABLE_SENT, PLCS7PlusConn.ConnectionState.V3_GET_MULTIVARIABLE_RECEIVED);
         completed(PLCS7PlusConn.ConnectionState.V3_SET_MULTIVARIABLE_SENT, PLCS7PlusConn.ConnectionState.V3_SET_MULTIVARIABLE_RECEIVED);
+        completed(PLCS7PlusConn.ConnectionState.V3_GET_MULTIVARIABLE_SIGNAL_SENT, PLCS7PlusConn.ConnectionState.V3_GET_MULTIVARIABLE_RECEIVED);
+        completed(PLCS7PlusConn.ConnectionState.V3_GET_MULTIVARIABLE_PEEK_SENT, PLCS7PlusConn.ConnectionState.V3_GET_MULTIVARIABLE_RECEIVED);
         System.out.println("Polling loop dispatch, in-flight isolation and read/write completion tests passed");
     }
 }

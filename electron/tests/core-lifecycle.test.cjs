@@ -6,7 +6,7 @@ const net = require('node:net');
 const { once } = require('node:events');
 const { CoreSupervisor, probe } = require('../electron/core.cjs');
 
-test('bundled core starts; reused core survives; owned core stops', { timeout: 45000 }, async () => {
+test('bundled core serves IPv4 and available IPv6; reused core survives; owned core stops', { timeout: 45000 }, async (t) => {
   const listener = net.createServer().listen(0, '127.0.0.1');
   await once(listener, 'listening');
   const port = listener.address().port;
@@ -24,6 +24,17 @@ test('bundled core starts; reused core survives; owned core stops', { timeout: 4
     endpoint = await owner.start();
     assert.ok(owner.child?.pid);
     assert.equal(await probe(endpoint), true);
+    assert.equal(await probe('ws://127.0.0.1:' + port + '/ws'), true, 'IPv4 clients remain supported');
+    const ipv6Listener = net.createServer();
+    const ipv6Available = await new Promise(resolve => {
+      ipv6Listener.once('error', () => resolve(false));
+      ipv6Listener.listen(0, '::1', () => resolve(true));
+    });
+    if (ipv6Available) {
+      await new Promise(resolve => ipv6Listener.close(resolve));
+      assert.equal(await probe('ws://[::1]:' + port + '/ws'), true, 'IPv6 localhost clients reach the same core');
+      t.diagnostic('Verified both 127.0.0.1 and ::1 against the bundled Java core');
+    } else t.diagnostic('IPv6 loopback is unavailable on this host; verified IPv4');
     assert.equal(await reuse.start(), endpoint);
     assert.equal(reuse.child, null);
     await reuse.stop();

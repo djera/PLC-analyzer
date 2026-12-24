@@ -39,6 +39,8 @@ import djera.session.manager.Session;
 
 public class PLCS7PlusConn implements Runnable {
     public static final int MAX_OBSERVATION_BATCH_SIZE = 65;
+    /** Minimum idle period after an acquisition response, before dispatching the next request. */
+    public static final int POLL_IDLE_TIME_MS = 3;
     private int observationBatchIndex;
 	private final Session owner;
     private ItemAddress[] activeObservationRead;
@@ -793,7 +795,7 @@ public class PLCS7PlusConn implements Runnable {
 						case V3_GET_MULTIVARIABLE_RECEIVED:
 						case V3_SET_MULTIVARIABLE_RECEIVED:
 							this.connectionState = ConnectionState.WAIT_FOR_COMMAND;
-                            // Fall through: dispatch before another idle socket read and loop sleep.
+                            // Fall through after the idle period below; no additional socket read.
 						case WAIT_FOR_COMMAND:
                             ArrayList<DBValue> signalValues = this.owner.beginSignalRead();
                             if (signalValues != null) {
@@ -907,7 +909,11 @@ public class PLCS7PlusConn implements Runnable {
 			}
 			
 			try {
-				Thread.sleep(this.readDelay);
+                boolean readyForNextRequest = actionState == Action.DATA_ACQUISITION
+                    && (connectionState == ConnectionState.V3_GET_MULTIVARIABLE_RECEIVED
+                        || connectionState == ConnectionState.V3_SET_MULTIVARIABLE_RECEIVED
+                        || connectionState == ConnectionState.WAIT_FOR_COMMAND);
+                Thread.sleep(readyForNextRequest ? POLL_IDLE_TIME_MS : this.readDelay);
 			} catch (InterruptedException e) {
 				Thread.currentThread().interrupt();
 				break;
